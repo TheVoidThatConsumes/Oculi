@@ -33,6 +33,7 @@ Optional extras reuse suite parts on demand (nothing is a hard dependency):
 
 ```bash
 pip install ocelli[gossamer]   # pulls gossamer-suite for the supply-chain collector
+pip install ocelli[full]   # pulls the full ocelli package with all the add-ons 
 ```
 
 ## Run (single machine, both roles sit in it)
