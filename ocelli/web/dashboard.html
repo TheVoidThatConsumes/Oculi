@@ -331,13 +331,11 @@ footer.note{
 <div class="overlay" id="overlay">
   <div class="connect-card">
     <h2>Connect to Ocelli</h2>
-    <p>This dashboard renders live data from an Ocelli server. Enter its address, or load a <code>gossamer audit --json</code> file for the supply-chain view.</p>
+    <p>This dashboard renders live data from an Ocelli server. Enter its address to connect.</p>
     <div class="row">
       <input id="serverUrl" type="text" placeholder="https://127.0.0.1:8443">
       <button class="btn primary" id="connectBtn">Connect</button>
     </div>
-    <button class="btn ghost" id="loadFileBtn">…or load a JSON report file</button>
-    <input type="file" id="fileInput" accept="application/json,.json" hidden>
     <div class="err" id="errMsg"></div>
   </div>
 </div>
@@ -631,24 +629,6 @@ footer.note{
   });
   $('#serverUrl').addEventListener('keydown', e => { if(e.key === 'Enter') $('#connectBtn').click(); });
   $('#refreshBtn').addEventListener('click', fetchData);
-  $('#loadFileBtn').addEventListener('click', () => $('#fileInput').click());
-  $('#fileInput').addEventListener('change', e => {
-    const f = e.target.files[0]; if(!f) return;
-    const r = new FileReader();
-    r.onload = () => {
-      try{
-        const d = JSON.parse(r.result);
-        if(!d.findings) throw new Error('Not a gossamer audit report (missing "findings")');
-        scMeta = d; scFindings = d.findings || [];
-        siemEvents = []; // file only feeds supply-chain
-        $('#overlay').hidden = true;
-        setStatus(false, 'local file');
-        renderSupplyChain();
-        switchView('supply-chain');
-      }catch(err){ showError('Could not load file: ' + err.message); }
-    };
-    r.readAsText(f);
-  });
 
   // ---- init: auto-connect when served over http(s) ----
   const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
