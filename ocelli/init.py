@@ -156,6 +156,10 @@ def _load_or_create_ca(config_dir: Path):
             ),
             critical=True,
         )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+            critical=False,
+        )
         .sign(key, hashes.SHA256())
     )
     _write_bytes(cert_path, _cert_pem(cert))
@@ -189,6 +193,20 @@ def _issue_cert(ca_cert, ca_key, cn: str, config_dir: Path, name: str, is_server
                 decipher_only=False,
             ),
             critical=True,
+        )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+            critical=False,
+        )
+        .add_extension(
+            x509.AuthorityKeyIdentifier(
+                key_identifier=x509.SubjectKeyIdentifier.from_public_key(
+                    ca_key.public_key()
+                ).digest,
+                authority_cert_issuer=[x509.DirectoryName(ca_cert.subject)],
+                authority_cert_serial_number=ca_cert.serial_number,
+            ),
+            critical=False,
         )
     )
 
