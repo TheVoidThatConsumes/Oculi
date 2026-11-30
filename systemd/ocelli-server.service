@@ -1,0 +1,14 @@
+[Unit]
+Description=Ocelli SIEM server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ocelli server --config /etc/ocelli/server.json
+Restart=on-failure
+RestartSec=5
+User=ocelli
+Group=ocelli
+
+[Install]
+WantedBy=multi-user.target

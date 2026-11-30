@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ocelli.local/schema/event.schema.json",
+  "title": "Ocelli Event Envelope",
+  "description": "Normalized event shipped by ocelli-agent to ocelli-server.",
+  "type": "object",
+  "required": ["event_type", "timestamp", "source", "host"],
+  "properties": {
+    "event_type": {
+      "type": "string",
+      "description": "Normalized category: alert, dns, http, tls, ssh, flow, syslog, journald, auditd, nft, fim, sca, inventory, malware, finding",
+      "enum": [
+        "alert", "dns", "http", "tls", "ssh", "flow", "syslog",
+        "journald", "auditd", "nft", "fim", "sca", "inventory",
+        "malware", "finding"
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 timestamp of the event."
+    },
+    "source": {
+      "type": "string",
+      "description": "Collector that produced the event: suricata, zeek, rsyslog, journald, auditd, nft, fim, sca, inventory, malware, gossamer"
+    },
+    "host": {
+      "type": "string",
+      "description": "Hostname or identifier of the originating endpoint."
+    },
+    "id": {
+      "type": "string",
+      "description": "Optional stable identifier for deduplication."
+    },
+    "data": {
+      "type": "object",
+      "description": "Source-specific payload. Shape is validated per-source by the server's rules layer."
+    }
+  },
+  "additionalProperties": true
+}

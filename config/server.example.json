@@ -1,0 +1,22 @@
+{
+  "role": "server",
+  "listen": "127.0.0.1:8443",
+  "data_dir": "/var/lib/ocelli",
+  "tls": {
+    "ca": "/etc/ocelli/ca.crt",
+    "cert": "/etc/ocelli/server.crt",
+    "key": "/etc/ocelli/server.key"
+  },
+  "storage": {
+    "backend": "sqlite",
+    "path": "/var/lib/ocelli/events.db",
+    "retention_days": 90,
+    "wal": true
+  },
+  "auth": { "rbac": true, "users_file": "/etc/ocelli/users.json" },
+  "rules": { "sigma_dir": "/etc/ocelli/sigma" },
+  "enrichment": { "geoip_db": "/etc/ocelli/GeoLite2.mmdb" },
+  "correlation": { "sagan": false, "sagan_config": "/etc/sagan/sagan.conf" },
+  "alerting": { "enabled": true, "outputs": ["file"] },
+  "web": { "enabled": true, "bind": "127.0.0.1:8443" }
+}

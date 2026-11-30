@@ -1,0 +1,17 @@
+[Unit]
+Description=Ocelli SIEM agent
+After=network.target
+Wants=suricata.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ocelli agent --config /etc/ocelli/agent.json
+Restart=on-failure
+RestartSec=5
+User=ocelli
+Group=ocelli
+# The agent reads /var/log/suricata/eve.json and /var/log/syslog.
+SupplementaryGroups=adm
+
+[Install]
+WantedBy=multi-user.target

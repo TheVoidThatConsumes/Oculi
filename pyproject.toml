@@ -1,0 +1,41 @@
+[project]
+name = "ocelli"
+version = "0.1.0"
+description = "Ocelli — a self-hosted, offline-first SIEM (server + agent) with SQLite retention, TLS, RBAC, and a Gossamer Web viewer"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "David Obi" }]
+dependencies = [
+    "jsonschema>=4.20,<5.0",
+    # date-time format validation would silently pass without this optional checker
+    "rfc3339-validator>=0.1.4,<1.0",
+]
+# Ocelli is one installable tool with two roles (server/agent). Optional extras
+# reuse existing parts on-demand, following the suite philosophy: nothing is a
+# hard dependency, and everything degrades gracefully when absent.
+
+[project.optional-dependencies]
+suricata = ["suricata>=7.0"]
+zeek     = []          # zeek is installed via its own packaging, not pip
+sagan    = []          # sagan is a system package, not pip
+sigma    = ["sigma-cli>=1.0"]
+yara     = ["yara-python>=4.5"]
+geoip    = ["geoip2>=4.8"]
+gossamer = ["gossamer-suite>=0.1.0"]
+full     = ["ocelli[suricata,sigma,yara,geoip,gossamer]"]
+dev      = ["pytest>=8.0"]
+
+[project.scripts]
+ocelli = "ocelli.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ocelli"]
+# schema.py loads JSON schemas at runtime from site-packages/schema/
+# (SCHEMA_DIR = Path(__file__).parent.parent / "schema") -- the wheel must ship
+# them or pip-installed `ocelli doctor` fails with FileNotFoundError.
+force-include = { "schema" = "schema" }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
