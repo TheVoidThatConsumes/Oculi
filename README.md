@@ -84,6 +84,25 @@ gossamer audit --json ───────┘                                  
 - **server** = retention (SQLite), validation, query API, and the Web viewer
   (Gossamer Web) — analysis/enrichment/response addons live here.
 
+### Collectors (agent)
+
+All optional, all degrade gracefully (a missing tool/file/dependency yields no
+events, not a crash):
+
+| Kind | Collector | What it ingests |
+|---|---|---|
+| continuous | Suricata | `eve.json` (alert/dns/http/tls/ssh/flow) |
+| continuous | rsyslog | syslog text |
+| continuous | Zeek | `conn/dns/http/ssl/ssh` logs → flow/dns/http/tls/ssh |
+| continuous | journald | systemd journal (Linux only) |
+| continuous | auditd | audit log (Linux only) |
+| continuous | nft | nftables drop lines from syslog (Linux only) |
+| periodic | gossamer | `gossamer audit --json` findings |
+| periodic | FIM | file-integrity (hash diff against a path-scoped baseline) |
+| periodic | SCA | security config assessment (file existence/mode) |
+| periodic | inventory | OS + host + Python identity |
+| periodic | malware | YARA scan over watched paths |
+
 
 ## Addons (most optional, all offline when pre-staged)
 

@@ -10,7 +10,7 @@ import pytest
 
 from ocelli.schema import validate_event, ValidationError
 from ocelli.storage import Storage
-from ocelli.agent import normalize_suricata, normalize_syslog
+from ocelli.collectors import suricata, syslog, fim, sca, inventory, malware
 
 
 def test_validate_good_event():
@@ -75,11 +75,11 @@ def test_normalize_suricata_keeps_alert_skips_stats():
         }
     )
     stats = json.dumps({"event_type": "stats"})
-    assert normalize_suricata(alert, "h") is not None
-    assert normalize_suricata(stats, "h") is None
+    assert suricata(alert, "h") is not None
+    assert suricata(stats, "h") is None
 
 
 def test_normalize_syslog():
-    ev = normalize_syslog("Nov 30 12:00:00 host sshd: login", "h")
+    ev = syslog("Nov 30 12:00:00 host sshd: login", "h")
     assert ev["event_type"] == "syslog"
     assert ev["source"] == "rsyslog"

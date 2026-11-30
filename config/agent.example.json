@@ -14,10 +14,10 @@
     "journald": true,
     "auditd": false,
     "nft": false,
-    "fim": { "paths": ["/etc"] },
+    "fim": { "paths": ["/etc"], "interval": 3600 },
     "sca": false,
-    "inventory": false,
-    "malware": { "yara_rules": "~/.config/ocelli/yara" },
+    "inventory": true,
+    "malware": false,
     "gossamer": { "enabled": true, "repo": ".", "interval": 3600 }
   }
 }

@@ -84,10 +84,10 @@ def _agent_example(config_dir: Path) -> dict:
             "journald": True,
             "auditd": False,
             "nft": False,
-            "fim": {"paths": ["/etc"]},
+            "fim": {"paths": ["/etc"], "interval": 3600},
             "sca": False,
-            "inventory": False,
-            "malware": {"yara_rules": str(config_dir / "yara")},
+            "inventory": True,
+            "malware": False,
             "gossamer": {"enabled": True, "repo": ".", "interval": 3600},
         },
     }

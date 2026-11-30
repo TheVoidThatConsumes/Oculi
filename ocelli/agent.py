@@ -1,16 +1,18 @@
 """``ocelli agent`` — collect, normalize, and ship events.
 
 Collectors (all optional, degrade gracefully):
-- Suricata eve.json (the sensor — must run on a *plaintext* vantage point,
-  e.g. a managed client's own NIC, not a monitor radio)
-- rsyslog text log
-- journald / auditd / nft (placeholders wired through the same shipper)
+- continuous: Suricata eve.json, rsyslog, Zeek logs, journald, auditd, nft
+- periodic:   gossamer audit, file-integrity monitoring (FIM), security
+  configuration assessment (SCA), asset inventory, YARA malware scan
 
-Each collector normalizes to the Ocelli event envelope and POSTs to
-``/ingest`` over TLS (mTLS when a client cert is configured).
+Each collector normalizes to the Ocelli event envelope and ships to ``/ingest``
+over TLS (mTLS when a client cert is configured). The Suricata sensor must run
+on a *plaintext* vantage point (a managed client's own NIC, not a monitor
+radio).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import socket
 import ssl
@@ -21,18 +23,13 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError
 
 from . import config
+from . import collectors
 from .gossamer import audit_report_to_events
-
-# Suricata event types that carry security signal. `stats` is dropped to avoid
-# flooding retention with per-interval counters.
-KEEP_EVENT_TYPES = {
-    "alert", "anomaly", "dns", "http", "tls", "ssh", "flow",
-    "smtp", "ftp", "smb", "dcerpc", "ike", "krb5", "dhcp", "fileinfo",
-}
+from .init import default_config_dir
 
 
 class Shipper:
-    """Posts normalized events to the Ocelli server."""
+    """Posts normalized events to the Ocelli server over TLS."""
 
     def __init__(self, server_url: str, tls: dict | None = None):
         self.server_url = server_url.rstrip("/")
@@ -59,61 +56,8 @@ class Shipper:
             return False
 
 
-def follow(path: str | Path):
-    """Yield new lines appended to a file (tail -f semantics)."""
-    p = Path(path)
-    if not p.exists():
-        yield from ()
-        return
-    with p.open() as f:
-        f.seek(0, 2)  # start at end; only new events
-        while True:
-            line = f.readline()
-            if not line:
-                time.sleep(0.2)
-                continue
-            yield line
-
-
-def normalize_suricata(raw: str, host: str) -> dict | None:
-    try:
-        obj = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
-    et = obj.get("event_type")
-    if et not in KEEP_EVENT_TYPES:
-        return None
-    return {
-        "event_type": et,
-        "timestamp": obj.get("timestamp"),
-        "source": "suricata",
-        "host": host,
-        "id": obj.get("flow_id") or obj.get("alert", {}).get("signature_id"),
-        "data": obj,
-    }
-
-
-def normalize_syslog(raw: str, host: str) -> dict | None:
-    raw = raw.rstrip("\n")
-    if not raw:
-        return None
-    return {
-        "event_type": "syslog",
-        "timestamp": None,  # filled by caller
-        "source": "rsyslog",
-        "host": host,
-        "data": {"message": raw},
-    }
-
-
-def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-
 def run_gossamer_audit(repo: str = ".") -> dict | None:
-    """Run ``gossamer audit --json`` and return the report, or None if the
-    suite is unavailable or fails. Ocelli never hard-fails on a missing
-    suite member — same degrade-gracefully rule as gossamer itself."""
+    """Run ``gossamer audit --json``; return the report or None if unavailable."""
     try:
         proc = subprocess.run(
             ["gossamer", "audit", "--json", "--repo", repo],
@@ -129,55 +73,117 @@ def run_gossamer_audit(repo: str = ".") -> dict | None:
         return None
 
 
+def _interval(cfg, default: int) -> int:
+    if isinstance(cfg, dict):
+        return int(cfg.get("interval", default))
+    return default
+
+
+def _build_periodic(c: dict, host: str) -> list[tuple[str, int, callable]]:
+    """Return [(name, interval_seconds, func -> list[events])]."""
+    periodic: list[tuple[str, int, callable]] = []
+
+    gc = c.get("gossamer")
+    if gc and (not isinstance(gc, dict) or gc.get("enabled", True)):
+        repo = gc.get("repo", ".") if isinstance(gc, dict) else "."
+        def _gossamer():
+            report = run_gossamer_audit(repo)
+            return audit_report_to_events(report, host) if report else []
+        periodic.append(("gossamer", _interval(gc, 3600), _gossamer))
+
+    fc = c.get("fim")
+    if isinstance(fc, dict) and fc.get("paths"):
+        paths = fc["paths"]
+        # Scope the baseline to the watched paths so changing config doesn't
+        # emit spurious "removed" events for files outside the new watch set.
+        key = hashlib.sha256("|".join(sorted(str(p) for p in paths)).encode()).hexdigest()[:12]
+        state = Path(fc.get("state", default_config_dir() / f"fim-{key}.json"))
+        def _fim():
+            return collectors.fim(paths, state, host)
+        periodic.append(("fim", _interval(fc, 3600), _fim))
+
+    sc = c.get("sca")
+    if sc:
+        checks = sc.get("checks") if isinstance(sc, dict) else sc
+        def _sca():
+            return collectors.sca(checks, host)
+        periodic.append(("sca", _interval(sc, 3600), _sca))
+
+    ic = c.get("inventory")
+    if ic:
+        def _inventory():
+            return collectors.inventory(host)
+        periodic.append(("inventory", _interval(ic, 86400), _inventory))
+
+    mc = c.get("malware")
+    if isinstance(mc, dict) and mc.get("paths") and mc.get("yara_rules"):
+        paths = mc["paths"]
+        rules = mc["yara_rules"]
+        def _malware():
+            return collectors.malware(paths, rules, host)
+        periodic.append(("malware", _interval(mc, 86400), _malware))
+
+    return periodic
+
+
+def _build_streams(c: dict, host: str) -> list[tuple[str, callable]]:
+    """Return [(name, envelope-generator)] for continuous collectors."""
+    streams: list[tuple[str, callable]] = []
+    if c.get("suricata_eve"):
+        streams.append(("suricata", collectors.suricata_stream(c["suricata_eve"], host)))
+    if c.get("rsyslog"):
+        streams.append(("rsyslog", collectors.syslog_stream(c["rsyslog"], host)))
+    if c.get("zeek"):
+        streams.append(("zeek", collectors.zeek(c["zeek"], host)))
+    if c.get("journald"):
+        streams.append(("journald", collectors.journald(host)))
+    if c.get("auditd"):
+        streams.append(("auditd", collectors.auditd(c["auditd"], host)))
+    if c.get("nft"):
+        streams.append(("nft", collectors.nft(c["nft"], host)))
+    return streams
+
+
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
     host = cfg.get("host", socket.gethostname())
     shipper = Shipper(cfg.get("server_url", "https://127.0.0.1:8443"), cfg.get("tls"))
-    collectors = cfg.get("collectors", {})
+    c = cfg.get("collectors", {})
 
-    eve_path = collectors.get("suricata_eve")
-    syslog_path = collectors.get("rsyslog")
-    gossamer_cfg = collectors.get("gossamer") or {}
+    streams = _build_streams(c, host)
+    periodic = _build_periodic(c, host)
 
-    generators = []
-    if eve_path:
-        generators.append(
-            ("suricata", follow(eve_path), normalize_suricata)
-        )
-    if syslog_path:
-        generators.append(("rsyslog", follow(syslog_path), normalize_syslog))
-
-    gossamer_enabled = bool(gossamer_cfg.get("enabled", True))
-    gossamer_repo = gossamer_cfg.get("repo", ".")
-    gossamer_interval = int(gossamer_cfg.get("interval", 3600))
-    last_gossamer = 0.0
-
-    if not generators and not gossamer_enabled:
+    if not streams and not periodic:
         print("no collectors configured — nothing to do. Set a collector in agent config.")
         return
 
     print(f"ocelli agent running (host={host}), shipping to {cfg.get('server_url')}")
-    batch: list[dict] = []
-    while True:
-        # Supply-chain findings via gossamer (periodic, degrade-gracefully).
-        if gossamer_enabled and (time.time() - last_gossamer) >= gossamer_interval:
-            last_gossamer = time.time()
-            report = run_gossamer_audit(gossamer_repo)
-            if report:
-                batch.extend(audit_report_to_events(report, host))
+    print(f"  continuous: {', '.join(n for n, _ in streams) or 'none'}")
+    print(f"  periodic:   {', '.join(n for n, _, _ in periodic) or 'none'}")
 
-        for name, gen, norm in generators:
-            for line in gen:
-                ev = norm(line, host)
-                if ev is None:
-                    continue
-                if ev.get("timestamp") is None:
-                    ev["timestamp"] = _now()
+    last_run = {name: 0.0 for name, _, _ in periodic}
+    batch: list[dict] = []
+
+    def flush():
+        nonlocal batch
+        if batch and shipper.send(batch):
+            batch = []
+
+    while True:
+        for name, interval, fn in periodic:
+            if time.time() - last_run[name] >= interval:
+                last_run[name] = time.time()
+                try:
+                    batch.extend(fn())
+                except Exception:
+                    pass  # a failing collector must not take down the agent
+                flush()
+
+        for name, stream in streams:
+            for ev in stream:
                 batch.append(ev)
                 if len(batch) >= 50:
-                    if shipper.send(batch):
-                        batch = []
-        if batch:
-            if shipper.send(batch):
-                batch = []
+                    flush()
+
+        flush()
         time.sleep(1)
