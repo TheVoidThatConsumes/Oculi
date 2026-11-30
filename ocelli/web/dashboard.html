@@ -431,6 +431,13 @@ footer.note{
       }
       case 'finding': return d.title || 'finding';
       case 'syslog': return d.message || 'syslog';
+      case 'journald': return d.MESSAGE || d._MESSAGE || d.message || 'journald';
+      case 'auditd': return d.message || (d.type ? 'audit: ' + d.type : 'auditd');
+      case 'nft': return d.message || 'nft';
+      case 'fim': return `${d.change || 'changed'}: ${d.path || ''}`.trim();
+      case 'sca': return `${d.path || ''} — ${d.issue || 'issue'}`.trim();
+      case 'inventory': return d.hostname ? `${d.system || ''} ${d.machine || ''}`.trim() : 'inventory';
+      case 'malware': return d.path ? `${d.path} [${(d.rules || []).join(', ')}]` : 'malware';
       default: return e.event_type;
     }
   }
