@@ -9,7 +9,7 @@ you own, reuse existing parts on-demand, and never phone home.**
 
 Commercial SIEMs (Splunk, Sentinel, QRadar, Falcon, Elastic) deliver
 `alert`/`dns`/`http`/`tls`/`ssh`/`flow` events by placing an **agent on the
-endpoint** — the OS already decrypted the traffic before the agent sees it.
+endpoint**, so the OS already decrypted the traffic before the agent sees it.
 Ocelli does the same thing, without the pricing, the cloud, or the weight:
 
 - No Wazuh, no OpenSearch, no Elastic, no Splunk, no SaaS.
