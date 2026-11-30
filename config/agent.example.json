@@ -3,9 +3,9 @@
   "server_url": "https://127.0.0.1:8443",
   "host": "localhost",
   "tls": {
-    "ca": "/etc/ocelli/ca.crt",
-    "cert": "/etc/ocelli/agent.crt",
-    "key": "/etc/ocelli/agent.key"
+    "ca": "~/.config/ocelli/ca.crt",
+    "cert": "~/.config/ocelli/agent.crt",
+    "key": "~/.config/ocelli/agent.key"
   },
   "collectors": {
     "suricata_eve": "/var/log/suricata/eve.json",
@@ -17,7 +17,7 @@
     "fim": { "paths": ["/etc"] },
     "sca": false,
     "inventory": false,
-    "malware": { "yara_rules": "/etc/ocelli/yara" },
+    "malware": { "yara_rules": "~/.config/ocelli/yara" },
     "gossamer": { "enabled": true, "repo": ".", "interval": 3600 }
   }
 }

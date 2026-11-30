@@ -2,7 +2,8 @@
 
 Certificate generation uses the pure-Python ``cryptography`` library (not the
 ``openssl`` CLI), so ``ocelli init`` behaves identically on Linux, macOS, and
-Windows.
+Windows. Default paths are user-local (XDG / AppData), so a non-root user can
+scaffold a working install without sudo.
 """
 from __future__ import annotations
 
@@ -19,65 +20,77 @@ from cryptography.x509.oid import NameOID
 
 from . import config
 
-SERVER_EXAMPLE = {
-    "role": "server",
-    "listen": "127.0.0.1:8443",
-    "data_dir": "/var/lib/ocelli",
-    "tls": {
-        "ca": "/etc/ocelli/ca.crt",
-        "cert": "/etc/ocelli/server.crt",
-        "key": "/etc/ocelli/server.key",
-        "client_auth": False,
-    },
-    "storage": {
-        "backend": "sqlite",
-        "path": "/var/lib/ocelli/events.db",
-        "retention_days": 90,
-        "wal": True,
-    },
-    "auth": {"rbac": True, "users_file": "/etc/ocelli/users.json"},
-    "rules": {"sigma_dir": "/etc/ocelli/sigma"},
-    "enrichment": {"geoip_db": "/etc/ocelli/GeoLite2.mmdb"},
-    "correlation": {"sagan": False, "sagan_config": "/etc/sagan/sagan.conf"},
-    "alerting": {"enabled": True, "outputs": ["file"]},
-    "web": {"enabled": True, "bind": "127.0.0.1:8443"},
-}
-
-AGENT_EXAMPLE = {
-    "role": "agent",
-    "server_url": "https://127.0.0.1:8443",
-    "host": "localhost",
-    "tls": {
-        "ca": "/etc/ocelli/ca.crt",
-        "cert": "/etc/ocelli/agent.crt",
-        "key": "/etc/ocelli/agent.key",
-    },
-    "collectors": {
-        "suricata_eve": "/var/log/suricata/eve.json",
-        "zeek": False,
-        "rsyslog": "/var/log/syslog",
-        "journald": True,
-        "auditd": False,
-        "nft": False,
-        "fim": {"paths": ["/etc"]},
-        "sca": False,
-        "inventory": False,
-        "malware": {"yara_rules": "/etc/ocelli/yara"},
-        "gossamer": {"enabled": True, "repo": ".", "interval": 3600},
-    },
-}
-
 
 def default_config_dir() -> Path:
-    """Platform-aware default for TLS material + config.
-
-    Unix uses ``/etc/ocelli``; Windows uses ``%ProgramData%\\ocelli`` so a
-    bare ``ocelli init`` works on both without manual paths.
-    """
+    """User-local config dir: XDG config on Unix, %AppData% on Windows."""
     if os.name == "nt":
-        base = os.environ.get("PROGRAMDATA", "C:/ProgramData")
+        base = os.environ.get("APPDATA") or str(Path.home())
         return Path(base) / "ocelli"
-    return Path("/etc/ocelli")
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "ocelli"
+
+
+def default_data_dir() -> Path:
+    """User-local state dir: XDG state on Unix, %LocalAppData% on Windows."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or str(Path.home())
+        return Path(base) / "ocelli"
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(base) / "ocelli"
+
+
+def _server_example(config_dir: Path, data_dir: Path) -> dict:
+    return {
+        "role": "server",
+        "listen": "127.0.0.1:8443",
+        "data_dir": str(data_dir),
+        "tls": {
+            "ca": str(config_dir / "ca.crt"),
+            "cert": str(config_dir / "server.crt"),
+            "key": str(config_dir / "server.key"),
+            "client_auth": False,
+        },
+        "storage": {
+            "backend": "sqlite",
+            "path": str(data_dir / "events.db"),
+            "retention_days": 90,
+            "wal": True,
+        },
+        "auth": {"rbac": True, "users_file": str(config_dir / "users.json")},
+        "rules": {"sigma_dir": str(config_dir / "sigma")},
+        "enrichment": {"geoip_db": str(config_dir / "GeoLite2.mmdb")},
+        "correlation": {"sagan": False, "sagan_config": "/etc/sagan/sagan.conf"},
+        "alerting": {"enabled": True, "outputs": ["file"]},
+        "web": {"enabled": True, "bind": "127.0.0.1:8443"},
+    }
+
+
+def _agent_example(config_dir: Path) -> dict:
+    # Collector paths point at where the data lives on a typical Linux host;
+    # they are examples and are overridden per-endpoint (and on Windows).
+    return {
+        "role": "agent",
+        "server_url": "https://127.0.0.1:8443",
+        "host": "localhost",
+        "tls": {
+            "ca": str(config_dir / "ca.crt"),
+            "cert": str(config_dir / "agent.crt"),
+            "key": str(config_dir / "agent.key"),
+        },
+        "collectors": {
+            "suricata_eve": "/var/log/suricata/eve.json",
+            "zeek": False,
+            "rsyslog": "/var/log/syslog",
+            "journald": True,
+            "auditd": False,
+            "nft": False,
+            "fim": {"paths": ["/etc"]},
+            "sca": False,
+            "inventory": False,
+            "malware": {"yara_rules": str(config_dir / "yara")},
+            "gossamer": {"enabled": True, "repo": ".", "interval": 3600},
+        },
+    }
 
 
 def _write_bytes(path: Path, data: bytes) -> Path:
@@ -181,9 +194,7 @@ def _issue_cert(ca_cert, ca_key, cn: str, config_dir: Path, name: str, is_server
 
     if is_server:
         builder = builder.add_extension(
-            x509.ExtendedKeyUsage(
-                [x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]
-            ),
+            x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]),
             critical=False,
         ).add_extension(
             x509.SubjectAlternativeName(
@@ -197,9 +208,7 @@ def _issue_cert(ca_cert, ca_key, cn: str, config_dir: Path, name: str, is_server
         )
     else:
         builder = builder.add_extension(
-            x509.ExtendedKeyUsage(
-                [x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH]
-            ),
+            x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH]),
             critical=False,
         )
 
@@ -213,8 +222,12 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> 
     """Scaffold a role config + TLS material. Returns the written config path."""
     config_dir = Path(config_dir) if config_dir else default_config_dir()
     config_dir.mkdir(parents=True, exist_ok=True)
+    data_dir = default_data_dir() if role == "server" else None
 
-    example = SERVER_EXAMPLE if role == "server" else AGENT_EXAMPLE
+    example = (
+        _server_example(config_dir, data_dir) if role == "server"
+        else _agent_example(config_dir)
+    )
     is_server = role == "server"
 
     ca_cert, ca_key, ca_path, _ = _load_or_create_ca(config_dir)

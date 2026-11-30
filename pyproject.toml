@@ -24,19 +24,23 @@ dependencies = [
     # macOS, and Windows.
     "cryptography>=41.0",
 ]
-# Ocelli is one installable tool with two roles (server/agent). Optional extras
-# reuse existing parts on-demand, following the suite philosophy: nothing is a
-# hard dependency, and everything degrades gracefully when absent.
+# Ocelli is one installable tool with two roles (server/agent). The Web viewer
+# (gossamer-web) is BUNDLED and served same-origin — it is core, not an extra.
+# The addons below are "essential albeit optional": important for full
+# detection coverage, but not required to install or run, and each degrades
+# gracefully when absent. System packages (zeek/sagan/rsyslog) have empty
+# extras since they install via their own packaging, not pip.
 
 [project.optional-dependencies]
 suricata = ["suricata>=7.0"]
 zeek     = []          # zeek is installed via its own packaging, not pip
+rsyslog  = []          # rsyslog is a system service, not a pip package
 sagan    = []          # sagan is a system package, not pip
 sigma    = ["sigma-cli>=1.0"]
 yara     = ["yara-python>=4.5"]
 geoip    = ["geoip2>=4.8"]
-gossamer = ["gossamer-suite>=0.1.0"]
-full     = ["ocelli[suricata,sigma,yara,geoip,gossamer]"]
+gossamer = ["gossamer-suite>=0.1.0"]  # supply-chain CLI (distinct from the bundled gossamer-web viewer)
+full     = ["ocelli[suricata,zeek,rsyslog,sagan,sigma,yara,geoip,gossamer]"]
 dev      = ["pytest>=8.0"]
 
 [project.scripts]
