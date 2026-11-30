@@ -5,7 +5,8 @@
   "tls": {
     "ca": "/etc/ocelli/ca.crt",
     "cert": "/etc/ocelli/server.crt",
-    "key": "/etc/ocelli/server.key"
+    "key": "/etc/ocelli/server.key",
+    "client_auth": false
   },
   "storage": {
     "backend": "sqlite",

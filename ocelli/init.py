@@ -1,10 +1,21 @@
-"""``ocelli init`` — scaffold config files and TLS certificates."""
+"""``ocelli init`` — scaffold config files and TLS certificates.
+
+Certificate generation uses the pure-Python ``cryptography`` library (not the
+``openssl`` CLI), so ``ocelli init`` behaves identically on Linux, macOS, and
+Windows.
+"""
 from __future__ import annotations
 
-import shutil
-import subprocess
+import datetime
+import ipaddress
+import os
 import sys
 from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 from . import config
 
@@ -16,6 +27,7 @@ SERVER_EXAMPLE = {
         "ca": "/etc/ocelli/ca.crt",
         "cert": "/etc/ocelli/server.crt",
         "key": "/etc/ocelli/server.key",
+        "client_auth": False,
     },
     "storage": {
         "backend": "sqlite",
@@ -55,82 +67,170 @@ AGENT_EXAMPLE = {
     },
 }
 
-DEFAULT_CONFIG_DIR = Path("/etc/ocelli")
+
+def default_config_dir() -> Path:
+    """Platform-aware default for TLS material + config.
+
+    Unix uses ``/etc/ocelli``; Windows uses ``%ProgramData%\\ocelli`` so a
+    bare ``ocelli init`` works on both without manual paths.
+    """
+    if os.name == "nt":
+        base = os.environ.get("PROGRAMDATA", "C:/ProgramData")
+        return Path(base) / "ocelli"
+    return Path("/etc/ocelli")
 
 
-def _openssl_available() -> bool:
-    return shutil.which("openssl") is not None
+def _write_bytes(path: Path, data: bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
 
 
-def _gen_ca(config_dir: Path) -> tuple[Path, Path]:
-    ca = config_dir / "ca.crt"
-    key = config_dir / "ca.key"
-    subprocess.run(
-        [
-            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-            "-keyout", str(key), "-out", str(ca), "-days", "3650",
-            "-subj", "/CN=Ocelli Local CA",
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+def _new_key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _key_pem(key) -> bytes:
+    return key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
     )
-    return ca, key
 
 
-def _gen_cert(config_dir: Path, ca: Path, ca_key: Path, name: str) -> tuple[Path, Path]:
-    cert = config_dir / f"{name}.crt"
-    key = config_dir / f"{name}.key"
-    csr = config_dir / f"{name}.csr"
-    subprocess.run(
-        [
-            "openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
-            "-keyout", str(key), "-out", str(csr),
-            "-subj", f"/CN=Ocelli {name}",
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+def _cert_pem(cert) -> bytes:
+    return cert.public_bytes(serialization.Encoding.PEM)
+
+
+def _load_or_create_ca(config_dir: Path):
+    """Return the CA cert + key, creating a self-signed CA if absent.
+
+    A CA is generated once and reused across server/agent ``init`` runs so both
+    roles trust the same issuer.
+    """
+    cert_path = config_dir / "ca.crt"
+    key_path = config_dir / "ca.key"
+    if cert_path.exists() and key_path.exists():
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+        return cert, key, cert_path, key_path
+
+    key = _new_key()
+    subject = issuer = x509.Name(
+        [x509.NameAttribute(NameOID.COMMON_NAME, "Ocelli Local CA")]
     )
-    subprocess.run(
-        [
-            "openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca),
-            "-CAkey", str(ca_key), "-CAcreateserial", "-out", str(cert),
-            "-days", "825",
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=1))
+        .not_valid_after(now + datetime.timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                key_cert_sign=True,
+                crl_sign=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .sign(key, hashes.SHA256())
     )
-    csr.unlink(missing_ok=True)
-    return cert, key
+    _write_bytes(cert_path, _cert_pem(cert))
+    _write_bytes(key_path, _key_pem(key))
+    return cert, key, cert_path, key_path
+
+
+def _issue_cert(ca_cert, ca_key, cn: str, config_dir: Path, name: str, is_server: bool):
+    key = _new_key()
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(ca_cert.subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=1))
+        .not_valid_after(now + datetime.timedelta(days=825))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                key_encipherment=True,
+                content_commitment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+    )
+
+    if is_server:
+        builder = builder.add_extension(
+            x509.ExtendedKeyUsage(
+                [x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]
+            ),
+            critical=False,
+        ).add_extension(
+            x509.SubjectAlternativeName(
+                [
+                    x509.DNSName("localhost"),
+                    x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+                    x509.IPAddress(ipaddress.ip_address("::1")),
+                ]
+            ),
+            critical=False,
+        )
+    else:
+        builder = builder.add_extension(
+            x509.ExtendedKeyUsage(
+                [x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH]
+            ),
+            critical=False,
+        )
+
+    cert = builder.sign(ca_key, hashes.SHA256())
+    cert_path = _write_bytes(config_dir / f"{name}.crt", _cert_pem(cert))
+    key_path = _write_bytes(config_dir / f"{name}.key", _key_pem(key))
+    return cert_path, key_path
 
 
 def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> Path:
     """Scaffold a role config + TLS material. Returns the written config path."""
-    config_dir = config_dir or DEFAULT_CONFIG_DIR
+    config_dir = Path(config_dir) if config_dir else default_config_dir()
     config_dir.mkdir(parents=True, exist_ok=True)
 
     example = SERVER_EXAMPLE if role == "server" else AGENT_EXAMPLE
+    is_server = role == "server"
 
-    if not _openssl_available():
-        print(
-            "openssl not found — skipping TLS certificate generation. "
-            "Install openssl or point config at existing certs.",
-            file=sys.stderr,
-        )
-    else:
-        ca, ca_key = _gen_ca(config_dir)
-        _gen_cert(config_dir, ca, ca_key, role)
-        if role == "server":
-            example["tls"]["ca"] = str(ca)
-            example["tls"]["cert"] = str(config_dir / "server.crt")
-            example["tls"]["key"] = str(config_dir / "server.key")
-        else:
-            example["tls"]["ca"] = str(ca)
-            example["tls"]["cert"] = str(config_dir / "agent.crt")
-            example["tls"]["key"] = str(config_dir / "agent.key")
+    ca_cert, ca_key, ca_path, _ = _load_or_create_ca(config_dir)
+    cert_path, key_path = _issue_cert(
+        ca_cert, ca_key,
+        cn=f"Ocelli {role}",
+        config_dir=config_dir,
+        name=role,
+        is_server=is_server,
+    )
 
-    out = out or Path.cwd() / f"{role}.json"
+    example["tls"]["ca"] = str(ca_path)
+    example["tls"]["cert"] = str(cert_path)
+    example["tls"]["key"] = str(key_path)
+
+    out = Path(out) if out else Path.cwd() / f"{role}.json"
     config.dump(out, example)
+    print(f"generated CA + {role} cert in {config_dir}", file=sys.stderr)
     return out

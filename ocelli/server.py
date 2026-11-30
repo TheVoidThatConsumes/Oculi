@@ -6,8 +6,11 @@ TLS HTTP server backed by SQLite. Endpoints:
 - ``POST /ingest``          accept one event, or a JSON array of events
 - ``GET  /events``          query stored events (event_type, source, host, since)
 - ``GET  /counts``          event_type histogram
+- ``GET  /gossamer/audit``  gossamer aggregate-report shape for Gossamer Web
+- ``GET  /``                serve the bundled Gossamer Web dashboard (same-origin)
 
-Default bind is loopback; TLS + mTLS optional via config.
+Default bind is loopback; TLS + mTLS optional via config. The dashboard is
+served same-origin, so no CORS is needed and none is emitted.
 """
 from __future__ import annotations
 
@@ -15,12 +18,17 @@ import json
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 from . import config
 from .schema import validate_event, ValidationError
 from .storage import Storage
 from .gossamer import suricata_alert_to_finding, events_to_aggregate_report
+
+# Bundled Gossamer Web dashboard (vendored from gossamer-suite/web/, Apache-2.0).
+WEB_DIR = Path(__file__).parent / "web"
+DASHBOARD = WEB_DIR / "dashboard.html"
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -35,18 +43,27 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        # Allow the static Gossamer Web dashboard (file:// or a different
-        # origin) to fetch read endpoints. Self-hosted localhost default; the
-        # wildcard is scoped to GET/read paths, and POST /ingest still relies
-        # on mTLS. Tighten this in the server config for anything exposed
-        # beyond loopback.
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
 
+    def _html(self, code: int, body: bytes) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_dashboard(self) -> None:
+        if not DASHBOARD.exists():
+            self._json(404, {"error": "dashboard.html not bundled"})
+            return
+        self._html(200, DASHBOARD.read_bytes())
+
     def do_GET(self):  # noqa: N802
         path = urlparse(self.path).path
-        if path == "/health":
+        if path in ("/", "/index.html"):
+            self._serve_dashboard()
+        elif path == "/health":
             self._json(200, {"status": "ok", "counts": self.storage.counts()})
         elif path == "/counts":
             self._json(200, {"counts": self.storage.counts()})
@@ -142,9 +159,12 @@ def run(config_path: str) -> None:
     if tls.get("cert") and tls.get("key"):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(tls["cert"], tls["key"])
-        if tls.get("ca"):
+        # Client-auth (mTLS) is opt-in: it gates the agent's /ingest, but the
+        # browser-facing dashboard needs plain server-TLS. Requiring client
+        # certs just because a CA is present would lock the browser out.
+        if tls.get("client_auth") and tls.get("ca"):
             ctx.load_verify_locations(tls["ca"])
-            ctx.verify_mode = ssl.CERT_REQUIRED  # mTLS
+            ctx.verify_mode = ssl.CERT_REQUIRED
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
 
     print(f"ocelli server listening on https://{listen}")

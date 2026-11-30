@@ -6,10 +6,23 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "GPL-3.0-or-later" }
 authors = [{ name = "David Obi" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
 dependencies = [
     "jsonschema>=4.20,<5.0",
     # date-time format validation would silently pass without this optional checker
     "rfc3339-validator>=0.1.4,<1.0",
+    # TLS certificate generation in `ocelli init` is pure-Python and cross-
+    # platform (no openssl CLI dependency); ships prebuilt wheels for Linux,
+    # macOS, and Windows.
+    "cryptography>=41.0",
 ]
 # Ocelli is one installable tool with two roles (server/agent). Optional extras
 # reuse existing parts on-demand, following the suite philosophy: nothing is a
@@ -31,9 +44,10 @@ ocelli = "ocelli.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["ocelli"]
-# schema.py loads JSON schemas at runtime from site-packages/schema/
-# (SCHEMA_DIR = Path(__file__).parent.parent / "schema") -- the wheel must ship
-# them or pip-installed `ocelli doctor` fails with FileNotFoundError.
+# schema.py loads JSON schemas at runtime from site-packages/schema/ (a top-
+# level data dir, hence the explicit force-include below). The bundled Web
+# dashboard lives inside the ocelli package (ocelli/web/) so the normal
+# package inclusion picks it up; server.py serves it same-origin.
 force-include = { "schema" = "schema" }
 
 [build-system]

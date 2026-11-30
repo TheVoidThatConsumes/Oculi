@@ -32,11 +32,23 @@ agent where traffic is already plaintext:
 
 ## Install
 
+PyPI-installable, pure-Python, and cross-platform (Linux, macOS, Windows) —
+same `Operating System :: OS Independent` stance as the rest of the Gossamer
+suite. Certificate generation uses `cryptography`, not the `openssl` CLI, so
+there is no platform-specific toolchain.
+
 ```bash
-pip install ocelli            # or: build the wheel and install it
-ocelli init --role server      # scaffolds server.json + TLS certs
-ocelli init --role agent       # scaffolds agent.json + TLS certs
+pip install ocelli            # installs jsonschema, rfc3339-validator, cryptography
+ocelli init --role server      # scaffolds server.json + CA + server cert
+ocelli init --role agent       # scaffolds agent.json + agent cert (reuses the CA)
 ocelli doctor                  # verify schema + runtime
+```
+
+Optional extras reuse suite parts on demand (nothing is a hard dependency):
+
+```bash
+pip install ocelli[gossamer]   # pulls gossamer-suite for the supply-chain collector
+pip install ocelli[full]       # suricata + sigma + yara + geoip + gossamer
 ```
 
 ## Run (single machine — both roles on one PC)
@@ -46,14 +58,25 @@ ocelli server --config server.json &
 ocelli agent  --config agent.json &
 ```
 
-The agent tails `/var/log/suricata/eve.json` and `/var/log/syslog`, normalizes
-each event to the Ocelli envelope, and POSTs it over TLS to the server's
-`/ingest`. The server stores it in SQLite and serves a query API.
+Then open the bundled dashboard: **`https://127.0.0.1:8443`** (server-TLS,
+same-origin — no CORS, nothing sent anywhere). The agent tails
+`/var/log/suricata/eve.json` and `/var/log/syslog`, normalizes each event to
+the Ocelli envelope, and POSTs it over TLS to `/ingest`. The server stores it
+in SQLite and serves the query API + dashboard from the same origin.
+
+### TLS model
+
+- **Web/read endpoints** — plain server-TLS (browser trusts the local CA).
+- **Agent → `/ingest`** — server TLS; enable mTLS with `tls.client_auth: true`
+  (the agent already presents its client cert when configured).
+- No `Access-Control-Allow-Origin` is ever emitted — the dashboard is served
+  same-origin, so CORS is unnecessary and absent.
 
 ### API
 
 | Method | Path | Purpose |
 |---|---|---|
+| `GET`  | `/` | bundled Gossamer Web dashboard |
 | `GET`  | `/health` | liveness + event counts |
 | `GET`  | `/counts` | event_type histogram |
 | `GET`  | `/events?event_type=alert&limit=100` | query stored events |
@@ -85,7 +108,7 @@ gossamer audit --json ───────┘                                  
 | GeoIP | enrichment | server |
 | SOAR | response (separate) | server |
 | gossamer-suite / gossamer-threat-feed | supply-chain intel | server |
-| Gossamer Web | viewer (replaces EveBox) | server |
+| Gossamer Web | viewer (bundled + served same-origin; replaces EveBox) | server |
 | Postgres / OpenSearch / S3 / cluster | optional scale | server |
 
 ## License
