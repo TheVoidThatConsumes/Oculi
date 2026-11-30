@@ -36,12 +36,14 @@ pip install ocelli[gossamer]   # pulls gossamer-suite for the supply-chain colle
 pip install ocelli[full]   # pulls the full ocelli package with all the add-ons 
 ```
 
-## Run (single machine, both roles sit in it)
+## Run (single machine)
 
 ```bash
 ocelli server --config server.json &
 ocelli agent  --config agent.json &
 ```
+*(run agent on other client machines as well if you have more than one to monitor)*
+
 
 Then open the bundled dashboard: **`https://127.0.0.1:8443`** (server-TLS,
 same-origin). The agent tails
@@ -96,7 +98,7 @@ gossamer audit --json ───────┘                                  
 | GeoIP | enrichment | server |
 | SOAR | response (separate) | server |
 | gossamer-suite / gossamer-threat-feed | supply-chain intel | server |
-| Gossamer Web | viewer (bundled + served same-origin; replaces EveBox) | server |
+| Gossamer Web | viewer (bundled + served same-origin) | server |
 | Postgres / OpenSearch / S3 / cluster | optional scale | server |
 
 
