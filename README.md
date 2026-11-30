@@ -1,15 +1,15 @@
 # Ocelli
 
-Ocelli is a lightweight, self-hosted SIEM that follows the Gossamer philosophy in its own right: **collect on
-the endpoint where traffic is already decrypted, store and analyze on a box
-you own, reuse existing parts on-demand, and never phone home.**
+Ocelli is a lightweight, self-hosted SIEM that follows the Gossamer philosophy in its own right: **it collects on
+the endpoint where traffic is already decrypted, stores and analyzes on a box
+you own, reuse existing parts on-demand, and never phones home.**
 
 
 ## Why Ocelli
 
 Commercial SIEMs (Splunk, Sentinel, QRadar, Falcon, Elastic) deliver
 `alert`/`dns`/`http`/`tls`/`ssh`/`flow` events by placing an **agent on the
-endpoint**, so the OS already decrypted the traffic before the agent sees it.
+endpoint**, so the OS already decrypts the traffic before the agent sees it.
 Ocelli does the same thing, without the pricing, the cloud, or the weight:
 
 - No Wazuh, no OpenSearch, no Elastic, no Splunk, no SaaS.
