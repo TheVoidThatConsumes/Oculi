@@ -3,616 +3,307 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Web — Gossamer Findings Dashboard</title>
+<title>Ocelli — SIEM</title>
 <style>
-/* No @import from Google Fonts on purpose: the dashboard's contract is
-   "nothing is sent anywhere", which a webfont request to Google would
-   break (IP + UA leak on every load). The stacks below fall back to
-   system fonts when the named fonts aren't installed locally. */
-
 :root{
-  --bg:#12151b;
-  --surface:#191d25;
-  --surface-2:#1f2530;
-  --line:#2a313d;
-  --line-soft:#232a34;
-  --ink:#e7eaf0;
-  --ink-dim:#8a93a6;
-  --ink-faint:#5a6274;
-  --thread:#6fe3c4;
-  --crit:#e5484d;
-  --crit-bg:#2a1618;
-  --high:#e8823a;
-  --high-bg:#2a1e12;
-  --med:#e8bb3a;
-  --med-bg:#2a2412;
-  --low:#4fa377;
-  --low-bg:#132a20;
-  --info:#5c7cfa;
-  --info-bg:#151c2e;
-  --radius:6px;
+  --bg:#0a0e14;
+  --surface:#11161f;
+  --card:#151b26;
+  --card-2:#1a2230;
+  --line:#1f2937;
+  --line-soft:#182130;
+  --ink:#e6edf3;
+  --ink-dim:#8b98ab;
+  --ink-faint:#5b6779;
+  --accent:#58a6ff;
+  --accent-dim:#1c2b40;
+  --crit:#f85149;
+  --high:#f0883e;
+  --med:#d29922;
+  --low:#3fb950;
+  --info:#79c0ff;
+  --radius:8px;
   --mono:'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --display:'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
 }
-
-/* ---------- SIEM theme (body[data-theme="siem"]) ----------
-   Cool blue/cyan "network ops" palette vs. the supply-chain mint/neutral
-   default. Same severity semantics, different accent + surface tint. */
-body[data-theme="siem"]{
-  --bg:#0b1020;
-  --surface:#12182b;
-  --surface-2:#1a2138;
-  --line:#2b3550;
-  --line-soft:#232c44;
-  --ink:#e6ecf7;
-  --ink-dim:#93a0bd;
-  --ink-faint:#5d6a8c;
-  --thread:#5aa9ff;
-  --crit:#f85149;
-  --crit-bg:#2a1316;
-  --high:#f0883e;
-  --high-bg:#2a1d12;
-  --med:#d29922;
-  --med-bg:#2a2212;
-  --low:#3fb950;
-  --low-bg:#11261a;
-  --info:#79c0ff;
-  --info-bg:#12223a;
+body[data-theme="supply-chain"]{
+  --accent:#6fe3c4;
+  --accent-dim:#12271f;
 }
-body[data-theme="siem"] ::selection{background:var(--thread);color:#06121f;}
-
-/* ---------- view tabs ---------- */
-.tabs{
-  display:flex;
-  gap:6px;
-  margin:20px 0 0;
-  border-bottom:1px solid var(--line);
-}
-.tab{
-  font-family:var(--mono);
-  font-size:12.5px;
-  font-weight:600;
-  letter-spacing:0.03em;
-  padding:9px 16px;
-  background:none;
-  border:none;
-  border-bottom:2px solid transparent;
-  color:var(--ink-dim);
-  cursor:pointer;
-  margin-bottom:-1px;
-}
-.tab:hover{color:var(--ink);}
-.tab.active{color:var(--thread);border-bottom-color:var(--thread);}
-
-/* ---------- SIEM event table ---------- */
-.event-type-badge{
-  display:inline-flex;
-  align-items:center;
-  padding:3px 9px;
-  border-radius:4px;
-  font-size:10.5px;
-  font-weight:600;
-  letter-spacing:0.04em;
-  white-space:nowrap;
-  background:var(--surface-2);
-  color:var(--ink-dim);
-  border:1px solid var(--line);
-}
-.event-type-badge.alert{color:var(--crit);border-color:var(--crit);background:var(--crit-bg);}
-.event-type-badge.dns{color:var(--info);border-color:var(--info);background:var(--info-bg);}
-.event-type-badge.http{color:var(--thread);}
-.event-type-badge.tls{color:var(--low);}
-.event-type-badge.ssh{color:var(--med);}
-.event-type-badge.flow{color:var(--ink-dim);}
-.event-type-badge.finding{color:var(--high);}
-td.ts{white-space:nowrap;color:var(--ink-faint);font-size:11.5px;}
-td.src{color:var(--ink-dim);white-space:nowrap;font-size:11.5px;}
-td.host{color:var(--ink-faint);white-space:nowrap;font-size:11.5px;}
-td.summary{color:var(--ink);font-size:12.5px;}
-
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;}
 body{
   background:var(--bg);
   color:var(--ink);
   font-family:var(--mono);
-  font-size:14px;
+  font-size:13px;
   line-height:1.5;
   -webkit-font-smoothing:antialiased;
 }
-::selection{background:var(--thread);color:#0b1410;}
-
-a{color:var(--thread);}
+::selection{background:var(--accent);color:#04121f;}
+a{color:var(--accent);}
 button{font-family:inherit;}
-:focus-visible{outline:2px solid var(--thread);outline-offset:2px;}
 
-.wrap{max-width:1180px;margin:0 auto;padding:28px 24px 80px;}
-
-/* ---------- header ---------- */
-.masthead{
+/* ---------- top bar ---------- */
+.topbar{
   display:flex;
-  align-items:flex-start;
-  justify-content:space-between;
-  gap:24px;
-  flex-wrap:wrap;
-  padding-bottom:22px;
+  align-items:center;
+  gap:20px;
+  padding:0 22px;
+  height:54px;
   border-bottom:1px solid var(--line);
+  background:var(--surface);
+  position:sticky;
+  top:0;
+  z-index:20;
 }
-.brand{display:flex;align-items:center;gap:10px;}
-.brand-mark{width:22px;height:22px;flex:none;}
-.brand-name{
+.brand{
+  display:flex;
+  align-items:center;
+  gap:9px;
   font-family:var(--display);
   font-weight:700;
-  font-size:19px;
+  font-size:16px;
   letter-spacing:0.01em;
 }
-.brand-sub{
-  font-family:var(--mono);
-  font-size:11px;
-  color:var(--ink-faint);
-  letter-spacing:0.06em;
-  text-transform:uppercase;
-  margin-top:2px;
-}
-.meta-line{
-  margin-top:14px;
-  display:flex;
-  flex-wrap:wrap;
-  gap:6px 18px;
-  font-size:12.5px;
-  color:var(--ink-dim);
-}
-.meta-line b{color:var(--ink);font-weight:600;}
-.meta-line .sep{color:var(--ink-faint);}
-.notice{
-  margin-top:8px;
-  font-size:11.5px;
-  padding:6px 10px;
-  border-radius:4px;
-  display:inline-block;
-  margin-right:8px;
-}
-.notice-info{background:var(--info-bg);color:var(--info);}
-.notice-warn{background:var(--high-bg);color:var(--high);}
-
-.gate{
+.brand .mark{
+  width:20px;height:20px;border-radius:5px;
+  background:radial-gradient(circle at 30% 30%, var(--accent), #0b3a5c);
+  box-shadow:0 0 12px var(--accent-dim);
   flex:none;
-  border-radius:var(--radius);
-  padding:14px 20px;
-  min-width:200px;
-  border:1px solid var(--line);
-  background:var(--surface);
 }
-.gate-label{
-  font-size:10.5px;
-  letter-spacing:0.1em;
-  text-transform:uppercase;
-  color:var(--ink-faint);
-  margin-bottom:6px;
+.brand .sub{
+  font-size:10px;color:var(--ink-faint);letter-spacing:0.12em;
+  text-transform:uppercase;font-weight:600;
 }
-.gate-status{
-  font-family:var(--display);
-  font-size:22px;
-  font-weight:700;
-  display:flex;
-  align-items:center;
-  gap:9px;
+.tabs{display:flex;gap:2px;margin-left:6px;}
+.tab{
+  font-family:var(--mono);font-size:12.5px;font-weight:600;
+  padding:6px 14px;background:none;border:none;border-radius:6px;
+  color:var(--ink-dim);cursor:pointer;
 }
-.gate-dot{width:9px;height:9px;border-radius:50%;flex:none;}
-.gate.pass .gate-dot{background:var(--low);box-shadow:0 0 0 3px var(--low-bg);}
-.gate.pass .gate-status{color:var(--low);}
-.gate.fail .gate-dot{background:var(--crit);box-shadow:0 0 0 3px var(--crit-bg);}
-.gate.fail .gate-status{color:var(--crit);}
-.gate-reason{margin-top:6px;font-size:11.5px;color:var(--ink-dim);}
+.tab:hover{color:var(--ink);}
+.tab.active{color:var(--accent);background:var(--accent-dim);}
+.status{
+  margin-left:auto;display:flex;align-items:center;gap:7px;
+  font-size:11.5px;color:var(--ink-dim);
+}
+.status .dot{width:8px;height:8px;border-radius:50%;background:var(--low);box-shadow:0 0 0 3px rgba(63,185,80,.18);}
+.status.offline .dot{background:var(--crit);box-shadow:0 0 0 3px rgba(248,81,73,.18);}
+.refresh{
+  font-size:11px;padding:4px 10px;border-radius:6px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink-dim);cursor:pointer;
+}
+.refresh:hover{color:var(--accent);border-color:var(--accent);}
 
-/* ---------- thread / severity breakdown (signature element) ---------- */
-.thread-section{padding:26px 0 22px;}
-.thread-title{
-  font-size:10.5px;
-  letter-spacing:0.1em;
-  text-transform:uppercase;
-  color:var(--ink-faint);
-  margin-bottom:16px;
-}
-.thread{
-  position:relative;
-  display:flex;
-  align-items:flex-end;
-  gap:0;
-  height:96px;
-}
-.thread-line{
-  position:absolute;
-  left:0;right:0;top:66px;
-  height:1px;
-  background:linear-gradient(90deg, transparent, var(--line) 4%, var(--line) 96%, transparent);
-}
-.node{
-  position:relative;
-  flex:1;
-  display:flex;
-  flex-direction:column;
-  align-items:center;
-  cursor:default;
-}
-.node-strand{
-  width:1px;
-  background:var(--line);
-  margin-bottom:0;
-}
-.node-bead{
-  border-radius:50%;
-  border:2px solid var(--bg);
-  z-index:2;
-  transition:transform .15s ease;
-}
-.node:hover .node-bead{transform:scale(1.15);}
-.node-count{
-  font-family:var(--display);
-  font-weight:700;
-  margin-top:10px;
-  font-size:15px;
-}
-.node-label{
-  font-size:10px;
-  letter-spacing:0.08em;
-  text-transform:uppercase;
-  color:var(--ink-faint);
-  margin-top:2px;
-}
-.node.crit .node-count,.node.crit .node-strand,.node.crit .node-bead{color:var(--crit);}
-.node.crit .node-bead{background:var(--crit);}
-.node.high .node-bead{background:var(--high);}
-.node.high .node-count{color:var(--high);}
-.node.med .node-bead{background:var(--med);}
-.node.med .node-count{color:var(--med);}
-.node.low .node-bead{background:var(--low);}
-.node.low .node-count{color:var(--low);}
-.node.info .node-bead{background:var(--info);}
-.node.info .node-count{color:var(--info);}
+/* ---------- layout ---------- */
+main{max-width:1240px;margin:0 auto;padding:20px 22px 60px;}
+section{display:block;}
+section[hidden]{display:none;}
 
-/* ---------- controls ---------- */
-.controls{
-  display:flex;
-  gap:10px;
-  flex-wrap:wrap;
-  align-items:center;
-  padding:18px 0;
-  border-top:1px solid var(--line);
+/* ---------- KPI cards ---------- */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px;}
+.kpi{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:14px 16px;
 }
-.chip{
-  font-family:var(--mono);
-  font-size:12px;
-  padding:6px 12px;
-  border-radius:999px;
-  border:1px solid var(--line);
-  background:var(--surface);
-  color:var(--ink-dim);
-  cursor:pointer;
-  display:flex;
-  align-items:center;
-  gap:7px;
-  transition:border-color .12s ease, color .12s ease;
+.kpi .label{font-size:10.5px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-faint);}
+.kpi .value{font-family:var(--display);font-size:30px;font-weight:700;line-height:1.1;margin-top:4px;}
+.kpi .delta{font-size:11px;color:var(--ink-faint);margin-top:2px;}
+.kpi.crit .value{color:var(--crit);}
+.kpi.high .value{color:var(--high);}
+.kpi.med .value{color:var(--med);}
+.kpi .value.accent{color:var(--accent);}
+
+/* ---------- grid of panels ---------- */
+.grid{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:12px;margin-bottom:14px;}
+.grid.two{grid-template-columns:1fr 1fr;}
+.panel{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:16px;
 }
-.chip:hover{border-color:var(--ink-faint);color:var(--ink);}
-.chip.active{color:var(--ink);border-color:var(--chip-color, var(--thread));background:var(--surface-2);}
-.chip .swatch{width:7px;height:7px;border-radius:50%;background:var(--chip-color, var(--ink-faint));}
-.spacer{flex:1;}
-.search{
-  font-family:var(--mono);
-  font-size:12.5px;
-  background:var(--surface);
-  border:1px solid var(--line);
-  color:var(--ink);
-  border-radius:var(--radius);
-  padding:8px 12px;
-  min-width:220px;
+.panel h3{
+  margin:0 0 12px;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;
+  color:var(--ink-faint);font-weight:600;
 }
-.search::placeholder{color:var(--ink-faint);}
-.search:focus{border-color:var(--thread);outline:none;}
+.panel h3 .count{color:var(--ink-dim);font-weight:400;}
+
+/* trend chart */
+.trend-svg{width:100%;height:140px;display:block;}
+.trend-svg .area{fill:var(--accent);opacity:.16;}
+.trend-svg .line{fill:none;stroke:var(--accent);stroke-width:2;}
+.trend-svg .grid{stroke:var(--line-soft);stroke-width:1;}
+.trend-svg .axis{fill:var(--ink-faint);font-size:9px;font-family:var(--mono);}
+
+/* horizontal bars */
+.bar-row{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:12px;}
+.bar-row .name{width:110px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none;}
+.bar-row .track{flex:1;height:14px;background:var(--line-soft);border-radius:4px;overflow:hidden;}
+.bar-row .fill{height:100%;border-radius:4px;min-width:2px;}
+.bar-row .val{width:34px;text-align:right;color:var(--ink);flex:none;font-size:11.5px;}
 
 /* ---------- table ---------- */
-.table-wrap{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;}
+.table-panel{padding:0;overflow:hidden;}
+.table-panel .t-head{
+  display:flex;align-items:center;gap:10px;padding:14px 16px;
+  border-bottom:1px solid var(--line);
+}
+.table-panel h3{margin:0;}
+.search{
+  margin-left:auto;background:var(--card-2);border:1px solid var(--line);color:var(--ink);
+  border-radius:6px;padding:6px 11px;font-family:var(--mono);font-size:12px;min-width:200px;
+}
+.search:focus{border-color:var(--accent);outline:none;}
+.search::placeholder{color:var(--ink-faint);}
 table{width:100%;border-collapse:collapse;}
 thead th{
-  text-align:left;
-  font-size:10.5px;
-  letter-spacing:0.08em;
-  text-transform:uppercase;
-  color:var(--ink-faint);
-  font-weight:600;
-  padding:11px 14px;
-  background:var(--surface);
-  border-bottom:1px solid var(--line);
-  cursor:pointer;
-  user-select:none;
-  white-space:nowrap;
+  text-align:left;font-size:10px;letter-spacing:0.07em;text-transform:uppercase;
+  color:var(--ink-faint);font-weight:600;padding:10px 14px;background:var(--card-2);
+  border-bottom:1px solid var(--line);cursor:pointer;user-select:none;white-space:nowrap;
 }
 thead th:hover{color:var(--ink);}
-thead th .arrow{opacity:0;margin-left:4px;font-size:9px;}
-thead th.sorted .arrow{opacity:1;color:var(--thread);}
-tbody tr{border-bottom:1px solid var(--line-soft);cursor:pointer;background:var(--bg);transition:background .1s ease;}
+thead th .arrow{opacity:0;font-size:9px;margin-left:3px;}
+thead th.sorted{color:var(--accent);}
+thead th.sorted .arrow{opacity:1;}
+tbody tr{border-bottom:1px solid var(--line-soft);cursor:pointer;}
+tbody tr:hover{background:var(--card-2);}
 tbody tr:last-child{border-bottom:none;}
-tbody tr:hover{background:var(--surface);}
-tbody td{padding:11px 14px;vertical-align:top;font-size:12.5px;}
-td.id{color:var(--ink-dim);white-space:nowrap;font-size:12px;}
-td.title{color:var(--ink);font-family:var(--display);font-weight:500;font-size:13px;}
-td.location{color:var(--ink-faint);white-space:nowrap;font-size:11.5px;}
-td.category{color:var(--ink-dim);white-space:nowrap;}
+tbody td{padding:9px 14px;vertical-align:top;font-size:12.5px;}
+td.time{color:var(--ink-faint);white-space:nowrap;font-size:11.5px;}
+td.mono{color:var(--ink-dim);white-space:nowrap;font-size:12px;}
+td.title{color:var(--ink);font-family:var(--display);font-weight:500;font-size:12.5px;}
+td.loc{color:var(--ink-faint);white-space:nowrap;font-size:11px;}
 
-.sev-badge{
-  display:inline-flex;
-  align-items:center;
-  gap:6px;
-  padding:3px 9px 3px 7px;
-  border-radius:4px;
-  font-size:10.5px;
-  font-weight:600;
-  letter-spacing:0.04em;
-  white-space:nowrap;
+/* badges */
+.badge{
+  display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:4px;
+  font-size:10.5px;font-weight:600;letter-spacing:0.03em;white-space:nowrap;
+  background:var(--card-2);color:var(--ink-dim);border:1px solid var(--line);
 }
-.sev-badge .dot{width:6px;height:6px;border-radius:50%;}
-.sev-badge.CRITICAL{background:var(--crit-bg);color:var(--crit);}
-.sev-badge.CRITICAL .dot{background:var(--crit);}
-.sev-badge.HIGH{background:var(--high-bg);color:var(--high);}
-.sev-badge.HIGH .dot{background:var(--high);}
-.sev-badge.MEDIUM{background:var(--med-bg);color:var(--med);}
-.sev-badge.MEDIUM .dot{background:var(--med);}
-.sev-badge.LOW{background:var(--low-bg);color:var(--low);}
-.sev-badge.LOW .dot{background:var(--low);}
-.sev-badge.INFO{background:var(--info-bg);color:var(--info);}
-.sev-badge.INFO .dot{background:var(--info);}
+.badge .dot{width:5px;height:5px;border-radius:50%;background:currentColor;}
+.sev-CRITICAL,.badge.crit{color:var(--crit);border-color:var(--crit);background:rgba(248,81,73,.12);}
+.sev-HIGH,.badge.high{color:var(--high);border-color:var(--high);background:rgba(240,136,62,.12);}
+.sev-MEDIUM,.badge.med{color:var(--med);border-color:var(--med);background:rgba(210,153,34,.12);}
+.sev-LOW,.badge.low{color:var(--low);border-color:var(--low);background:rgba(63,185,80,.12);}
+.sev-INFO,.badge.info{color:var(--info);border-color:var(--info);background:rgba(121,192,255,.12);}
+.badge.alert{color:var(--crit);border-color:var(--crit);}
+.badge.dns{color:var(--info);}
+.badge.http{color:var(--accent);}
+.badge.tls{color:var(--low);}
+.badge.ssh{color:var(--med);}
+.badge.flow{color:var(--ink-dim);}
+.badge.finding{color:var(--high);}
+.badge.syslog{color:var(--ink-dim);}
 
-.detail-row td{
-  padding:0;
-  background:var(--surface);
-}
-.detail-inner{padding:16px 20px 20px;border-top:1px dashed var(--line);}
-.detail-block{margin-bottom:12px;}
-.detail-block:last-child{margin-bottom:0;}
-.detail-label{
-  font-size:10px;letter-spacing:0.08em;text-transform:uppercase;
-  color:var(--ink-faint);margin-bottom:5px;
-}
-.detail-text{color:var(--ink-dim);font-size:12.5px;line-height:1.6;}
-.detail-text.evidence{
-  font-family:var(--mono);
-  background:var(--bg);
-  border:1px solid var(--line);
-  border-radius:4px;
-  padding:9px 11px;
-  color:var(--ink);
-  white-space:pre-wrap;
-  word-break:break-word;
-}
+/* detail row */
+.detail-row td{padding:0;background:var(--card-2);}
+.detail-inner{padding:12px 16px 14px;border-top:1px dashed var(--line);}
+.detail-inner .kv{font-size:11.5px;color:var(--ink-dim);font-family:var(--mono);white-space:pre-wrap;word-break:break-word;}
 
-.count-line{
-  padding:12px 2px 0;
-  font-size:11.5px;
-  color:var(--ink-faint);
-}
+/* empty / connect */
+.empty{padding:28px;text-align:center;color:var(--ink-faint);font-size:12.5px;}
+.count-line{padding:10px 16px;font-size:11px;color:var(--ink-faint);border-top:1px solid var(--line-soft);}
 
-/* ---------- empty / load state ---------- */
-.load-panel{
-  border:1px dashed var(--line);
-  border-radius:8px;
-  padding:48px 32px;
-  text-align:center;
-  margin-top:20px;
+/* connect overlay */
+.overlay{
+  position:fixed;inset:0;background:rgba(6,9,14,.82);backdrop-filter:blur(3px);
+  display:flex;align-items:center;justify-content:center;z-index:50;
 }
-.load-panel.dragover{border-color:var(--thread);background:var(--surface);}
-.load-title{
-  font-family:var(--display);
-  font-size:18px;
-  font-weight:600;
-  margin-bottom:8px;
+.overlay[hidden]{display:none;}
+.connect-card{
+  background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:30px 34px;max-width:440px;width:90%;text-align:center;
 }
-.load-sub{color:var(--ink-dim);font-size:12.5px;margin-bottom:22px;max-width:440px;margin-left:auto;margin-right:auto;}
-.load-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;}
+.connect-card h2{font-family:var(--display);font-size:19px;margin:0 0 8px;}
+.connect-card p{color:var(--ink-dim);font-size:12.5px;margin:0 0 18px;}
+.connect-card .row{display:flex;gap:8px;margin-bottom:10px;}
+.connect-card input{
+  flex:1;background:var(--card-2);border:1px solid var(--line);color:var(--ink);
+  border-radius:6px;padding:9px 12px;font-family:var(--mono);font-size:12.5px;
+}
+.connect-card input:focus{border-color:var(--accent);outline:none;}
 .btn{
-  font-family:var(--mono);
-  font-size:12.5px;
-  font-weight:600;
-  padding:9px 16px;
-  border-radius:var(--radius);
-  border:1px solid var(--line);
-  background:var(--surface);
-  color:var(--ink);
-  cursor:pointer;
+  font-family:var(--mono);font-size:12.5px;font-weight:600;padding:9px 16px;border-radius:6px;
+  border:1px solid var(--line);background:var(--card-2);color:var(--ink);cursor:pointer;
 }
-.btn:hover{border-color:var(--thread);color:var(--thread);}
-.btn.primary{background:var(--thread);color:#0b1410;border-color:var(--thread);}
-.btn.primary:hover{opacity:0.9;color:#0b1410;}
-#fileInput{display:none;}
-#historyFileInput{display:none;}
-.history-panel{
-  margin-top:22px;
-  padding-top:18px;
-  border-top:1px solid var(--line-soft);
-  text-align:left;
-  max-width:520px;
-  margin-left:auto;
-  margin-right:auto;
-}
-.history-toggle{
-  display:flex;
-  align-items:flex-start;
-  gap:9px;
-  font-size:11.5px;
-  color:var(--ink-dim);
-  cursor:pointer;
-}
-.history-toggle input{margin-top:2px;flex:none;}
-.history-sub{
-  margin-top:10px;
-  margin-left:24px;
-  font-size:11px;
-  color:var(--ink-faint);
-}
-.history-actions{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;}
-.history-actions .btn{padding:6px 12px;font-size:11.5px;}
-.history-status{font-size:11px;color:var(--ink-faint);}
-.paste-area{
-  width:100%;
-  max-width:640px;
-  margin:16px auto 0;
-  display:none;
-}
-.paste-area textarea{
-  width:100%;
-  height:140px;
-  background:var(--bg);
-  border:1px solid var(--line);
-  border-radius:6px;
-  color:var(--ink);
-  font-family:var(--mono);
-  font-size:11.5px;
-  padding:10px;
-  resize:vertical;
-}
-.paste-area .btn{margin-top:10px;}
+.btn:hover{border-color:var(--accent);color:var(--accent);}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#04121f;}
+.btn.primary:hover{opacity:.88;color:#04121f;}
+.btn.ghost{background:none;color:var(--ink-faint);font-size:11px;}
 .err{color:var(--crit);font-size:12px;margin-top:10px;display:none;}
 
-.server-panel{
-  margin-top:20px;
-  padding-top:16px;
-  border-top:1px solid var(--line-soft);
-  text-align:left;
-  max-width:520px;
-  margin-left:auto;
-  margin-right:auto;
-}
-.server-actions{
-  display:flex;
-  gap:10px;
-  align-items:center;
-  margin-top:10px;
-}
-.server-actions .search{flex:1;min-width:0;}
-.server-actions .btn{padding:8px 14px;}
-
-.dashboard{display:none;}
-.top-actions{display:flex;justify-content:flex-end;align-items:center;gap:14px;margin-bottom:-6px;}
-.link-btn{
-  background:none;border:none;color:var(--ink-faint);font-family:var(--mono);
-  font-size:11.5px;cursor:pointer;text-decoration:underline;text-underline-offset:2px;
-}
-.link-btn:hover{color:var(--thread);}
-
-.no-results{padding:32px;text-align:center;color:var(--ink-faint);font-size:12.5px;}
-
 footer.note{
-  margin-top:36px;
-  padding-top:16px;
-  border-top:1px solid var(--line);
-  color:var(--ink-faint);
-  font-size:11px;
-  display:flex;
-  justify-content:space-between;
-  flex-wrap:wrap;
-  gap:8px;
+  margin-top:20px;color:var(--ink-faint);font-size:11px;
+  display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;
 }
 
-@media (max-width:640px){
-  .thread{overflow-x:auto;}
-  .masthead{flex-direction:column;}
-  .gate{width:100%;}
-  td.location, td.category{display:none;}
+@media (max-width:900px){
+  .grid,.grid.two{grid-template-columns:1fr;}
+  .kpis{grid-template-columns:repeat(2,1fr);}
 }
 </style>
 </head>
-<body>
-<div class="wrap">
+<body data-theme="siem">
 
-  <div class="masthead">
-    <div>
-      <div class="brand">
-        <svg class="brand-mark" viewBox="0 0 24 24" fill="none">
-          <circle cx="12" cy="12" r="2" fill="#6fe3c4"/>
-          <path d="M12 12 L12 2 M12 12 L20.8 6.5 M12 12 L20.8 17.5 M12 12 L12 22 M12 12 L3.2 17.5 M12 12 L3.2 6.5" stroke="#3a4250" stroke-width="1"/>
-          <circle cx="12" cy="2" r="1.5" fill="#5a6274"/>
-          <circle cx="20.8" cy="6.5" r="1.5" fill="#5a6274"/>
-          <circle cx="20.8" cy="17.5" r="1.5" fill="#5a6274"/>
-          <circle cx="12" cy="22" r="1.5" fill="#5a6274"/>
-          <circle cx="3.2" cy="17.5" r="1.5" fill="#5a6274"/>
-          <circle cx="3.2" cy="6.5" r="1.5" fill="#5a6274"/>
-        </svg>
-        <div>
-          <div class="brand-name">Web</div>
-          <div class="brand-sub">Gossamer findings dashboard</div>
-        </div>
-      </div>
-      <div class="meta-line" id="metaLine"></div>
-    </div>
-    <div class="gate" id="gate">
-      <div class="gate-label">CI gate</div>
-      <div class="gate-status"><span class="gate-dot"></span><span id="gateText">—</span></div>
-      <div class="gate-reason" id="gateReason"></div>
-    </div>
+<header class="topbar">
+  <div class="brand">
+    <span class="mark"></span>
+    <span>Ocelli <span class="sub">SIEM</span></span>
   </div>
-
-  <!-- VIEW TABS -->
-  <div class="tabs" id="tabs">
-    <button class="tab active" data-view="supply-chain">Supply Chain</button>
-    <button class="tab" data-view="siem">SIEM</button>
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-view="siem">SIEM</button>
+    <button class="tab" data-view="supply-chain">Supply Chain</button>
+  </nav>
+  <div class="status offline" id="status">
+    <span class="dot"></span><span id="statusText">disconnected</span>
   </div>
+  <button class="refresh" id="refreshBtn">↻ refresh</button>
+</header>
 
-  <!-- LOAD STATE -->
-  <div class="load-panel" id="loadPanel">
-    <div class="load-title">Load a scan to render the dashboard</div>
-    <div class="load-sub">Drop a <code>gossamer audit --json</code> file, browse for one, or paste the JSON directly. Nothing here is sent anywhere — this reads the report in your browser and renders it once.</div>
-    <div class="load-actions">
-      <button class="btn primary" id="browseBtn">Choose file</button>
-      <button class="btn" id="pasteBtn">Paste JSON</button>
-      <button class="btn" id="sampleBtn">Load sample</button>
-    </div>
-    <input type="file" id="fileInput" accept="application/json,.json">
-    <div class="paste-area" id="pasteArea">
-      <textarea id="pasteText" placeholder="Paste gossamer audit --json output here"></textarea>
-      <button class="btn primary" id="pasteSubmit">Render</button>
-    </div>
-    <div class="err" id="errMsg"></div>
+<main>
 
-    <div class="server-panel">
-      <div class="history-sub">Connect to an Ocelli server to pull live findings + SIEM events (fetch on request, nothing sent automatically).</div>
-      <div class="server-actions">
-        <input class="search" id="serverUrl" type="text" placeholder="https://127.0.0.1:8443">
-        <button class="btn" id="connectBtn">Connect</button>
+  <!-- ============ SIEM VIEW ============ -->
+  <section id="view-siem">
+    <div class="kpis" id="siemKpis"></div>
+    <div class="grid">
+      <div class="panel"><h3>Event volume over time</h3><div id="siemTrend"></div></div>
+      <div class="panel"><h3>Event types</h3><div id="siemTypes"></div></div>
+      <div class="panel"><h3>Top sources</h3><div id="siemSources"></div></div>
+    </div>
+    <div class="panel table-panel">
+      <div class="t-head">
+        <h3>Live events</h3>
+        <input class="search" id="siemSearch" placeholder="Filter by type, source, summary…">
       </div>
+      <table>
+        <thead>
+          <tr>
+            <th data-key="timestamp">Time<span class="arrow">▾</span></th>
+            <th data-key="event_type">Type<span class="arrow">▾</span></th>
+            <th data-key="source">Source<span class="arrow">▾</span></th>
+            <th data-key="host">Host<span class="arrow">▾</span></th>
+            <th>Summary</th>
+          </tr>
+        </thead>
+        <tbody id="siemTbody"></tbody>
+      </table>
+      <div class="count-line" id="siemCount"></div>
     </div>
+  </section>
 
-    <div class="history-panel">
-      <label class="history-toggle">
-        <input type="checkbox" id="historyToggle">
-        <span>Track history (local SQLite, opt-in — nothing is sent anywhere, and nothing persists unless you save the file yourself)</span>
-      </label>
-      <div class="history-sub" id="historySub" style="display:none">
-        Each report you load will be recorded in an in-memory history database, keyed on finding id + location.
-        <div class="history-actions">
-          <button class="btn" id="loadHistoryBtn">Load existing history file…</button>
-          <span class="history-status" id="historyStatus">Starting fresh — no history file loaded.</span>
-        </div>
-        <input type="file" id="historyFileInput" accept=".sqlite,.db,application/x-sqlite3">
+  <!-- ============ SUPPLY CHAIN VIEW ============ -->
+  <section id="view-supply-chain" hidden>
+    <div class="kpis" id="scKpis"></div>
+    <div class="grid">
+      <div class="panel"><h3>Severity</h3><div id="scSeverity"></div></div>
+      <div class="panel"><h3>Categories</h3><div id="scCategories"></div></div>
+      <div class="panel"><h3>Tools</h3><div id="scTools"></div></div>
+    </div>
+    <div class="panel table-panel">
+      <div class="t-head">
+        <h3>Findings</h3>
+        <input class="search" id="scSearch" placeholder="Filter by id, title, category, location…">
       </div>
-    </div>
-  </div>
-
-  <!-- DASHBOARD -->
-  <div class="dashboard" id="dashboard">
-    <div class="top-actions">
-      <span class="history-status" id="dashboardHistoryStatus"></span>
-      <button class="link-btn" id="saveHistoryBtn" style="display:none">Save history file</button>
-      <button class="link-btn" id="loadAnother">Load a different report</button>
-    </div>
-
-    <div class="thread-section">
-      <div class="thread-title">Severity breakdown</div>
-      <div class="thread" id="thread"></div>
-    </div>
-
-    <div class="controls" id="controls"></div>
-
-    <div class="table-wrap">
       <table>
         <thead>
           <tr>
@@ -624,609 +315,109 @@ footer.note{
             <th data-key="location">Location<span class="arrow">▾</span></th>
           </tr>
         </thead>
-        <tbody id="tbody"></tbody>
+        <tbody id="scTbody"></tbody>
       </table>
+      <div class="count-line" id="scCount"></div>
     </div>
-    <div class="count-line" id="countLine"></div>
+  </section>
 
-    <footer class="note">
-      <span>Stateless mode — single run, nothing persisted, no network calls.</span>
-      <span id="schemaVersion"></span>
-    </footer>
+  <footer class="note">
+    <span>Offline-first · nothing is sent anywhere · same-origin</span>
+    <span id="schemaVer"></span>
+  </footer>
+</main>
+
+<!-- connect overlay -->
+<div class="overlay" id="overlay">
+  <div class="connect-card">
+    <h2>Connect to Ocelli</h2>
+    <p>This dashboard renders live data from an Ocelli server. Enter its address, or load a <code>gossamer audit --json</code> file for the supply-chain view.</p>
+    <div class="row">
+      <input id="serverUrl" type="text" placeholder="https://127.0.0.1:8443">
+      <button class="btn primary" id="connectBtn">Connect</button>
+    </div>
+    <button class="btn ghost" id="loadFileBtn">…or load a JSON report file</button>
+    <input type="file" id="fileInput" accept="application/json,.json" hidden>
+    <div class="err" id="errMsg"></div>
   </div>
-
-  <!-- SIEM DASHBOARD -->
-  <div class="dashboard" id="siemDashboard">
-    <div class="top-actions">
-      <span class="history-status" id="siemStatus"></span>
-      <button class="link-btn" id="siemLoadAnother">Load different data</button>
-    </div>
-
-    <div class="thread-section">
-      <div class="thread-title">Event type breakdown</div>
-      <div class="thread" id="siemThread"></div>
-    </div>
-
-    <div class="controls" id="siemControls"></div>
-
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th data-key="timestamp">Time<span class="arrow">▾</span></th>
-            <th data-key="event_type">Type<span class="arrow">▾</span></th>
-            <th data-key="source">Source<span class="arrow">▾</span></th>
-            <th data-key="host">Host<span class="arrow">▾</span></th>
-            <th data-key="summary">Summary<span class="arrow">▾</span></th>
-          </tr>
-        </thead>
-        <tbody id="siemTbody"></tbody>
-      </table>
-    </div>
-    <div class="count-line" id="siemCountLine"></div>
-  </div>
-
 </div>
 
 <script>
 (function(){
+  const $ = s => document.querySelector(s);
   const SEV_ORDER = ['CRITICAL','HIGH','MEDIUM','LOW','INFO'];
+  const SEV_COLOR = {CRITICAL:'var(--crit)',HIGH:'var(--high)',MEDIUM:'var(--med)',LOW:'var(--low)',INFO:'var(--info)'};
+  const ID_PREFIX_MAP = {'TW':'tokenwatch','PW':'pipewatch','VS':'vsac','ML':'molt','OC':'ocelli'};
+  const resolveTool = f => ID_PREFIX_MAP[(f.id||'').split('-')[0]] || null;
 
-  // Mirrors registry.py's ToolSpec.id_prefix -- findings don't carry an
-  // explicit per-finding "tool" field, only a tool-prefixed id. Keep this
-  // in sync with gossamer/registry.py's REGISTRY when tools are added.
-  const ID_PREFIX_MAP = {
-    'TW': 'tokenwatch',
-    'PW': 'pipewatch',
-    'VS': 'vsac',
-    'ML': 'molt',
-    'OC': 'ocelli'
-  };
-  function resolveTool(finding){
-    const prefix = (finding.id || '').split('-')[0];
-    return ID_PREFIX_MAP[prefix] || null;
-  }
-  const SEV_META = {
-    CRITICAL:{cls:'crit', color:'var(--crit)', label:'Critical'},
-    HIGH:{cls:'high', color:'var(--high)', label:'High'},
-    MEDIUM:{cls:'med', color:'var(--med)', label:'Medium'},
-    LOW:{cls:'low', color:'var(--low)', label:'Low'},
-    INFO:{cls:'info', color:'var(--info)', label:'Info'}
-  };
-
-  let envelope = null;
-  let activeFilters = new Set();
-  let searchTerm = '';
-  let sortKey = 'severity';
-  let sortDir = 1;
-  let expandedId = null;
-
-  // ---- Phase 2: opt-in local history (sql.js / WASM SQLite) ----
-  // Default path (history off) is byte-for-byte Phase 1 behavior. Nothing
-  // in this block runs, and sql.js is never even fetched, unless the user
-  // explicitly checks "Track history". No File System Access API is used
-  // on purpose -- that API grants a directory handle Web could quietly
-  // write to on every future load, which is a much quieter breach of
-  // "stateless by default" than an explicit Save button. Persistence here
-  // is always a file the user owns and explicitly hands back to the tool.
-  const SQLJS_CDN_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/';
-  let SQL = null;          // sql.js module, loaded lazily
-  let historyDb = null;    // in-memory sql.js Database instance
-  let historyEnabled = false;
-  let historyLoadedFromFile = false;
-
-  async function ensureSqlJsLoaded(){
-    if(SQL) return SQL;
-    await new Promise((resolve, reject) => {
-      if(window.initSqlJs){ resolve(); return; }
-      const s = document.createElement('script');
-      s.src = SQLJS_CDN_BASE + 'sql-wasm.js';
-      // SRI from cdnjs (sha512, computed at pin time for 1.10.3). Note the
-      // .wasm file itself is fetched by sql.js internally and can't carry an
-      // integrity attribute from here — the loader script is integrity-
-      // checked, and the wasm comes from the same pinned CDN path.
-      s.integrity = 'sha512-+6Q7hv5pGUBXOuHWw8OdQx3ac7DzM3oJhYqz7SHDku0yl9EBdMqegoPed4GsHRoNF/VQYK2LTYewAIEBrEf/3w==';
-      s.crossOrigin = 'anonymous';
-      s.onload = resolve;
-      s.onerror = () => reject(new Error('Could not load sql.js from the CDN — check network access, or history tracking is unavailable this session.'));
-      document.head.appendChild(s);
-    });
-    SQL = await window.initSqlJs({ locateFile: f => SQLJS_CDN_BASE + f });
-    return SQL;
-  }
-
-  function ensureHistorySchema(dbInst){
-    // finding_json holds the full finding blob (description/evidence/etc)
-    // as opaque JSON text. location is stored and compared as an opaque
-    // string too -- per finding-envelope.schema.json, its shape differs
-    // per tool (commit+path vs pipeline+step, etc), so it's never parsed
-    // or structurally compared here, only used for equality in the
-    // (finding_id, location) identity key.
-    dbInst.run(`
-      CREATE TABLE IF NOT EXISTS history (
-        row_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        finding_id TEXT NOT NULL,
-        location TEXT NOT NULL,
-        severity TEXT NOT NULL,
-        category TEXT NOT NULL,
-        title TEXT NOT NULL,
-        tool TEXT,
-        run_timestamp TEXT NOT NULL,
-        repo TEXT,
-        finding_json TEXT NOT NULL,
-        UNIQUE(finding_id, location, run_timestamp)
-      );
-      CREATE INDEX IF NOT EXISTS idx_history_identity ON history(finding_id, location);
-    `);
-  }
-
-  async function recordRunToHistory(env){
-    // NOTE: run_timestamp is part of the UNIQUE(finding_id, location,
-    // run_timestamp) constraint below, so history correctness depends on
-    // env.timestamp being both present and unique per aggregate() call.
-    // True today -- aggregate.py sets it once via
-    // datetime.now(timezone.utc).isoformat() per invocation -- but this is
-    // an implicit dependency Web has on that behavior. If aggregate.py
-    // ever re-serves a cached report without a fresh timestamp, two
-    // distinct runs could collide under INSERT OR IGNORE and the second
-    // run's findings would silently fail to record. Not a problem now;
-    // just flagging the coupling so it isn't rediscovered the hard way.
-    try{
-      await ensureSqlJsLoaded();
-      if(!historyDb){ historyDb = new SQL.Database(); }
-      ensureHistorySchema(historyDb);
-      const stmt = historyDb.prepare(`
-        INSERT OR IGNORE INTO history
-          (finding_id, location, severity, category, title, tool, run_timestamp, repo, finding_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      env.findings.forEach(f => {
-        stmt.run([
-          f.id || '', f.location || '', f.severity || '', f.category || '', f.title || '',
-          resolveTool(f) || '', env.timestamp || '', env.repo || '',
-          JSON.stringify(f)
-        ]);
-      });
-      stmt.free();
-      setHistoryStatus(`History: ${countHistoryRows()} finding-runs recorded this session.`);
-    } catch(e){
-      // Core dashboard rendering must be unaffected by history failures --
-      // independent failure domains, same principle as backended mode's
-      // network path being independent of its persistence path.
-      setHistoryStatus(`History recording failed: ${e.message}`, true);
-    }
-  }
-
-  function countHistoryRows(){
-    if(!historyDb) return 0;
-    const res = historyDb.exec('SELECT COUNT(*) FROM history');
-    return res.length ? res[0].values[0][0] : 0;
-  }
-
-  function setHistoryStatus(msg, isError){
-    const targets = [$('#historyStatus'), $('#dashboardHistoryStatus')];
-    targets.forEach(el => { if(el){ el.textContent = msg; el.style.color = isError ? 'var(--crit)' : ''; } });
-  }
-
-  function exportHistoryFile(){
-    if(!historyDb){ setHistoryStatus('No history recorded yet — load a report with history tracking on first.', true); return; }
-    const bytes = historyDb.export();
-    const blob = new Blob([bytes], {type:'application/x-sqlite3'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `gossamer-web-history-${new Date().toISOString().slice(0,10)}.sqlite`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  }
-
-  async function importHistoryFile(file){
-    try{
-      await ensureSqlJsLoaded();
-      const buf = new Uint8Array(await file.arrayBuffer());
-      historyDb = new SQL.Database(buf);
-      ensureHistorySchema(historyDb); // no-op if the table already exists
-      historyLoadedFromFile = true;
-      setHistoryStatus(`Loaded "${file.name}" — ${countHistoryRows()} finding-runs on record.`);
-    } catch(e){
-      setHistoryStatus(`Could not load that file as history: ${e.message}`, true);
-    }
-  }
-
-  const $ = sel => document.querySelector(sel);
-  const loadPanel = $('#loadPanel');
-  const dashboard = $('#dashboard');
-  const errMsg = $('#errMsg');
-
-  function showError(msg){
-    errMsg.textContent = msg;
-    errMsg.style.display = 'block';
-  }
-  function clearError(){
-    errMsg.style.display = 'none';
-    errMsg.textContent = '';
-  }
-
-  // ---- validation against gossamer's aggregate-report shape ----
-  // (schema/aggregate-report.schema.json -- the merged suite-level report
-  // that `gossamer audit --json` / aggregate.py emits. NOT the same shape
-  // as finding-envelope.schema.json, which describes one tool's own
-  // standalone --json output before aggregate() merges it. aggregate()
-  // emits "suite"+"tools_run", never a top-level "tool".)
-  function validateEnvelope(data){
-    const required = ['schema_version','suite','timestamp','repo','tools_run','tools_missing','errors','findings','summary'];
-    for(const k of required){
-      if(!(k in data)) throw new Error(`Missing required field "${k}" in aggregate report.`);
-    }
-    if(data.schema_version !== '1.0'){
-      throw new Error(`Unsupported schema_version "${data.schema_version}" — this dashboard expects "1.0".`);
-    }
-    if(data.suite !== 'gossamer'){
-      throw new Error(`Unexpected "suite" value "${data.suite}" — this dashboard expects a gossamer aggregate report (suite: "gossamer"), not a single tool's own --json output.`);
-    }
-    if(!Array.isArray(data.tools_run)) throw new Error('"tools_run" must be an array.');
-    if(!Array.isArray(data.tools_missing)) throw new Error('"tools_missing" must be an array.');
-    if(!Array.isArray(data.errors)) throw new Error('"errors" must be an array.');
-    if(!Array.isArray(data.findings)) throw new Error('"findings" must be an array.');
-    data.findings.forEach((f, i) => {
-      for(const k of ['id','severity','category','title','location']){
-        if(!(k in f)) throw new Error(`Finding at index ${i} is missing required field "${k}".`);
-      }
-      if(!SEV_ORDER.includes(f.severity)){
-        throw new Error(`Finding "${f.id}" has invalid severity "${f.severity}".`);
-      }
-    });
-    const s = data.summary;
-    if(!s || typeof s.total !== 'number') throw new Error('"summary.total" is missing or not a number.');
-    return data;
-  }
-
-  function render(data){
-    envelope = data;
-    activeFilters = new Set();
-    searchTerm = '';
-    expandedId = null;
-    sortKey = 'severity'; sortDir = 1;
-
-    loadPanel.style.display = 'none';
-    dashboard.style.display = 'block';
-
-    renderMeta();
-    renderGate();
-    renderThread();
-    renderControls();
-    renderTable();
-    $('#schemaVersion').textContent = `schema v${data.schema_version}`;
-
-    $('#saveHistoryBtn').style.display = historyEnabled ? 'inline' : 'none';
-    if(historyEnabled){
-      $('#dashboardHistoryStatus').textContent = 'Recording…';
-      recordRunToHistory(data);
-    } else {
-      $('#dashboardHistoryStatus').textContent = '';
-    }
-  }
-
-  function renderMeta(){
-    const d = envelope;
-    const ts = new Date(d.timestamp);
-    const tsStr = isNaN(ts) ? d.timestamp : ts.toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'});
-    const toolsRunStr = (d.tools_run && d.tools_run.length) ? d.tools_run.join(', ') : 'no tools run';
-    $('#metaLine').innerHTML = `
-      <span><b>gossamer audit</b></span>
-      <span class="sep">·</span>
-      <span>${escapeHtml(toolsRunStr)}</span>
-      <span class="sep">·</span>
-      <span>${escapeHtml(d.repo)}</span>
-      <span class="sep">·</span>
-      <span>${escapeHtml(tsStr)}</span>
-      ${d.baseline_commit ? `<span class="sep">·</span><span>baseline <b>${escapeHtml(d.baseline_commit.slice(0,10))}</b></span>` : ''}
-    `;
-    renderNotices();
-  }
-
-  function renderNotices(){
-    const d = envelope;
-    const parts = [];
-    if(d.tools_missing && d.tools_missing.length){
-      parts.push(`<div class="notice notice-info">Not installed, skipped: <b>${d.tools_missing.map(escapeHtml).join(', ')}</b></div>`);
-    }
-    if(d.errors && d.errors.length){
-      const list = d.errors.map(e => `<b>${escapeHtml(e.tool)}</b> — ${escapeHtml(e.reason)}`).join('; ');
-      parts.push(`<div class="notice notice-warn">Ran but failed to report: ${list}</div>`);
-    }
-    if(d.warnings && d.warnings.length){
-      parts.push(`<div class="notice notice-warn">${d.warnings.map(escapeHtml).join('; ')}</div>`);
-    }
-    let host = $('#noticeHost');
-    if(!host){
-      host = document.createElement('div');
-      host.id = 'noticeHost';
-      $('#metaLine').insertAdjacentElement('afterend', host);
-    }
-    host.innerHTML = parts.join('');
-  }
-
-  function renderGate(){
-    // Must mirror aggregate.gate_passed(report, "HIGH") in gossamer/aggregate.py:
-    // fail on CRITICAL/HIGH findings AND on any non-scored finding (a
-    // non-scored finding means meaningful evaluation didn't happen for that
-    // finding's scope -- fail-closed regardless of severity threshold).
-    const s = envelope.summary;
-    const gateEl = $('#gate');
-    const blocking = SEV_ORDER.slice(0, 2);  // CRITICAL, HIGH
-    const blockingCount = blocking.reduce((acc, k) => acc + (s[k]||0), 0);
-    const nonScored = s.non_scored_count || 0;
-    const pass = blockingCount === 0 && nonScored === 0;
-    gateEl.classList.remove('pass','fail');
-    gateEl.classList.add(pass ? 'pass' : 'fail');
-    $('#gateText').textContent = pass ? 'Pass' : 'Fail';
-    const reasons = [];
-    if(blockingCount > 0) reasons.push(`${s.CRITICAL||0} critical, ${s.HIGH||0} high — blocking`);
-    if(nonScored > 0) reasons.push(`${nonScored} non-scored finding(s) — evaluation incomplete`);
-    $('#gateReason').textContent = pass
-      ? `No critical or high severity findings, none non-scored (${s.total} total)`
-      : reasons.join('; ');
-  }
-
-  function renderThread(){
-    const s = envelope.summary;
-    const max = Math.max(1, ...SEV_ORDER.map(k => s[k]||0));
-    const thread = $('#thread');
-    thread.innerHTML = '<div class="thread-line"></div>' + SEV_ORDER.map(sev => {
-      const meta = SEV_META[sev];
-      const count = s[sev]||0;
-      const size = 10 + Math.round((count/max) * 22);
-      const strandHeight = 66 - size/2;
-      return `
-        <div class="node ${meta.cls}" title="${count} ${meta.label.toLowerCase()}">
-          <div class="node-strand" style="height:${Math.max(0,strandHeight)}px"></div>
-          <div class="node-bead" style="width:${size}px;height:${size}px"></div>
-          <div class="node-count">${count}</div>
-          <div class="node-label">${meta.label}</div>
-        </div>`;
-    }).join('');
-  }
-
-  function renderControls(){
-    const s = envelope.summary;
-    const controls = $('#controls');
-    const chips = SEV_ORDER.map(sev => {
-      const meta = SEV_META[sev];
-      const count = s[sev]||0;
-      return `<button class="chip" data-sev="${sev}" style="--chip-color:${meta.color}">
-        <span class="swatch"></span>${meta.label} (${count})
-      </button>`;
-    }).join('');
-    controls.innerHTML = `
-      ${chips}
-      <div class="spacer"></div>
-      <input class="search" id="searchInput" type="text" placeholder="Filter by id, title, category, location…">
-    `;
-    controls.querySelectorAll('.chip').forEach(chip => {
-      chip.addEventListener('click', () => {
-        const sev = chip.dataset.sev;
-        if(activeFilters.has(sev)) activeFilters.delete(sev);
-        else activeFilters.add(sev);
-        chip.classList.toggle('active');
-        renderTable();
-      });
-    });
-    $('#searchInput').addEventListener('input', e => {
-      searchTerm = e.target.value.trim().toLowerCase();
-      renderTable();
-    });
-  }
-
-  function getFiltered(){
-    let list = envelope.findings.slice();
-    if(activeFilters.size > 0){
-      list = list.filter(f => activeFilters.has(f.severity));
-    }
-    if(searchTerm){
-      list = list.filter(f =>
-        (f.id||'').toLowerCase().includes(searchTerm) ||
-        (f.title||'').toLowerCase().includes(searchTerm) ||
-        (f.category||'').toLowerCase().includes(searchTerm) ||
-        (f.location||'').toLowerCase().includes(searchTerm)
-      );
-    }
-    list.sort((a,b) => {
-      let av, bv;
-      if(sortKey === 'severity'){
-        av = SEV_ORDER.indexOf(a.severity); bv = SEV_ORDER.indexOf(b.severity);
-      } else if(sortKey === 'tool'){
-        av = resolveTool(a) || ''; bv = resolveTool(b) || '';
-      } else {
-        av = (a[sortKey]||'').toString().toLowerCase();
-        bv = (b[sortKey]||'').toString().toLowerCase();
-      }
-      if(av < bv) return -1 * sortDir;
-      if(av > bv) return 1 * sortDir;
-      return 0;
-    });
-    return list;
-  }
-
-  function renderTable(){
-    const tbody = $('#tbody');
-    const list = getFiltered();
-
-    document.querySelectorAll('thead th').forEach(th => {
-      th.classList.toggle('sorted', th.dataset.key === sortKey);
-      th.querySelector('.arrow').textContent = (th.dataset.key === sortKey && sortDir === -1) ? '▴' : '▾';
-    });
-
-    if(list.length === 0){
-      tbody.innerHTML = `<tr><td colspan="5" class="no-results">No findings match the current filters.</td></tr>`;
-    } else {
-      tbody.innerHTML = list.map(f => rowHtml(f)).join('');
-    }
-
-    $('#countLine').textContent = `Showing ${list.length} of ${envelope.findings.length} findings`;
-
-    tbody.querySelectorAll('tr[data-id]').forEach(tr => {
-      tr.addEventListener('click', () => {
-        const id = tr.dataset.id;
-        expandedId = expandedId === id ? null : id;
-        renderTable();
-      });
-    });
-  }
-
-  function rowHtml(f){
-    const meta = SEV_META[f.severity];
-    const isOpen = expandedId === f.id;
-    const tool = resolveTool(f);
-    let html = `
-      <tr data-id="${escapeAttr(f.id)}">
-        <td><span class="sev-badge ${f.severity}"><span class="dot"></span>${f.severity}</span></td>
-        <td class="id">${escapeHtml(f.id)}</td>
-        <td class="category">${tool ? escapeHtml(tool) : '<span style="color:var(--ink-faint)">unknown</span>'}</td>
-        <td class="title">${escapeHtml(f.title)}</td>
-        <td class="category">${escapeHtml(f.category)}</td>
-        <td class="location">${escapeHtml(f.location)}</td>
-      </tr>`;
-    if(isOpen){
-      html += `
-      <tr class="detail-row">
-        <td colspan="6">
-          <div class="detail-inner">
-            ${f.description ? `<div class="detail-block"><div class="detail-label">Description</div><div class="detail-text">${escapeHtml(f.description)}</div></div>` : ''}
-            ${f.evidence ? `<div class="detail-block"><div class="detail-label">Evidence</div><div class="detail-text evidence">${escapeHtml(f.evidence)}</div></div>` : ''}
-            ${!f.description && !f.evidence ? `<div class="detail-text">No further detail provided by ${escapeHtml(resolveTool(f) || 'the reporting tool')} for this finding.</div>` : ''}
-          </div>
-        </td>
-      </tr>`;
-    }
-    return html;
-  }
-
-  document.querySelectorAll('thead th').forEach(th => {
-    th.addEventListener('click', () => {
-      const key = th.dataset.key;
-      if(sortKey === key) sortDir *= -1;
-      else { sortKey = key; sortDir = 1; }
-      renderTable();
-    });
-  });
-
-  function escapeHtml(str){
-    return String(str ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  }
-  function escapeAttr(str){ return escapeHtml(str); }
-
-  // ---- load flows ----
-  function tryLoad(text){
-    clearError();
-    let data;
-    try{
-      data = JSON.parse(text);
-    } catch(e){
-      showError('That is not valid JSON: ' + e.message);
-      return;
-    }
-    try{
-      validateEnvelope(data);
-    } catch(e){
-      showError(e.message);
-      return;
-    }
-    render(data);
-  }
-
-  $('#browseBtn').addEventListener('click', () => $('#fileInput').click());
-  $('#fileInput').addEventListener('change', e => {
-    const file = e.target.files[0];
-    if(!file) return;
-    const reader = new FileReader();
-    reader.onload = () => tryLoad(reader.result);
-    reader.readAsText(file);
-  });
-
-  $('#pasteBtn').addEventListener('click', () => {
-    $('#pasteArea').style.display = $('#pasteArea').style.display === 'block' ? 'none' : 'block';
-  });
-  $('#pasteSubmit').addEventListener('click', () => {
-    tryLoad($('#pasteText').value);
-  });
-
-  $('#sampleBtn').addEventListener('click', () => {
-    tryLoad(JSON.stringify(SAMPLE_ENVELOPE));
-  });
-
-  $('#loadAnother').addEventListener('click', () => {
-    dashboard.style.display = 'none';
-    loadPanel.style.display = 'block';
-    clearError();
-  });
-
-  $('#historyToggle').addEventListener('change', e => {
-    historyEnabled = e.target.checked;
-    $('#historySub').style.display = historyEnabled ? 'block' : 'none';
-    if(historyEnabled && !historyLoadedFromFile){
-      setHistoryStatus('Starting fresh — no history file loaded.');
-    }
-  });
-
-  $('#loadHistoryBtn').addEventListener('click', () => $('#historyFileInput').click());
-  $('#historyFileInput').addEventListener('change', e => {
-    const file = e.target.files[0];
-    if(file) importHistoryFile(file);
-  });
-
-  $('#saveHistoryBtn').addEventListener('click', exportHistoryFile);
-
-  ['dragover','dragenter'].forEach(evt =>
-    loadPanel.addEventListener(evt, e => { e.preventDefault(); loadPanel.classList.add('dragover'); })
-  );
-  ['dragleave','drop'].forEach(evt =>
-    loadPanel.addEventListener(evt, e => { e.preventDefault(); loadPanel.classList.remove('dragover'); })
-  );
-  loadPanel.addEventListener('drop', e => {
-    const file = e.dataTransfer.files[0];
-    if(!file) return;
-    const reader = new FileReader();
-    reader.onload = () => tryLoad(reader.result);
-    reader.readAsText(file);
-  });
-
-  const SAMPLE_ENVELOPE = {"schema_version": "1.0", "suite": "gossamer", "timestamp": "2026-08-05T09:50:41.397868+00:00", "repo": "github.com/example-org/example-service", "tools_run": ["tokenwatch", "pipewatch"], "tools_missing": ["vsac", "molt"], "errors": [], "findings": [{"id": "PW-PULL-001", "severity": "CRITICAL", "category": "pull-request-target", "title": "Pull request target detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_0/file_0.py:10", "evidence": "matched pattern in scan pass 0"}, {"id": "PW-INVALID-002", "severity": "LOW", "category": "invalid-pin", "title": "Invalid pin detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_1/file_1.py:11", "evidence": "matched pattern in scan pass 1"}, {"id": "PW-WORKFLOW-003", "severity": "LOW", "category": "workflow-chain", "title": "Workflow chain detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_2/file_2.py:12", "evidence": "matched pattern in scan pass 2"}, {"id": "PW-PULL-004", "severity": "INFO", "category": "pull-request-target", "title": "Pull request target detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_3/file_3.py:13", "evidence": "matched pattern in scan pass 3"}, {"id": "PW-MUTABLE-005", "severity": "INFO", "category": "mutable-pin", "title": "Mutable pin detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_4/file_4.py:14", "evidence": "matched pattern in scan pass 4"}, {"id": "PW-RUNNER-006", "severity": "HIGH", "category": "runner-drift", "title": "Runner drift detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_5/file_5.py:15", "evidence": "matched pattern in scan pass 5"}, {"id": "PW-MUTABLE-007", "severity": "LOW", "category": "mutable-pin", "title": "Mutable pin detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_6/file_6.py:16", "evidence": "matched pattern in scan pass 6"}, {"id": "TW-SECRET-001", "severity": "CRITICAL", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_0/file_7.py:17", "evidence": "matched pattern in scan pass 7"}, {"id": "TW-SECRET-002", "severity": "LOW", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_1/file_8.py:18", "evidence": "matched pattern in scan pass 8"}, {"id": "TW-SECRET-003", "severity": "CRITICAL", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_2/file_9.py:19", "evidence": "matched pattern in scan pass 9"}, {"id": "TW-SECRET-004", "severity": "MEDIUM", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_3/file_10.py:20", "evidence": "matched pattern in scan pass 10"}, {"id": "PW-MUTABLE-008", "severity": "LOW", "category": "mutable-pin", "title": "Mutable pin detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_4/file_11.py:21", "evidence": "matched pattern in scan pass 11"}, {"id": "TW-SECRET-005", "severity": "CRITICAL", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_5/file_12.py:22", "evidence": "matched pattern in scan pass 12"}, {"id": "TW-SECRET-006", "severity": "INFO", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_6/file_13.py:23", "evidence": "matched pattern in scan pass 13"}, {"id": "PW-PERMISSION-009", "severity": "MEDIUM", "category": "permission-misconfig", "title": "Permission misconfig detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_0/file_14.py:24", "evidence": "matched pattern in scan pass 14"}, {"id": "PW-SCRIPT-010", "severity": "MEDIUM", "category": "script-injection", "title": "Script injection detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_1/file_15.py:25", "evidence": "matched pattern in scan pass 15"}, {"id": "TW-SECRET-007", "severity": "HIGH", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_2/file_16.py:26", "evidence": "matched pattern in scan pass 16"}, {"id": "TW-SECRET-008", "severity": "LOW", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_3/file_17.py:27", "evidence": "matched pattern in scan pass 17"}, {"id": "TW-SECRET-009", "severity": "LOW", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_4/file_18.py:28", "evidence": "matched pattern in scan pass 18"}, {"id": "TW-SECRET-010", "severity": "HIGH", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_5/file_19.py:29", "evidence": "matched pattern in scan pass 19"}, {"id": "TW-SECRET-011", "severity": "CRITICAL", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_6/file_20.py:30", "evidence": "matched pattern in scan pass 20"}, {"id": "PW-PERMISSION-011", "severity": "HIGH", "category": "permission-misconfig", "title": "Permission misconfig detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_0/file_21.py:31", "evidence": "matched pattern in scan pass 21"}, {"id": "PW-WORKFLOW-012", "severity": "LOW", "category": "workflow-chain", "title": "Workflow chain detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_1/file_22.py:32", "evidence": "matched pattern in scan pass 22"}, {"id": "TW-SECRET-012", "severity": "LOW", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_2/file_23.py:33", "evidence": "matched pattern in scan pass 23"}, {"id": "TW-SECRET-013", "severity": "MEDIUM", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_3/file_24.py:34", "evidence": "matched pattern in scan pass 24"}, {"id": "PW-PERMISSION-013", "severity": "LOW", "category": "permission-misconfig", "title": "Permission misconfig detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_4/file_25.py:35", "evidence": "matched pattern in scan pass 25"}, {"id": "TW-SECRET-014", "severity": "MEDIUM", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_5/file_26.py:36", "evidence": "matched pattern in scan pass 26"}, {"id": "TW-SECRET-015", "severity": "LOW", "category": "secret-exposure", "title": "Secret exposure detected", "description": "Full remediation guidance would go here, describing the finding and how to fix it.", "location": "src/module_6/file_27.py:37", "evidence": "matched pattern in scan pass 27"}], "summary": {"total": 28, "CRITICAL": 5, "HIGH": 4, "MEDIUM": 5, "LOW": 11, "INFO": 3}};
-  // ---- view switching (supply-chain vs SIEM) ----
-  const siemDashboard = $('#siemDashboard');
+  // ---- state ----
   let siemEvents = [];
-  let siemFilters = new Set();
-  let siemSearchTerm = '';
-  let siemSortKey = 'timestamp';
-  let siemSortDir = -1;
+  let scFindings = [];
+  let scMeta = null;
+  let siemSort = {key:'timestamp',dir:-1};
+  let scSort = {key:'severity',dir:1};
+  let siemFilter = '';
+  let scFilter = '';
+  let expanded = null;
+  let base = '';
 
+  function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+  // ---- tabs / theme ----
   function switchView(view){
-    const isSiem = view === 'siem';
-    document.body.dataset.theme = isSiem ? 'siem' : 'supply-chain';
-    $('#dashboard').style.display = (!isSiem && envelope) ? 'block' : 'none';
-    siemDashboard.style.display = (isSiem && siemEvents.length) ? 'block' : 'none';
-    document.querySelectorAll('.tab').forEach(t => {
-      t.classList.toggle('active', t.dataset.view === view);
-    });
+    document.body.dataset.theme = view === 'supply-chain' ? 'supply-chain' : 'siem';
+    $('#view-siem').hidden = view !== 'siem';
+    $('#view-supply-chain').hidden = view !== 'supply-chain';
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
+  }
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
+
+  // ---- status ----
+  function setStatus(ok, text){
+    $('#status').classList.toggle('offline', !ok);
+    $('#statusText').textContent = text;
   }
 
-  document.querySelectorAll('.tab').forEach(tab => {
-    tab.addEventListener('click', () => switchView(tab.dataset.view));
-  });
-
-  function validateEvents(data){
-    if(!data || !Array.isArray(data.events)){
-      throw new Error('Expected an Ocelli /events payload: {"events": [...]}.');
+  // ---- fetch ----
+  async function fetchData(){
+    try{
+      const [evRes, scRes] = await Promise.all([
+        fetch(base + '/events?limit=5000'),
+        fetch(base + '/gossamer/audit')
+      ]);
+      if(!evRes.ok) throw new Error('/events HTTP ' + evRes.status);
+      const evData = await evRes.json();
+      if(!Array.isArray(evData.events)) throw new Error('unexpected /events shape');
+      siemEvents = evData.events;
+      if(scRes.ok){
+        scMeta = await scRes.json();
+        scFindings = scMeta.findings || [];
+        $('#schemaVer').textContent = 'gossamer schema v' + (scMeta.schema_version || '?');
+      }
+      $('#overlay').hidden = true;
+      setStatus(true, 'connected · ' + (base.replace(/^https?:\/\//,'') || 'localhost'));
+      renderSiem();
+      renderSupplyChain();
+    }catch(e){
+      setStatus(false, 'disconnected');
+      showError('Connect failed: ' + e.message);
     }
-    data.events.forEach((e, i) => {
-      if(!e || typeof e !== 'object') throw new Error(`Event at index ${i} is not an object.`);
-      if(!e.event_type) throw new Error(`Event at index ${i} missing event_type.`);
-    });
-    return data;
   }
 
+  function showError(msg){ $('#errMsg').textContent = msg; $('#errMsg').style.display = 'block'; }
+
+  // ---- shared: horizontal bars ----
+  function renderBars(el, items, colorFn){
+    const max = Math.max(1, ...items.map(i => i.n));
+    el.innerHTML = items.map(i => `
+      <div class="bar-row">
+        <span class="name">${esc(i.name)}</span>
+        <div class="track"><div class="fill" style="width:${Math.round(i.n/max*100)}%;background:${colorFn(i)}"></div></div>
+        <span class="val">${i.n}</span>
+      </div>`).join('') || '<div class="empty">No data</div>';
+  }
+
+  // ---- SIEM: render ----
   function summarizeEvent(e){
     const d = e.data || {};
     switch(e.event_type){
@@ -1236,9 +427,9 @@ footer.note{
       case 'tls': return (d.tls && (d.tls.sni || d.tls.subject)) || d.sni || 'tls';
       case 'ssh': { const c = d.ssh && d.ssh.client; return (c && (c.software_version || c.proto_version)) || 'ssh'; }
       case 'flow': {
-        const src = d.src_ip ? `${d.src_ip}:${d.src_port ?? ''}` : '';
-        const dst = d.dest_ip ? `${d.dest_ip}:${d.dest_port ?? ''}` : '';
-        return (src && dst) ? `${src} → ${dst}` : (src || dst || 'flow');
+        const s = d.src_ip ? `${d.src_ip}:${d.src_port ?? ''}` : '';
+        const t = d.dest_ip ? `${d.dest_ip}:${d.dest_port ?? ''}` : '';
+        return (s && t) ? `${s} → ${t}` : (s || t || 'flow');
       }
       case 'finding': return d.title || 'finding';
       case 'syslog': return d.message || 'syslog';
@@ -1246,145 +437,231 @@ footer.note{
     }
   }
 
-  function renderSiem(data){
-    siemEvents = data.events;
-    siemFilters = new Set();
-    siemSearchTerm = '';
-    siemSortKey = 'timestamp';
-    siemSortDir = -1;
-    loadPanel.style.display = 'none';
-    $('#dashboard').style.display = 'none';
-    siemDashboard.style.display = 'block';
-    renderSiemThread();
-    renderSiemControls();
+  function renderSiem(){
+    // KPIs
+    const total = siemEvents.length;
+    const alerts = siemEvents.filter(e => e.event_type === 'alert').length;
+    const sources = new Set();
+    const hosts = new Set();
+    siemEvents.forEach(e => {
+      const d = e.data || {};
+      if(d.src_ip) sources.add(d.src_ip);
+      if(d.dest_ip) sources.add(d.dest_ip);
+      if(e.host) hosts.add(e.host);
+    });
+    $('#siemKpis').innerHTML = `
+      <div class="kpi"><div class="label">Total events</div><div class="value accent">${total}</div><div class="delta">last 5,000</div></div>
+      <div class="kpi crit"><div class="label">Alerts</div><div class="value">${alerts}</div><div class="delta">signature hits</div></div>
+      <div class="kpi"><div class="label">Active sources</div><div class="value">${sources.size}</div><div class="delta">unique IPs</div></div>
+      <div class="kpi"><div class="label">Hosts</div><div class="value">${hosts.size}</div><div class="delta">reporting</div></div>
+    `;
+
+    // trend (event volume over time)
+    renderTrend();
+
+    // event types
+    const types = {};
+    siemEvents.forEach(e => types[e.event_type] = (types[e.event_type]||0) + 1);
+    renderBars($('#siemTypes'), Object.entries(types).sort((a,b)=>b[1]-a[1]).map(([k,n])=>({name:k,n})), () => 'var(--accent)');
+
+    // top sources
+    const srcCount = {};
+    siemEvents.forEach(e => { const d = e.data||{}; if(d.src_ip) srcCount[d.src_ip] = (srcCount[d.src_ip]||0)+1; });
+    const topSrc = Object.entries(srcCount).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([k,n])=>({name:k,n}));
+    renderBars($('#siemSources'), topSrc, () => 'var(--info)');
+
     renderSiemTable();
-    switchView('siem');
   }
 
-  function renderSiemThread(){
-    const counts = {};
-    siemEvents.forEach(e => { counts[e.event_type] = (counts[e.event_type]||0) + 1; });
-    const types = Object.keys(counts).sort((a,b) => counts[b] - counts[a]);
-    const max = Math.max(1, ...types.map(t => counts[t]));
-    const thread = $('#siemThread');
-    if(types.length === 0){
-      thread.innerHTML = '<div class="no-results">No events.</div>';
+  function renderTrend(){
+    const times = siemEvents.map(e => Date.parse(e.timestamp)).filter(t => !isNaN(t)).sort((a,b)=>a-b);
+    const el = $('#siemTrend');
+    if(times.length < 2){
+      el.innerHTML = '<div class="empty">Not enough timed events for a trend</div>';
       return;
     }
-    thread.innerHTML = '<div class="thread-line"></div>' + types.map(t => {
-      const count = counts[t];
-      const size = 10 + Math.round((count/max) * 22);
-      const strandHeight = 66 - size/2;
-      return `
-        <div class="node ${t}" title="${count} ${t}">
-          <div class="node-strand" style="height:${Math.max(0,strandHeight)}px"></div>
-          <div class="node-bead" style="width:${size}px;height:${size}px;background:var(--thread)"></div>
-          <div class="node-count">${count}</div>
-          <div class="node-label">${t}</div>
-        </div>`;
-    }).join('');
-  }
-
-  function renderSiemControls(){
-    const counts = {};
-    siemEvents.forEach(e => { counts[e.event_type] = (counts[e.event_type]||0) + 1; });
-    const types = Object.keys(counts).sort();
-    const controls = $('#siemControls');
-    controls.innerHTML = `
-      ${types.map(t => `<button class="chip" data-type="${t}" style="--chip-color:var(--thread)"><span class="swatch"></span>${t} (${counts[t]})</button>`).join('')}
-      <div class="spacer"></div>
-      <input class="search" id="siemSearchInput" type="text" placeholder="Filter by type, source, summary…">
-    `;
-    controls.querySelectorAll('.chip').forEach(chip => {
-      chip.addEventListener('click', () => {
-        const t = chip.dataset.type;
-        if(siemFilters.has(t)) siemFilters.delete(t);
-        else siemFilters.add(t);
-        chip.classList.toggle('active');
-        renderSiemTable();
-      });
+    const min = times[0], max = times[times.length-1];
+    const span = Math.max(1, max - min);
+    const BUCKETS = 40;
+    const buckets = new Array(BUCKETS).fill(0);
+    times.forEach(t => {
+      let i = Math.min(BUCKETS-1, Math.floor((t - min) / span * BUCKETS));
+      buckets[i]++;
     });
-    $('#siemSearchInput').addEventListener('input', e => {
-      siemSearchTerm = e.target.value.trim().toLowerCase();
-      renderSiemTable();
+    const peak = Math.max(1, ...buckets);
+    const W = 560, H = 140, PAD = 4;
+    const pts = buckets.map((v,i) => {
+      const x = PAD + (i/(BUCKETS-1)) * (W - 2*PAD);
+      const y = H - PAD - (v/peak) * (H - 2*PAD);
+      return [x, y];
     });
-  }
-
-  function getFilteredSiem(){
-    let list = siemEvents.slice();
-    if(siemFilters.size > 0){
-      list = list.filter(e => siemFilters.has(e.event_type));
-    }
-    if(siemSearchTerm){
-      list = list.filter(e =>
-        (e.event_type||'').toLowerCase().includes(siemSearchTerm) ||
-        (e.source||'').toLowerCase().includes(siemSearchTerm) ||
-        summarizeEvent(e).toLowerCase().includes(siemSearchTerm)
-      );
-    }
-    list.sort((a,b) => {
-      const av = (a[siemSortKey]||'').toString().toLowerCase();
-      const bv = (b[siemSortKey]||'').toString().toLowerCase();
-      if(av < bv) return -1 * siemSortDir;
-      if(av > bv) return 1 * siemSortDir;
-      return 0;
-    });
-    return list;
+    const line = pts.map((p,i) => (i?'L':'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+    const area = line + ` L ${(W-PAD).toFixed(1)} ${H-PAD} L ${PAD} ${H-PAD} Z`;
+    const fmt = ts => new Date(ts).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
+    el.innerHTML = `
+      <svg class="trend-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+        <line class="grid" x1="${PAD}" y1="${H-PAD}" x2="${W-PAD}" y2="${H-PAD}"/>
+        <line class="grid" x1="${PAD}" y1="${H/2}" x2="${W-PAD}" y2="${H/2}"/>
+        <path class="area" d="${area}"/>
+        <path class="line" d="${line}"/>
+        <text class="axis" x="${PAD}" y="${H-1}">${fmt(min)}</text>
+        <text class="axis" x="${W-PAD}" y="${H-1}" text-anchor="end">${fmt(max)}</text>
+      </svg>`;
   }
 
   function renderSiemTable(){
-    const tbody = $('#siemTbody');
-    const list = getFilteredSiem();
-    if(list.length === 0){
-      tbody.innerHTML = `<tr><td colspan="5" class="no-results">No events match the current filters.</td></tr>`;
-    } else {
-      tbody.innerHTML = list.map(e => {
-        const ts = e.timestamp ? new Date(e.timestamp).toLocaleString(undefined, {dateStyle:'short', timeStyle:'medium'}) : '';
-        return `
-        <tr>
-          <td class="ts">${escapeHtml(ts)}</td>
-          <td><span class="event-type-badge ${escapeAttr(e.event_type)}">${escapeHtml(e.event_type)}</span></td>
-          <td class="src">${escapeHtml(e.source || '')}</td>
-          <td class="host">${escapeHtml(e.host || '')}</td>
-          <td class="summary">${escapeHtml(summarizeEvent(e))}</td>
-        </tr>`;
-      }).join('');
+    let list = siemEvents.slice();
+    if(siemFilter){
+      const q = siemFilter.toLowerCase();
+      list = list.filter(e => (e.event_type||'').toLowerCase().includes(q) || (e.source||'').toLowerCase().includes(q) || summarizeEvent(e).toLowerCase().includes(q));
     }
-    $('#siemCountLine').textContent = `Showing ${list.length} of ${siemEvents.length} events`;
-  }
-
-  document.querySelectorAll('#siemDashboard thead th').forEach(th => {
-    th.addEventListener('click', () => {
-      const key = th.dataset.key;
-      if(siemSortKey === key) siemSortDir *= -1;
-      else { siemSortKey = key; siemSortDir = -1; }
-      renderSiemTable();
+    list.sort((a,b) => {
+      const av = (a[siemSort.key]||'').toString().toLowerCase();
+      const bv = (b[siemSort.key]||'').toString().toLowerCase();
+      return av < bv ? -siemSort.dir : av > bv ? siemSort.dir : 0;
     });
-  });
-
-  $('#siemLoadAnother').addEventListener('click', () => {
-    siemDashboard.style.display = 'none';
-    loadPanel.style.display = 'block';
-    clearError();
-  });
-
-  // ---- connect to an Ocelli server (fetch on request only) ----
-  async function connectServer(){
-    const base = $('#serverUrl').value.trim().replace(/\/+$/, '');
-    if(!base){ showError('Enter an Ocelli server URL.'); return; }
-    try{
-      const scRes = await fetch(base + '/gossamer/audit');
-      if(scRes.ok){ render(validateEnvelope(await scRes.json())); }
-      const evRes = await fetch(base + '/events?limit=1000');
-      if(!evRes.ok) throw new Error('/events returned HTTP ' + evRes.status);
-      renderSiem(validateEvents(await evRes.json()));
-    }catch(e){
-      showError('Connect failed: ' + e.message);
-    }
+    const tbody = $('#siemTbody');
+    tbody.innerHTML = list.map(e => {
+      const ts = e.timestamp ? new Date(e.timestamp).toLocaleString(undefined,{dateStyle:'short',timeStyle:'medium'}) : '';
+      return `<tr>
+        <td class="time">${esc(ts)}</td>
+        <td><span class="badge ${esc(e.event_type)}">${esc(e.event_type)}</span></td>
+        <td class="mono">${esc(e.source||'')}</td>
+        <td class="mono">${esc(e.host||'')}</td>
+        <td class="title">${esc(summarizeEvent(e))}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="5" class="empty">No events</td></tr>';
+    $('#siemCount').textContent = `Showing ${list.length} of ${siemEvents.length} events`;
   }
 
-  $('#connectBtn').addEventListener('click', connectServer);
+  // ---- supply chain: render ----
+  function renderSupplyChain(){
+    const s = scMeta ? scMeta.summary : null;
+    const total = scFindings.length;
+    const crit = s ? (s.CRITICAL||0) : scFindings.filter(f=>f.severity==='CRITICAL').length;
+    const high = s ? (s.HIGH||0) : scFindings.filter(f=>f.severity==='HIGH').length;
+    const tools = scMeta ? (scMeta.tools_run||[]) : [];
+    $('#scKpis').innerHTML = `
+      <div class="kpi"><div class="label">Total findings</div><div class="value accent">${total}</div><div class="delta">all tools</div></div>
+      <div class="kpi crit"><div class="label">Critical</div><div class="value">${crit}</div><div class="delta">blocking</div></div>
+      <div class="kpi high"><div class="label">High</div><div class="value">${high}</div><div class="delta">blocking</div></div>
+      <div class="kpi"><div class="label">Tools run</div><div class="value">${tools.length}</div><div class="delta">${tools.join(', ') || 'none'}</div></div>
+    `;
 
+    // severity
+    const sev = SEV_ORDER.map(k => ({name:k, n: scFindings.filter(f=>f.severity===k).length})).filter(x=>x.n>0);
+    renderBars($('#scSeverity'), sev, i => SEV_COLOR[i.name] || 'var(--accent)');
+
+    // categories
+    const cats = {};
+    scFindings.forEach(f => cats[f.category||'?'] = (cats[f.category||'?']||0)+1);
+    renderBars($('#scCategories'), Object.entries(cats).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([k,n])=>({name:k,n})), () => 'var(--med)');
+
+    // tools
+    const toolCount = {};
+    scFindings.forEach(f => { const t = resolveTool(f) || 'unknown'; toolCount[t] = (toolCount[t]||0)+1; });
+    renderBars($('#scTools'), Object.entries(toolCount).sort((a,b)=>b[1]-a[1]).map(([k,n])=>({name:k,n})), () => 'var(--low)');
+
+    renderScTable();
+  }
+
+  function renderScTable(){
+    let list = scFindings.slice();
+    if(scFilter){
+      const q = scFilter.toLowerCase();
+      list = list.filter(f => (f.id||'').toLowerCase().includes(q) || (f.title||'').toLowerCase().includes(q) || (f.category||'').toLowerCase().includes(q) || (f.location||'').toLowerCase().includes(q));
+    }
+    list.sort((a,b) => {
+      let av, bv;
+      if(scSort.key === 'severity'){ av = SEV_ORDER.indexOf(a.severity); bv = SEV_ORDER.indexOf(b.severity); }
+      else if(scSort.key === 'tool'){ av = resolveTool(a)||''; bv = resolveTool(b)||''; }
+      else { av = (a[scSort.key]||'').toString().toLowerCase(); bv = (b[scSort.key]||'').toString().toLowerCase(); }
+      return av < bv ? -scSort.dir : av > bv ? scSort.dir : 0;
+    });
+    const tbody = $('#scTbody');
+    tbody.innerHTML = list.map(f => {
+      const tool = resolveTool(f);
+      const open = expanded === f.id;
+      let html = `<tr data-id="${esc(f.id)}">
+        <td><span class="badge sev-${esc(f.severity)}"><span class="dot"></span>${esc(f.severity)}</span></td>
+        <td class="mono">${esc(f.id)}</td>
+        <td class="mono">${tool ? esc(tool) : '—'}</td>
+        <td class="title">${esc(f.title)}</td>
+        <td class="mono">${esc(f.category||'')}</td>
+        <td class="loc">${esc(f.location||'')}</td>
+      </tr>`;
+      if(open){
+        html += `<tr class="detail-row"><td colspan="6"><div class="detail-inner">
+          ${f.description ? `<div class="kv">${esc(f.description)}</div>` : ''}
+          ${f.evidence ? `<div class="kv" style="margin-top:6px;color:var(--ink-faint)">${esc(f.evidence)}</div>` : ''}
+          ${!f.description && !f.evidence ? `<div class="kv">No further detail provided.</div>` : ''}
+        </div></td></tr>`;
+      }
+      return html;
+    }).join('') || '<tr><td colspan="6" class="empty">No findings</td></tr>';
+    $('#scCount').textContent = `Showing ${list.length} of ${scFindings.length} findings`;
+    tbody.querySelectorAll('tr[data-id]').forEach(tr => tr.addEventListener('click', () => {
+      const id = tr.dataset.id;
+      expanded = expanded === id ? null : id;
+      renderScTable();
+    }));
+  }
+
+  // ---- table sorting ----
+  document.querySelectorAll('#view-siem thead th').forEach(th => th.addEventListener('click', () => {
+    const k = th.dataset.key;
+    if(siemSort.key === k) siemSort.dir *= -1; else siemSort = {key:k, dir:-1};
+    renderSiemTable();
+  }));
+  document.querySelectorAll('#view-supply-chain thead th').forEach(th => th.addEventListener('click', () => {
+    const k = th.dataset.key;
+    if(scSort.key === k) scSort.dir *= -1; else scSort = {key:k, dir:1};
+    renderScTable();
+  }));
+
+  // ---- filters ----
+  $('#siemSearch').addEventListener('input', e => { siemFilter = e.target.value.trim(); renderSiemTable(); });
+  $('#scSearch').addEventListener('input', e => { scFilter = e.target.value.trim(); renderScTable(); });
+
+  // ---- connect / refresh ----
+  $('#connectBtn').addEventListener('click', () => {
+    base = $('#serverUrl').value.trim().replace(/\/+$/,'') || base;
+    if(!base){ showError('Enter a server URL.'); return; }
+    fetchData();
+  });
+  $('#serverUrl').addEventListener('keydown', e => { if(e.key === 'Enter') $('#connectBtn').click(); });
+  $('#refreshBtn').addEventListener('click', fetchData);
+  $('#loadFileBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#fileInput').addEventListener('change', e => {
+    const f = e.target.files[0]; if(!f) return;
+    const r = new FileReader();
+    r.onload = () => {
+      try{
+        const d = JSON.parse(r.result);
+        if(!d.findings) throw new Error('Not a gossamer audit report (missing "findings")');
+        scMeta = d; scFindings = d.findings || [];
+        siemEvents = []; // file only feeds supply-chain
+        $('#overlay').hidden = true;
+        setStatus(false, 'local file');
+        renderSupplyChain();
+        switchView('supply-chain');
+      }catch(err){ showError('Could not load file: ' + err.message); }
+    };
+    r.readAsText(f);
+  });
+
+  // ---- init: auto-connect when served over http(s) ----
+  const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+  if(isHttp){
+    base = location.origin;
+    $('#serverUrl').value = location.origin;
+    fetchData();
+  } else {
+    setStatus(false, 'disconnected');
+  }
+
+  // ---- auto-refresh (15s) ----
+  setInterval(() => { if(isHttp && $('#overlay').hidden) fetchData(); }, 15000);
 })();
 </script>
 </body>
