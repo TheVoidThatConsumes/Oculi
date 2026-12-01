@@ -9,17 +9,15 @@
    Fonts: OUI $ouiFontFamily / $ouiCodeFontFamily. Colors: OUI primary/secondary/
    warning/danger + OUI dark grays + OUI visualization palette. */
 :root{
-  --bg:#1D1E24; --panel:#25262E; --panel-2:#2A2C35; --header:#1D1E24;
-  --border:#343741; --border-soft:#2A2C35;
-  --text:#DFE5EF; --muted:#98A2B3; --faint:#69707D;
-  --primary:#006BB4; --primary-t:#36A2EF; --success:#017D73; --warn:#F5A700; --danger:#BD271E;
-  /* OUI vis palette */
-  --v0:#54B399; --v1:#6092C0; --v2:#D36086; --v3:#9170B8; --v5:#D6BF57; --v9:#E7664C;
-  /* severity (OUI vis) */
-  --crit:#E7664C; --high:#F5A700; --med:#D6BF57; --low:#54B399; --info:#6092C0;
-  --accent:#36A2EF; --sc-accent:#54B399;
+  --bg:#050F21; --panel:#111C2C; --panel-2:#172336; --header:#0B1628;
+  --border:#2B394F; --border-soft:#243147;
+  --text:#B4C1D5; --muted:#98A8C3; --faint:#6A7FA0;
+  --primary:#61A2FF; --primary-t:#61A2FF; --success:#24C292; --warn:#FACB3D; --danger:#F6726A;
+  --v0:#24C292; --v1:#61A2FF; --v2:#EE72A6; --v3:#B386F9; --v5:#FACB3D; --v9:#F6726A;
+  --crit:#F6726A; --high:#FF995E; --med:#FACB3D; --low:#24C292; --info:#61A2FF;
+  --accent:#61A2FF; --sc-accent:#00BDA0;
   --r:6px;
-  --sans:'Inter UI',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif,'Apple Color Emoji','Segoe UI Emoji','Segoe UI Symbol';
+  --sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif,'Apple Color Emoji','Segoe UI Emoji','Segoe UI Symbol';
   --mono:'Roboto Mono',Consolas,Menlo,Courier,monospace;
 }
 *{box-sizing:border-box;} html,body{margin:0;height:100%;}
@@ -110,11 +108,11 @@ td.dim{color:var(--muted);white-space:nowrap;font-family:var(--mono);font-size:1
 td.ti{font-weight:500;}
 .badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:3px;font-size:11px;font-weight:600;white-space:nowrap;color:var(--muted);border:1px solid var(--border);}
 .badge .d{width:6px;height:6px;border-radius:50%;background:currentColor;}
-.s-CRITICAL{color:var(--crit);border-color:var(--crit);background:rgba(231,102,76,.14);}
-.s-HIGH{color:var(--high);border-color:var(--high);background:rgba(245,167,0,.14);}
-.s-MEDIUM{color:var(--med);border-color:var(--med);background:rgba(214,191,87,.14);}
-.s-LOW{color:var(--low);border-color:var(--low);background:rgba(84,179,153,.14);}
-.s-INFO{color:var(--info);border-color:var(--info);background:rgba(96,146,192,.14);}
+.s-CRITICAL{color:var(--crit);border-color:var(--crit);background:color-mix(in srgb,var(--crit) 16%, transparent);}
+.s-HIGH{color:var(--high);border-color:var(--high);background:color-mix(in srgb,var(--high) 16%, transparent);}
+.s-MEDIUM{color:var(--med);border-color:var(--med);background:color-mix(in srgb,var(--med) 16%, transparent);}
+.s-LOW{color:var(--low);border-color:var(--low);background:color-mix(in srgb,var(--low) 16%, transparent);}
+.s-INFO{color:var(--info);border-color:var(--info);background:color-mix(in srgb,var(--info) 16%, transparent);}
 .et{color:var(--muted);border:1px solid var(--border);border-radius:3px;padding:1px 6px;font-size:11px;font-weight:600;}
 .et.alert{color:var(--crit);border-color:var(--crit);} .et.dns{color:var(--info);} .et.http{color:var(--primary-t);} .et.tls{color:var(--low);}
 .detail td{padding:0;background:var(--panel-2);}
@@ -133,7 +131,7 @@ td.ti{font-weight:500;}
 .ms{display:flex;gap:3px;} .ms span{width:5px;height:13px;border-radius:2px;}
 .tool-b{padding:13px;} .tool.collapsed .tool-b{display:none;}
 
-.warn{background:rgba(245,167,0,.1);border:1px solid rgba(245,167,0,.35);color:var(--high);border-radius:4px;padding:8px 12px;font-size:12px;margin-bottom:9px;}
+.warn{background:color-mix(in srgb,var(--warn) 10%, transparent);border:1px solid color-mix(in srgb,var(--warn) 35%, transparent);color:var(--warn);border-radius:4px;padding:8px 12px;font-size:12px;margin-bottom:9px;}
 .empty{padding:22px;text-align:center;color:var(--faint);font-size:13px;}
 .count{padding:8px 12px;font-size:11.5px;color:var(--faint);border-top:1px solid var(--border-soft);}
 .big{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);padding:40px 28px;text-align:center;margin-top:10px;}
