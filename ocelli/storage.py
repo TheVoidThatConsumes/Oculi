@@ -90,6 +90,26 @@ class Storage:
         )
         self._conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ingest_rejects (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts         TEXT NOT NULL,
+                event_type TEXT,
+                source     TEXT,
+                host       TEXT,
+                error      TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS alert_state (
                 eid      INTEGER PRIMARY KEY,
                 status   TEXT NOT NULL DEFAULT 'open',
@@ -417,6 +437,88 @@ class Storage:
             out["report"] = None
         return out
 
+    @staticmethod
+    def _dep_map(report: dict) -> dict:
+        out = {}
+        for d in (report or {}).get("dependencies") or []:
+            name = d.get("name") or d.get("package")
+            if not name:
+                continue
+            key = d.get("purl") or name
+            if isinstance(key, str) and key.startswith("pkg:"):
+                key = key.split("@", 1)[0]  # ignore version in the identity
+            out[key] = {"name": name, "version": d.get("version"),
+                        "severity": d.get("severity"), "purl": d.get("purl"),
+                        "license": d.get("license")}
+        if out:
+            return out
+        for f in (report or {}).get("findings") or []:
+            if not isinstance(f, dict):
+                continue
+            name = f.get("package")
+            if not name and str(f.get("category", "")).startswith("depend"):
+                name = f.get("title")
+            if not name:
+                continue
+            key = f.get("purl") or name
+            if isinstance(key, str) and key.startswith("pkg:"):
+                key = key.split("@", 1)[0]
+            cur = out.setdefault(key, {"name": name, "version": f.get("version"),
+                                       "severity": None, "purl": f.get("purl"),
+                                       "license": None})
+            sev = f.get("severity")
+            rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+            if sev and (not cur["severity"] or rank.get(sev, 9) < rank.get(cur["severity"], 9)):
+                cur["severity"] = sev
+        return out
+
+    @staticmethod
+    def _ver_tuple(v) -> tuple:
+        import re as _re
+        if not v:
+            return ()
+        return tuple(int(x) if x.isdigit() else x.lower()
+                     for x in _re.split(r"[.\-+_]", str(v)))
+
+    def report_diff(self, base_id: int, target_id: int) -> dict | None:
+        base = self.get_report(base_id)
+        target = self.get_report(target_id)
+        if not base or not target:
+            return None
+        b = self._dep_map(base.get("report") or {})
+        t = self._dep_map(target.get("report") or {})
+        added = [t[k] for k in t if k not in b]
+        removed = [b[k] for k in b if k not in t]
+        changed = []
+        rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+        for k in b:
+            if k not in t:
+                continue
+            bv, tv = b[k].get("version"), t[k].get("version")
+            bs, ts = b[k].get("severity"), t[k].get("severity")
+            if bv == tv and bs == ts:
+                continue
+            direction = "same"
+            if bv != tv:
+                try:
+                    direction = "upgrade" if self._ver_tuple(tv) > self._ver_tuple(bv) else "downgrade"
+                except TypeError:
+                    direction = "changed"
+            changed.append({
+                "name": t[k]["name"], "purl": t[k].get("purl"),
+                "from_version": bv, "to_version": tv,
+                "from_severity": bs, "to_severity": ts,
+                "direction": direction,
+                "severity_change": (rank.get(ts, 9) - rank.get(bs, 9)) if bs and ts else 0,
+            })
+        return {
+            "base": {"id": base_id, "name": base.get("name"), "repo": base.get("repo")},
+            "target": {"id": target_id, "name": target.get("name"), "repo": target.get("repo")},
+            "added": added, "removed": removed, "changed": changed,
+            "counts": {"added": len(added), "removed": len(removed),
+                       "changed": len(changed), "base": len(b), "target": len(t)},
+        }
+
     def delete_report(self, report_id: int) -> bool:
         with self._lock:
             cur = self._conn.execute("DELETE FROM reports WHERE id=?", (int(report_id),))
@@ -481,6 +583,63 @@ class Storage:
     def case_key(title: str, host: str) -> str:
         import hashlib
         return hashlib.sha1(f"{title}|{host}".encode()).hexdigest()[:16]
+
+    # ---- persistent ingest quality ----
+    def _meta_get(self, key: str) -> str | None:
+        row = self._conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def _meta_set(self, key: str, value) -> None:
+        self._conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)),
+        )
+
+    def bump_ingest(self, accepted: int = 0, rejected: int = 0, generated: int = 0,
+                    last_reject: str | None = None, last_reject_at: str | None = None) -> None:
+        with self._lock:
+            for key, inc in (("ingest.accepted", accepted),
+                             ("ingest.rejected", rejected),
+                             ("ingest.alerts_generated", generated)):
+                cur = int(self._meta_get(key) or 0)
+                self._meta_set(key, cur + int(inc))
+            if last_reject is not None:
+                self._meta_set("ingest.last_reject", last_reject)
+            if last_reject_at is not None:
+                self._meta_set("ingest.last_reject_at", last_reject_at)
+            self._conn.commit()
+
+    def ingest_stats(self) -> dict:
+        with self._lock:
+            return {
+                "accepted": int(self._meta_get("ingest.accepted") or 0),
+                "rejected": int(self._meta_get("ingest.rejected") or 0),
+                "alerts_generated": int(self._meta_get("ingest.alerts_generated") or 0),
+                "last_reject": self._meta_get("ingest.last_reject"),
+                "last_reject_at": self._meta_get("ingest.last_reject_at"),
+            }
+
+    def record_reject(self, rec: dict) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO ingest_rejects (ts, event_type, source, host, error) VALUES (?,?,?,?,?)",
+                (rec.get("time"), rec.get("event_type"), rec.get("source"),
+                 rec.get("host"), rec.get("error", "")),
+            )
+            self._conn.execute(
+                "DELETE FROM ingest_rejects WHERE id NOT IN "
+                "(SELECT id FROM ingest_rejects ORDER BY id DESC LIMIT 500)"
+            )
+            self._conn.commit()
+
+    def recent_rejects(self, limit: int = 100) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ts AS time, event_type, source, host, error "
+                "FROM ingest_rejects ORDER BY id DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def set_alert_state(self, eid: int, status: str | None = None,
                         assignee: str | None = None, note: str | None = None) -> dict:

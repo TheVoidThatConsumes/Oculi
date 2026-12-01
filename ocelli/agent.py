@@ -119,15 +119,18 @@ def _build_streams(c: dict, host: str) -> list[tuple[str, callable]]:
     if c.get("rsyslog"):
         path = c["rsyslog"]
         include = c.get("rsyslog_include")
-        streams.append(("rsyslog", lambda path=path, include=include: collectors.syslog_stream(path, host, include)))
+        exclude = c.get("rsyslog_exclude")
+        streams.append(("rsyslog", lambda path=path, include=include, exclude=exclude:
+                        collectors.syslog_stream(path, host, include, exclude)))
     if c.get("zeek"):
         path = c["zeek"]
         streams.append(("zeek", lambda path=path: collectors.zeek(path, host)))
     if c.get("journald"):
         include = c.get("journald_include")
+        exclude = c.get("journald_exclude")
         max_priority = c.get("journald_max_priority")
-        streams.append(("journald", lambda include=include, max_priority=max_priority:
-                        collectors.journald(host, include, max_priority)))
+        streams.append(("journald", lambda include=include, max_priority=max_priority, exclude=exclude:
+                        collectors.journald(host, include, max_priority, exclude)))
     if c.get("auditd"):
         path = c["auditd"]
         streams.append(("auditd", lambda path=path: collectors.auditd(path, host)))

@@ -121,9 +121,12 @@ def suricata(raw: str, host: str) -> dict | None:
     return ev
 
 
-def syslog(raw: str, host: str, include: str | None = None) -> dict | None:
+def syslog(raw: str, host: str, include: str | None = None,
+           exclude: str | None = None) -> dict | None:
     raw = raw.rstrip("\n")
     if not raw:
+        return None
+    if exclude and re.search(exclude, raw, re.I):
         return None
     if include and not re.search(include, raw, re.I):
         return None
@@ -138,10 +141,11 @@ def suricata_stream(path: str | Path, host: str) -> Iterator[dict]:
             yield ev
 
 
-def syslog_stream(path: str | Path, host: str, include: str | None = None) -> Iterator[dict]:
+def syslog_stream(path: str | Path, host: str, include: str | None = None,
+                  exclude: str | None = None) -> Iterator[dict]:
     """Tail a syslog text file and yield normalized events."""
     for raw in follow(path):
-        ev = syslog(raw, host, include)
+        ev = syslog(raw, host, include, exclude)
         if ev is not None:
             yield ev
 
@@ -206,7 +210,8 @@ def zeek(log_dir: str | Path, host: str) -> Iterator[dict]:
 
 
 def journald(host: str, include: str | None = None,
-             max_priority: int | None = None) -> Iterator[dict]:
+             max_priority: int | None = None,
+             exclude: str | None = None) -> Iterator[dict]:
     """Tail the systemd journal (Linux only).
 
     ``include`` is an optional regex over MESSAGE; ``max_priority`` drops
@@ -235,7 +240,14 @@ def journald(host: str, include: str | None = None,
                 priority = 6
             if priority > int(max_priority):
                 continue
-        if include and not re.search(include, str(data.get("MESSAGE", "")), re.I):
+        message = str(data.get("MESSAGE", ""))
+        # Filter on the message plus identity fields: some units log bare
+        # strings like "ERROR:" that are only identifiable by unit/comm.
+        haystack = " ".join(str(data.get(k, "")) for k in
+                           ("MESSAGE", "_SYSTEMD_UNIT", "SYSLOG_IDENTIFIER", "_COMM", "UNIT"))
+        if exclude and re.search(exclude, haystack, re.I):
+            continue
+        if include and not re.search(include, haystack, re.I):
             continue
         yield _envelope("journald", "journald", host, data)
 

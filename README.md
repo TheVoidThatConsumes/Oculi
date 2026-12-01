@@ -76,15 +76,19 @@ not persistent tokens.
 - Click an alert row to **acknowledge / assign / close** it; state is stored per
   event in SQLite (`alert_state`).
 - Supply-chain reports are stored server-side. Import a CycloneDX/SPDX SBOM
-  directly; the Dependencies view renders its packages:
+  directly; the Dependencies view renders its packages and can diff two stored
+  reports (added, removed, upgraded/downgraded, severity changes):
 
 ```bash
 ocelli report import --file sbom.json --config server.json
 ocelli report list --config server.json
 ```
 
-- Settings & health shows per-collector last-seen, ingest accepted/rejected
-  counters, and the last 100 rejected events with validation errors.
+- Settings & health shows per-collector last-seen, persistent ingest
+  accepted/rejected counters, and the last 500 rejected events with validation
+  errors. Rejected batches also generate a throttled `data-quality` alert.
+- Login failures are rate-limited (5 per 5 minutes per IP/username → 429 with
+  `Retry-After`).
 
 ### Run as a user service (Linux, survives logout/reboot)
 
@@ -192,9 +196,10 @@ events, not a crash):
 | periodic | malware | YARA scan over watched paths |
 
 Continuous log collectors accept optional noise filters in `agent.json`:
-`rsyslog_include` / `journald_include` (case-insensitive regex over the line or
-`MESSAGE`) and `journald_max_priority` (0 emerg … 7 debug; drop lower-priority
-entries). Without them, every syslog/journal line is shipped.
+`rsyslog_include` / `journald_include` and `rsyslog_exclude` / `journald_exclude`
+(case-insensitive regex over the line, `MESSAGE`, unit or comm) plus
+`journald_max_priority` (0 emerg … 7 debug). Without them, every syslog/journal
+line is shipped. A bad unit that logs bare strings can be excluded by unit name.
 
 
 ## Addons (most optional, all offline when pre-staged)

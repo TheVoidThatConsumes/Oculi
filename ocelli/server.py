@@ -39,7 +39,7 @@ from . import mitre
 from . import sbom
 from .schema import validate_event, ValidationError
 from .storage import Storage
-from .auth import Auth
+from .auth import Auth, RateLimiter
 from .correlate import Correlator
 from .enrich import enrich
 from .alerting import emit as emit_alert
@@ -129,6 +129,8 @@ class _Handler(BaseHTTPRequestHandler):
     ingest_stats: dict = {"accepted": 0, "rejected": 0, "alerts_generated": 0,
                           "last_reject": None, "last_reject_at": None}
     recent_rejects: list = []
+    login_limiter: RateLimiter | None = None
+    last_reject_alert_at: float = 0.0
     _ingest_lock = threading.Lock()
 
     # ---- output helpers ----
@@ -264,6 +266,18 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, self.storage.alert_summary())
         elif path == "/api/reports":
             self._json(200, {"reports": self.storage.list_reports()})
+        elif path == "/api/reports/diff":
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                base = int(qs.get("base", ["0"])[0])
+                target = int(qs.get("target", ["0"])[0])
+            except ValueError:
+                self._json(400, {"error": "bad ids"}); return
+            diff = self.storage.report_diff(base, target)
+            if diff is None:
+                self._json(404, {"error": "report not found"})
+            else:
+                self._json(200, diff)
         elif path.startswith("/api/reports/"):
             try:
                 rid = int(path.rsplit("/", 1)[1])
@@ -477,10 +491,24 @@ class _Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._json(400, {"error": "invalid JSON"})
             return
-        token = self.auth.authenticate(body.get("username", ""), body.get("password", ""))
+        username = str(body.get("username", ""))
+        ip = self.client_address[0] if self.client_address else "?"
+        keys = (f"ip:{ip}", f"user:{ip}|{username.lower()}")
+        limiter = self.login_limiter or RateLimiter()
+        for key in keys:
+            allowed, retry = limiter.allow(key)
+            if not allowed:
+                self._json(429, {"error": "too many login attempts", "retry_after": retry},
+                           {"Retry-After": str(retry)})
+                return
+        token = self.auth.authenticate(username, body.get("password", ""))
         if not token:
+            for key in keys:
+                limiter.fail(key)
             self._json(401, {"error": "invalid credentials"})
             return
+        for key in keys:
+            limiter.reset(key)
         session = self.auth.session(token) or {}
         self._json(
             200,
@@ -501,6 +529,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         events = payload if isinstance(payload, list) else [payload]
         accepted, rejected, generated = 0, [], 0
+        reject_records = []
 
         for ev in events:
             if isinstance(ev, dict):
@@ -516,10 +545,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "source": ev.get("source") if isinstance(ev, dict) else None,
                     "host": ev.get("host") if isinstance(ev, dict) else None,
                 }
-                with self._ingest_lock:
-                    self.recent_rejects.append(rec)
-                    if len(self.recent_rejects) > 100:
-                        del self.recent_rejects[:-100]
+                reject_records.append(rec)
                 continue
 
             # enrichment (offline GeoIP; no-op if unavailable)
@@ -558,22 +584,50 @@ class _Handler(BaseHTTPRequestHandler):
                 except (ValidationError, Exception):
                     pass
 
-        with self._ingest_lock:
-            self.ingest_stats["accepted"] += accepted
-            self.ingest_stats["rejected"] += len(rejected)
-            self.ingest_stats["alerts_generated"] += generated
-            if rejected:
-                self.ingest_stats["last_reject"] = str(rejected[-1].get("error"))[:500]
-                self.ingest_stats["last_reject_at"] = time.strftime(
-                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        last = reject_records[-1] if reject_records else None
+        if reject_records:
+            for rec in reject_records:
+                self.storage.record_reject(rec)
+            # Data-quality alert, throttled per server process. Generated alerts
+            # are stored even when external alerting is disabled.
+            now = time.time()
+            if now - getattr(type(self), "last_reject_alert_at", 0.0) >= 60:
+                try:
+                    ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+                    dq = {
+                        "event_type": "alert", "timestamp": ts,
+                        "source": "ocelli-ingest", "host": (last or {}).get("host") or "ocelli",
+                        "data": {
+                            "alert": {
+                                "signature_id": 990001,
+                                "signature": "Ingest rejected events (data quality)",
+                                "category": "data-quality", "severity": 3,
+                                "severity_label": "MEDIUM",
+                                "metadata": {"signature_severity": ["Medium"],
+                                             "ocelli_rule": ["DQ-REJECT"]},
+                            },
+                            "ingest": {"rejected": len(reject_records),
+                                       "sample": (last or {}).get("error")},
+                        },
+                    }
+                    validate_event(dq)
+                    self.storage.insert(dq)
+                    generated += 1
+                    emit_alert(dq, self.alerting_cfg or {}, self.alerting_dir)
+                    type(self).last_reject_alert_at = now
+                except Exception:
+                    pass
+        self.storage.bump_ingest(
+            accepted, len(rejected), generated,
+            (last or {}).get("error"), (last or {}).get("time"),
+        )
         self._json(200, {"accepted": accepted, "rejected": rejected, "alerts_generated": generated})
 
     def _status(self) -> dict:
         from . import __version__
         host, port = self.server.server_address[:2]
-        with self._ingest_lock:
-            ingest = dict(self.ingest_stats)
-            ingest["recent_rejects"] = list(self.recent_rejects)
+        ingest = self.storage.ingest_stats()
+        ingest["recent_rejects"] = self.storage.recent_rejects(100)
         return {
             "version": __version__,
             "status": "ok",
@@ -803,6 +857,7 @@ def run(config_path: str) -> None:
     handler.ingest_stats = {"accepted": 0, "rejected": 0, "alerts_generated": 0,
                             "last_reject": None, "last_reject_at": None}
     handler.recent_rejects = []
+    handler.login_limiter = RateLimiter()
     tls = cfg.get("tls", {}) or {}
     handler.tls = bool(tls.get("cert") and tls.get("key"))
     server = ThreadingHTTPServer((host, port), handler)

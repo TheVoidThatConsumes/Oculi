@@ -156,3 +156,35 @@ class Auth:
             return
         self.users_file.parent.mkdir(parents=True, exist_ok=True)
         self.users_file.write_text(json.dumps(list(self._users.values()), indent=2))
+
+
+class RateLimiter:
+    """In-memory failed-attempt limiter (per key, monotonic clock)."""
+
+    def __init__(self, max_failures: int = 5, window: float = 300.0, block: float = 300.0):
+        self.max_failures = max_failures
+        self.window = window
+        self.block = block
+        self._failures: dict[str, list[float]] = {}
+        self._blocked: dict[str, float] = {}
+
+    def allow(self, key: str, now: float | None = None) -> tuple[bool, int]:
+        now = time.monotonic() if now is None else now
+        until = self._blocked.get(key, 0.0)
+        if until > now:
+            return False, int(until - now) + 1
+        return True, 0
+
+    def fail(self, key: str, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        stamps = [t for t in self._failures.get(key, []) if now - t < self.window]
+        stamps.append(now)
+        if len(stamps) >= self.max_failures:
+            self._blocked[key] = now + self.block
+            self._failures.pop(key, None)
+        else:
+            self._failures[key] = stamps
+
+    def reset(self, key: str) -> None:
+        self._failures.pop(key, None)
+        self._blocked.pop(key, None)

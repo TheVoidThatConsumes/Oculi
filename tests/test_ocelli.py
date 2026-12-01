@@ -259,3 +259,48 @@ def test_timestamp_normalization_to_utc_z():
     assert _normalize_ts("2026-12-01T14:16:39.527958+01:00") == "2026-12-01T13:16:39.527958Z"
     assert _normalize_ts("2026-12-01T13:16:39Z") == "2026-12-01T13:16:39Z"
     assert _normalize_ts("bad") == "bad"
+
+
+def test_login_rate_limiter():
+    from ocelli.auth import RateLimiter
+    rl = RateLimiter(max_failures=3, window=10, block=30)
+    assert rl.allow("k", now=0)[0] is True
+    for i in range(3):
+        rl.fail("k", now=i)
+    ok, retry = rl.allow("k", now=4)
+    assert ok is False and retry > 0
+    assert rl.allow("k", now=100)[0] is True
+    rl.fail("k", now=101)
+    rl.reset("k")
+    assert rl.allow("k", now=102)[0] is True
+
+
+def test_ingest_stats_and_rejects_persist(tmp_path):
+    db = tmp_path / "e.db"
+    with Storage(db) as s:
+        s.bump_ingest(10, 2, 1, "bad timestamp", "2026-12-01T00:00:00Z")
+        s.record_reject({"time": "2026-12-01T00:00:00Z", "event_type": "x",
+                         "source": "s", "host": "h", "error": "bad timestamp"})
+    with Storage(db) as s:
+        st = s.ingest_stats()
+        assert st["accepted"] == 10 and st["rejected"] == 2
+        assert st["last_reject"] == "bad timestamp"
+        r = s.recent_rejects()
+        assert len(r) == 1 and r[0]["event_type"] == "x"
+
+
+def test_report_sbom_diff(tmp_path):
+    with Storage(tmp_path / "e.db") as s:
+        a = s.save_report({"repo": "r", "dependencies": [
+            {"name": "a", "version": "1.0.0", "severity": "LOW"},
+            {"name": "b", "version": "2.0.0", "severity": "HIGH"},
+        ]})
+        b = s.save_report({"repo": "r", "dependencies": [
+            {"name": "b", "version": "2.1.0", "severity": "MEDIUM"},
+            {"name": "c", "version": "3.0.0", "severity": "CRITICAL"},
+        ]})
+        d = s.report_diff(a, b)
+        assert d["counts"] == {"added": 1, "removed": 1, "changed": 1, "base": 2, "target": 2}
+        assert d["added"][0]["name"] == "c"
+        assert d["removed"][0]["name"] == "a"
+        assert d["changed"][0]["direction"] == "upgrade"

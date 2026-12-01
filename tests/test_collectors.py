@@ -97,7 +97,7 @@ def test_stream_factories_keep_their_own_path(monkeypatch):
     )
     monkeypatch.setattr(
         agent.collectors, "syslog_stream",
-        lambda p, h, include=None: calls.append(("rsyslog", p)) or iter(()),
+        lambda p, h, include=None, exclude=None: calls.append(("rsyslog", p)) or iter(()),
     )
 
     streams = agent._build_streams(
@@ -120,3 +120,8 @@ def test_syslog_include_filter():
     assert syslog("systemd: Started thing", "h", include="sshd|failed") is None
     ev = syslog("sshd[1]: Failed password for root", "h", include="sshd|failed")
     assert ev is not None and ev["event_type"] == "syslog"
+
+
+def test_syslog_exclude_filter():
+    assert syslog("ngrok: ERR_NGROK_4018", "h", exclude="ngrok") is None
+    assert syslog("sshd: Failed password", "h", exclude="ngrok") is not None
