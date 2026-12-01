@@ -6,6 +6,7 @@ import { renderSiem } from './views/siem.js';
 import { renderSupply } from './views/supply.js';
 
 const $ = (s) => document.querySelector(s);
+const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let mapView = { s: 1, cx: 380, cy: 180 }, reloadTimer = null;
 
 const s = () => store.state;
@@ -42,6 +43,32 @@ async function load() {
   catch (e) { store.set({ error: e.message }); }
 }
 
+function parseHash() {
+  const h = location.hash || '#/overview';
+  const mm = h.match(/^#\/([a-z]+)(?:\?(.*))?$/);
+  const sec = mm ? mm[1] : 'overview';
+  return { sec, params: new URLSearchParams((mm && mm[2]) || '') };
+}
+function applyHash() {
+  const { sec, params } = parseHash();
+  const v = (sec === 'findings' || sec === 'dependencies') ? 'sc' : 'siem';
+  store.set({
+    sec, view: v,
+    q: params.get('q') || '', range: params.get('range') || 'all',
+    eventType: params.get('type') || '', page: parseInt(params.get('page') || '0', 10) || 0,
+  });
+  if (v === 'siem') load(); else render();
+}
+function syncHash() {
+  const p = new URLSearchParams();
+  if (s().q) p.set('q', s().q);
+  if (s().range && s().range !== 'all') p.set('range', s().range);
+  if (s().eventType) p.set('type', s().eventType);
+  if (s().page) p.set('page', String(s().page));
+  const qs = p.toString();
+  const h = '#/' + s().sec + (qs ? ('?' + qs) : '');
+  if (location.hash !== h) history.replaceState(null, '', h);
+}
 function render() {
   document.querySelectorAll('.nav[data-sec]').forEach((n) => n.classList.toggle('on', n.dataset.sec === s().sec));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.view === (s().view === 'sc' ? 'sc' : 'siem')));
@@ -49,7 +76,7 @@ function render() {
   $('#live').className = 'live' + (s().error ? ' bad' : '');
   const app = $('#app');
   app.innerHTML = s().view === 'siem' ? renderSiem(s(), s().data, s().geo) : renderSupply(s());
-  applyMap(); wireMap();
+  applyMap(); wireMap(); syncHash();
 }
 
 function applyMap() {
@@ -122,11 +149,9 @@ window.GossamerWeb = {
 async function boot() {
   store.set({ geo: await api.getWorld() });
   store.subscribe(render);
-  router.start((sec) => {
-    const v = (sec === 'findings' || sec === 'dependencies') ? 'sc' : 'siem';
-    store.set({ sec, view: v, page: 0 });
-    if (v === 'siem') load(); else render();
-  });
+  window.addEventListener('hashchange', applyHash);
+  if (!location.hash || !/^#\//.test(location.hash)) history.replaceState(null, '', '#/overview');
+  applyHash();
   $('#search').addEventListener('input', debounce((e) => { store.set({ q: e.target.value.trim(), page: 0 }); load(); }, 300));
   $('#range').addEventListener('change', (e) => { store.set({ range: e.target.value, page: 0 }); load(); });
   $('#loadBtn').addEventListener('click', () => $('#file').click());
@@ -135,6 +160,31 @@ async function boot() {
   $('#app').addEventListener('click', onClick);
   api.stream(() => scheduleReload(), () => {});
   setInterval(() => { if (s().view === 'siem') load(); }, 20000);
+
+  // saved objects (dashboards/searches)
+  const menu = document.getElementById('savedMenu');
+  document.getElementById('saveBtn').addEventListener('click', async () => {
+    const name = prompt('Save current view as:', s().sec + ' — ' + (s().q || 'all'));
+    if (!name) return;
+    const payload = { sec: s().sec, q: s().q, range: s().range, eventType: s().eventType, sort: s().sort, page: s().page };
+    const r = await api.createObject('dashboard', name, payload);
+    alert(r ? 'Saved.' : 'Save failed');
+  });
+  document.getElementById('savedBtn').addEventListener('click', async () => {
+    menu.hidden = !menu.hidden;
+    if (menu.hidden) return;
+    const objs = (await api.listObjects('dashboard')).concat(await api.listObjects('search'));
+    menu.innerHTML = objs.length ? objs.map((o) => `<div class="savedrow"><span class="sn">${esc(o.name)}</span><span class="st">${esc(o.type)}</span><button class="btn" data-load="${o.id}">Load</button><button class="btn" data-del="${o.id}">✕</button></div>`).join('') : '<div class="empty">none saved</div>';
+    menu.querySelectorAll('[data-load]').forEach((b) => b.addEventListener('click', async () => {
+      const o = await api.getObject(b.dataset.load); if (!o) return;
+      const p = o.payload || {};
+      store.set({ sec: p.sec || 'overview', q: p.q || '', range: p.range || 'all', eventType: p.eventType || '', page: p.page || 0, sort: p.sort || s().sort });
+      menu.hidden = true;
+      history.replaceState(null, '', '#/' + (p.sec || 'overview'));
+      applyHash();
+    }));
+    menu.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await api.deleteObject(b.dataset.del); b.closest('.savedrow').remove(); }));
+  });
 }
 
 boot();

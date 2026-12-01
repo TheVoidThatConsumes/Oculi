@@ -31,3 +31,19 @@ export async function saveSearch(name, query) {
   const r = await fetch(base + '/api/searches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, query }) });
   return r.ok ? r.json() : null;
 }
+
+export async function listObjects(type) {
+  try { const r = await fetch(base + '/api/objects' + (type ? '?type=' + encodeURIComponent(type) : '')); return r.ok ? (await r.json()).objects : []; }
+  catch (_) { return []; }
+}
+export async function getObject(id) {
+  try { const r = await fetch(base + '/api/objects/' + id); return r.ok ? await r.json() : null; }
+  catch (_) { return null; }
+}
+export async function createObject(type, name, payload) {
+  try { const r = await fetch(base + '/api/objects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, name, payload }) }); return r.ok ? await r.json() : null; }
+  catch (_) { return null; }
+}
+export async function deleteObject(id) {
+  try { await fetch(base + '/api/objects/' + id, { method: 'DELETE' }); } catch (_) {}
+}

@@ -137,3 +137,10 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
 
 .mapbox #mapsvg{display:block;width:100%;height:auto;}
 .maplegend .sw{border-radius:2px;}
+
+.savedmenu{position:fixed;top:52px;right:14px;width:340px;max-height:60vh;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:40;padding:6px;}
+.savedmenu .savedrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:4px;}
+.savedmenu .savedrow:hover{background:var(--panel-2);}
+.savedmenu .sn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);}
+.savedmenu .st{color:var(--faint);font-size:10.5px;}
+.savedmenu .btn{padding:3px 8px;font-size:11px;}

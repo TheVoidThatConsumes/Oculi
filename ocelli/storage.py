@@ -56,6 +56,18 @@ class Storage:
         )
         self._conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS saved_objects (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                type       TEXT NOT NULL,
+                name       TEXT NOT NULL,
+                payload    TEXT NOT NULL,
+                created    TEXT NOT NULL DEFAULT (datetime('now')),
+                updated    TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        self._conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS saved_searches (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 name       TEXT NOT NULL,
@@ -244,6 +256,63 @@ class Storage:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    # ---- saved objects (dashboards/searches; Kibana-style) ----
+    def save_object(self, type_: str, name: str, payload: dict) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO saved_objects (type, name, payload) VALUES (?,?,?)",
+                (type_, name, json.dumps(payload)),
+            )
+            self._conn.commit()
+            return cur.lastrowid
+
+    def list_objects(self, type_: str | None = None) -> list[dict]:
+        with self._lock:
+            if type_:
+                rows = self._conn.execute(
+                    "SELECT id, type, name, created, updated FROM saved_objects WHERE type=? ORDER BY id DESC", (type_,)
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT id, type, name, created, updated FROM saved_objects ORDER BY id DESC"
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_object(self, oid: int) -> dict | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT id, type, name, payload, created, updated FROM saved_objects WHERE id=?", (oid,)
+            ).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        try:
+            d["payload"] = json.loads(d["payload"])
+        except json.JSONDecodeError:
+            d["payload"] = {}
+        return d
+
+    def update_object(self, oid: int, payload: dict | None = None, name: str | None = None) -> bool:
+        sets, params = [], []
+        if payload is not None:
+            sets.append("payload=?"); params.append(json.dumps(payload))
+        if name is not None:
+            sets.append("name=?"); params.append(name)
+        if not sets:
+            return False
+        sets.append("updated=datetime('now')")
+        params.append(oid)
+        with self._lock:
+            cur = self._conn.execute(f"UPDATE saved_objects SET {', '.join(sets)} WHERE id=?", params)
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def delete_object(self, oid: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM saved_objects WHERE id=?", (oid,))
+            self._conn.commit()
+            return cur.rowcount > 0
 
     # ---- saved searches ----
     def save_search(self, name: str, query: str) -> int:

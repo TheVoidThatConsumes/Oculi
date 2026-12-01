@@ -150,6 +150,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._sse()
         elif path == "/api/searches":
             self._json(200, {"searches": self.storage.list_saved_searches()})
+        elif path == "/api/objects":
+            qs = parse_qs(urlparse(self.path).query)
+            self._json(200, {"objects": self.storage.list_objects(qs.get("type", [None])[0])})
+        elif path.startswith("/api/objects/"):
+            try:
+                oid = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                self._json(400, {"error": "bad id"}); return
+            obj = self.storage.get_object(oid)
+            if obj is None:
+                self._json(404, {"error": "not found"})
+            else:
+                self._json(200, obj)
         elif path == "/tabs":
             self._json(200, {"tabs": self._tabs()})
         else:
@@ -197,6 +210,18 @@ class _Handler(BaseHTTPRequestHandler):
             self._ingest()
             return
 
+        if path == "/api/objects":
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            oid = self.storage.save_object(body.get("type", "dashboard"), body.get("name", "untitled"), body.get("payload", {}))
+            self._json(200, {"id": oid})
+            return
+
         if path == "/api/searches":
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"})
@@ -215,8 +240,35 @@ class _Handler(BaseHTTPRequestHandler):
 
         self._json(404, {"error": "not found"})
 
+    def do_PUT(self):  # noqa: N802
+        path = urlparse(self.path).path
+        if path.startswith("/api/objects/"):
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            try:
+                oid = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                self._json(400, {"error": "bad id"}); return
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            self._json(200, {"updated": self.storage.update_object(oid, body.get("payload"), body.get("name"))})
+            return
+        self._json(404, {"error": "not found"})
+
     def do_DELETE(self):  # noqa: N802
         path = urlparse(self.path).path
+        if path.startswith("/api/objects/"):
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            try:
+                oid = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                self._json(400, {"error": "bad id"}); return
+            self._json(200, {"removed": self.storage.delete_object(oid)})
+            return
         if path.startswith("/api/searches/"):
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"})
