@@ -150,6 +150,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._sse()
         elif path == "/api/searches":
             self._json(200, {"searches": self.storage.list_saved_searches()})
+        elif path == "/api/report":
+            self._serve_report()
         elif path == "/api/cases":
             self._json(200, {"cases": self.storage.cases()})
         elif path == "/api/fields":
@@ -359,6 +361,94 @@ class _Handler(BaseHTTPRequestHandler):
         """
         return [{"id": "ocelli", "label": "Ocelli", "view": "siem",
                  "kind": "siem", "data": "/events"}]
+
+    def _serve_report(self) -> None:
+        from html import escape
+        qs = parse_qs(urlparse(self.path).query)
+        fmt = (qs.get("format", ["html"])[0] or "html").lower()
+        q = qs.get("q", [None])[0]
+        since = qs.get("since", [None])[0]
+        until = qs.get("until", [None])[0]
+        et = qs.get("event_type", [None])[0]
+        aggs = [
+            {"name": "by_type", "type": "terms", "field": "event_type", "size": 20},
+            {"name": "by_source", "type": "terms", "field": "data.src_ip", "size": 10},
+            {"name": "by_alert", "type": "terms", "field": "data.alert.signature", "size": 10},
+            {"name": "src_card", "type": "cardinality", "field": "data.src_ip"},
+            {"name": "host_card", "type": "cardinality", "field": "host"},
+        ]
+        res = self.storage.search(q=q, event_type=et, since=since, until=until, size=1, aggs=aggs)
+        cases = self.storage.cases()
+        sevcount = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+        for c in cases:
+            sevcount[c["severity"]] = sevcount.get(c["severity"], 0) + 1
+        report = {
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "window": {"since": since, "until": until, "q": q, "event_type": et},
+            "summary": {
+                "events": res["total"],
+                "sources": res["aggregations"]["src_card"]["value"],
+                "hosts": res["aggregations"]["host_card"]["value"],
+                "cases": len(cases),
+                "severity_cases": sevcount,
+            },
+            "by_type": res["aggregations"]["by_type"]["buckets"],
+            "by_source": res["aggregations"]["by_source"]["buckets"],
+            "by_alert": res["aggregations"]["by_alert"]["buckets"],
+            "cases": [{"title": c["title"], "host": c["host"], "severity": c["severity"],
+                       "count": c["count"], "first": c["first"], "last": c["last"]} for c in cases],
+        }
+        if fmt == "json":
+            self._json(200, report)
+            return
+        e = escape
+        def bars(items):
+            if not items:
+                return "<p class=dim>none</p>"
+            mx = max(1, max(i["count"] for i in items))
+            return "".join(
+                f"<div class=bar><span class=nm>{e(str(i['key']))}</span>"
+                f"<span class=tk><span class=fl style='width:{round(i['count']/mx*100)}%'></span></span>"
+                f"<span class=vl>{i['count']}</span></div>" for i in items)
+        rows_cases = "".join(
+            f"<tr><td><span class='sev s-{e(c['severity'])}'>{e(c['severity'])}</span></td>"
+            f"<td>{e(c['title'])}</td><td>{e(c['host'])}</td><td>{c['count']}</td>"
+            f"<td>{e(c['first'] or '')}</td><td>{e(c['last'] or '')}</td></tr>" for c in report["cases"]) or "<tr><td colspan=6 class=dim>none</td></tr>"
+        sev = report["summary"]["severity_cases"]
+        html = f"""<!doctype html><html><head><meta charset=utf-8><title>Web — Security Report</title>
+<style>
+body{{font-family:Inter,system-ui,-apple-system,'Segoe UI',Arial,sans-serif;color:#1b1f27;background:#fff;margin:0;padding:32px;}}
+h1{{font-size:22px;margin:0 0 4px;}} .sub{{color:#5b6472;font-size:12px;margin-bottom:20px;}}
+.cards{{display:flex;gap:12px;margin:18px 0;flex-wrap:wrap;}}
+.card{{border:1px solid #d7dce5;border-radius:6px;padding:12px 16px;min-width:120px;}}
+.card .l{{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#6b7280;}}
+.card .v{{font-size:24px;font-weight:700;}}
+h2{{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:#6b7280;margin:26px 0 8px;border-bottom:1px solid #e3e7ee;padding-bottom:4px;}}
+table{{width:100%;border-collapse:collapse;font-size:12px;}} th,td{{text-align:left;padding:6px 8px;border-bottom:1px solid #eef1f5;}}
+th{{color:#6b7280;font-weight:600;}}
+.sev{{padding:1px 7px;border-radius:3px;font-size:10px;font-weight:700;}}
+.s-CRITICAL{{background:#fbe9e7;color:#b23b2e;}} .s-HIGH{{background:#fdf0e3;color:#a15a12;}} .s-MEDIUM{{background:#fbf6d9;color:#8a6d0b;}} .s-LOW{{background:#e8f5ef;color:#1f7a5a;}} .s-INFO{{background:#e8effa;color:#2c5c9c;}}
+.bar{{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12px;}} .nm{{width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}} .tk{{flex:1;height:9px;background:#eef1f5;border-radius:2px;overflow:hidden;}} .fl{{display:block;height:100%;background:#3f76c9;}} .vl{{width:40px;text-align:right;}}
+.dim{{color:#8a93a2;}}
+@media print{{body{{padding:0;}} .card{{break-inside:avoid;}}}}
+</style></head><body>
+<h1>Web — Security Report</h1>
+<div class=sub>Generated {e(report['generated_at'])} · window {e(str(since or 'all'))} → {e(str(until or 'now'))}{(' · q='+e(q)) if q else ''}</div>
+<div class=cards>
+  <div class=card><div class=l>Events</div><div class=v>{report['summary']['events']}</div></div>
+  <div class=card><div class=l>Sources</div><div class=v>{report['summary']['sources']}</div></div>
+  <div class=card><div class=l>Hosts</div><div class=v>{report['summary']['hosts']}</div></div>
+  <div class=card><div class=l>Cases</div><div class=v>{report['summary']['cases']}</div></div>
+  <div class=card><div class=l>Critical cases</div><div class=v>{sev.get('CRITICAL',0)}</div></div>
+  <div class=card><div class=l>High cases</div><div class=v>{sev.get('HIGH',0)}</div></div>
+</div>
+<h2>Events by type</h2>{bars(report['by_type'])}
+<h2>Top sources</h2>{bars(report['by_source'])}
+<h2>Top alert signatures</h2>{bars(report['by_alert'])}
+<h2>Cases</h2>
+<table><thead><tr><th>Severity</th><th>Case</th><th>Host</th><th>Alerts</th><th>First</th><th>Last</th></tr></thead><tbody>{rows_cases}</tbody></table>
+</body></html>"""
+        self._html(200, html.encode())
 
     def _sse(self) -> None:
         q = self.storage.subscribe()

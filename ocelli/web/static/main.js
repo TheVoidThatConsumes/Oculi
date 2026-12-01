@@ -166,6 +166,13 @@ async function boot() {
   $('#file').addEventListener('change', onFile);
   $('#exportBtn').addEventListener('click', exportCsv);
   $('#app').addEventListener('click', onClick);
+  document.getElementById('reportBtn').addEventListener('click', () => {
+    const p = new URLSearchParams({ format: 'html' });
+    if (s().q) p.set('q', s().q);
+    const since = sinceISO(s().range); if (since) p.set('since', since);
+    if (s().eventType) p.set('event_type', s().eventType);
+    window.open('/api/report?' + p.toString(), '_blank');
+  });
   document.getElementById('toolsBtn').addEventListener('click', () => { const t = document.getElementById('toolbar'); t.hidden = !t.hidden; });
   document.getElementById('flyClose').addEventListener('click', () => { document.getElementById('flyout').hidden = true; });
   api.stream(() => scheduleReload(), () => {});
