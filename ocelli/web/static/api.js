@@ -52,3 +52,8 @@ export async function fields() {
   try { const r = await fetch(base + '/api/fields'); return r.ok ? (await r.json()).fields : []; }
   catch (_) { return []; }
 }
+
+export async function cases() {
+  try { const r = await fetch(base + '/api/cases'); return r.ok ? (await r.json()).cases : []; }
+  catch (_) { return []; }
+}

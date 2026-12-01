@@ -257,6 +257,54 @@ class Storage:
         with self._lock:
             self._conn.close()
 
+    # ---- case / incident grouping (group related alerts) ----
+    @staticmethod
+    def _sev(a: dict) -> str:
+        labels = ((a.get("metadata") or {}).get("signature_severity") or [])
+        if labels:
+            m = {"critical": "CRITICAL", "high": "HIGH", "major": "HIGH", "medium": "MEDIUM",
+                 "minor": "MEDIUM", "low": "LOW", "info": "INFO", "informational": "INFO"}
+            return m.get(str(labels[0]).lower(), "MEDIUM")
+        return {1: "CRITICAL", 2: "HIGH", 3: "MEDIUM", 4: "LOW", 5: "INFO"}.get(a.get("severity"), "MEDIUM")
+
+    def cases(self, limit: int = 200, members_cap: int = 60) -> list[dict]:
+        order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT payload FROM events WHERE event_type='alert' ORDER BY ts"
+            ).fetchall()
+        groups: dict[tuple, dict] = {}
+        for r in rows:
+            try:
+                ev = json.loads(r["payload"])
+            except json.JSONDecodeError:
+                continue
+            d = ev.get("data") or {}
+            a = d.get("alert") or {}
+            sig = a.get("signature") or "alert"
+            host = ev.get("host", "?")
+            key = (sig, host)
+            g = groups.get(key)
+            if g is None:
+                g = groups[key] = {"title": sig, "host": host, "count": 0,
+                                   "first": ev.get("timestamp"), "last": ev.get("timestamp"),
+                                   "severity": "INFO", "members": []}
+            g["count"] += 1
+            g["last"] = ev.get("timestamp") or g["last"]
+            sev = self._sev(a)
+            if order[sev] < order[g["severity"]]:
+                g["severity"] = sev
+            if len(g["members"]) < members_cap:
+                g["members"].append({
+                    "timestamp": ev.get("timestamp"),
+                    "signature": sig,
+                    "src": "%s:%s" % (d.get("src_ip", "?"), d.get("src_port", "")),
+                    "dst": "%s:%s" % (d.get("dest_ip", "?"), d.get("dest_port", "")),
+                    "proto": d.get("proto"),
+                    "rule": ((a.get("metadata") or {}).get("sigma_rule") or [None])[0],
+                })
+        return sorted(groups.values(), key=lambda g: (order[g["severity"]], -g["count"]))[:limit]
+
     # ---- field discovery (Kibana data-view fields) ----
     def discover_fields(self, limit: int = 400) -> list[dict]:
         with self._lock:

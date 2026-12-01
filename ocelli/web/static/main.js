@@ -4,6 +4,7 @@ import * as store from './store.js';
 import * as router from './router.js';
 import { renderSiem } from './views/siem.js';
 import { renderSupply } from './views/supply.js';
+import { renderCases } from './views/cases.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -38,6 +39,7 @@ function query() {
 }
 
 async function load() {
+  if (s().view === 'cases') { try { store.set({ cases: await api.cases() }); } catch (e) { store.set({ error: e.message }); } return; }
   if (s().view !== 'siem') { store.set({}); return; }
   try { const res = await api.search(query()); store.set({ data: res, error: null }); }
   catch (e) { store.set({ error: e.message }); }
@@ -51,14 +53,14 @@ function parseHash() {
 }
 function applyHash() {
   const { sec, params } = parseHash();
-  const v = (sec === 'findings' || sec === 'dependencies') ? 'sc' : 'siem';
+  const v = sec === 'cases' ? 'cases' : ((sec === 'findings' || sec === 'dependencies') ? 'sc' : 'siem');
   store.set({
     sec, view: v,
     q: params.get('q') || '', range: params.get('range') || 'all',
     eventType: params.get('type') || '', page: parseInt(params.get('page') || '0', 10) || 0,
     groupField: params.get('g') || 'data.src_ip', geoField: params.get('m') || 'data.geoip.src_ip.iso',
   });
-  if (v === 'siem') load(); else render();
+  if (v === 'siem' || v === 'cases') load(); else render();
 }
 function syncHash() {
   const p = new URLSearchParams();
@@ -78,7 +80,7 @@ function render() {
   $('#liveTxt').textContent = s().error ? 'Offline' : 'Live';
   $('#live').className = 'live' + (s().error ? ' bad' : '');
   const app = $('#app');
-  app.innerHTML = s().view === 'siem' ? renderSiem(s(), s().data, s().geo) : renderSupply(s());
+  app.innerHTML = s().view === 'cases' ? renderCases(s()) : (s().view === 'siem' ? renderSiem(s(), s().data, s().geo) : renderSupply(s()));
   applyMap(); wireMap(); syncHash();
 }
 
@@ -111,6 +113,8 @@ function scheduleReload() { if (reloadTimer) return; reloadTimer = setTimeout(()
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 function onClick(e) {
+  const crow = e.target.closest('#app tbody tr[data-cidx]');
+  if (crow) { const i = parseInt(crow.dataset.cidx, 10); const g = (s().cases || [])[i]; if (g) { const f = document.getElementById('flyout'); document.getElementById('flyTitle').textContent = g.title + ' · ' + g.host + ' (' + g.count + ')'; document.getElementById('flyBody').textContent = (g.members || []).map((m) => `${m.timestamp || ''}  ${m.signature}  ${m.src} -> ${m.dst} ${m.proto || ''}${m.rule ? '  [' + m.rule + ']' : ''}`).join('\n') || 'no members'; f.hidden = false; } return; }
   const row = e.target.closest('#app tbody tr[data-idx]'); if (row) { const i = parseInt(row.dataset.idx, 10); const ev = s().data && s().data.hits && s().data.hits[i]; if (ev) { const f = document.getElementById('flyout'); document.getElementById('flyTitle').textContent = (ev.event_type || '') + ' · ' + (ev.source || ''); document.getElementById('flyBody').textContent = JSON.stringify(ev, null, 2); f.hidden = false; } return; }
   const nav = e.target.closest('.nav[data-sec]'); if (nav) { router.go(nav.dataset.sec); return; }
   const tab = e.target.closest('.tab[data-view]'); if (tab) { router.go(tab.dataset.view === 'sc' ? 'findings' : 'overview'); return; }
