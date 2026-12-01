@@ -47,18 +47,37 @@ def _now() -> str:
 # --------------------------------------------------------------------------
 
 def follow(path: str | Path) -> Iterator[str]:
-    """Yield new lines appended to a file (tail -f semantics)."""
+    """Yield new lines appended to a file (tail -f semantics).
+
+    Survives log rotation (reopens a file with a new inode and reads it from
+    the start) and in-place truncation (seeks back to 0), so a daily Suricata
+    or syslog rotation does not silently stop the agent.
+    """
     p = Path(path)
     if not p.exists() or not p.is_file():
         return
-    with p.open(errors="replace") as f:
-        f.seek(0, 2)  # start at end; only new events
+    f = p.open(errors="replace")
+    f.seek(0, 2)  # start at end; only new events
+    inode = os.fstat(f.fileno()).st_ino
+    try:
         while True:
             line = f.readline()
-            if not line:
-                time.sleep(0.2)
+            if line:
+                yield line
                 continue
-            yield line
+            time.sleep(0.2)
+            try:
+                st = p.stat()
+            except FileNotFoundError:
+                continue  # rotated away; wait for the replacement
+            if st.st_ino != inode:
+                f.close()
+                f = p.open(errors="replace")  # new file: read from its start
+                inode = os.fstat(f.fileno()).st_ino
+            elif st.st_size < f.tell():
+                f.seek(0)  # truncated in place
+    finally:
+        f.close()
 
 
 def _envelope(event_type: str, source: str, host: str, data: dict) -> dict:

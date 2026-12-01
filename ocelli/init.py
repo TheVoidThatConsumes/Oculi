@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import ipaddress
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -71,7 +72,7 @@ def _agent_example(config_dir: Path) -> dict:
     return {
         "role": "agent",
         "server_url": "https://127.0.0.1:8443",
-        "host": "localhost",
+        "host": socket.gethostname() or "localhost",
         "tls": {
             "ca": str(config_dir / "ca.crt"),
             "cert": str(config_dir / "agent.crt"),

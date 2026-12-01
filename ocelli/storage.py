@@ -307,8 +307,25 @@ class Storage:
 
     # ---- field discovery (Kibana data-view fields) ----
     def discover_fields(self, limit: int = 400) -> list[dict]:
+        # Sample *across* event types. A plain ``LIMIT`` over insertion order
+        # can return hundreds of FIM rows and hide every Suricata/network field.
         with self._lock:
-            rows = self._conn.execute("SELECT payload FROM events LIMIT ?", (limit,)).fetchall()
+            types = [r[0] for r in self._conn.execute(
+                "SELECT DISTINCT event_type FROM events"
+            ).fetchall()]
+            rows = []
+            if types:
+                per_type = max(1, int(limit) // len(types))
+                for et in types:
+                    rows.extend(self._conn.execute(
+                        "SELECT payload FROM events WHERE event_type=? "
+                        "ORDER BY ts DESC LIMIT ?",
+                        (et, per_type),
+                    ).fetchall())
+            else:
+                rows = self._conn.execute(
+                    "SELECT payload FROM events ORDER BY ts DESC LIMIT ?", (limit,)
+                ).fetchall()
         fields: dict[str, set] = {}
 
         def walk(prefix, obj):

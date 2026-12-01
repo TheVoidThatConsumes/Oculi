@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import queue
 import socket
 import ssl
 import subprocess
+import threading
 import time
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -103,20 +105,30 @@ def _build_periodic(c: dict, host: str) -> list[tuple[str, int, callable]]:
 
 
 def _build_streams(c: dict, host: str) -> list[tuple[str, callable]]:
-    """Return [(name, envelope-generator)] for continuous collectors."""
+    """Return [(name, generator-factory)] for continuous collectors.
+
+    Each entry is a *callable* that returns a fresh generator, so a collector
+    can be restarted (e.g. after its source rotates or its tool exits) without
+    tearing down the whole agent.
+    """
     streams: list[tuple[str, callable]] = []
     if c.get("suricata_eve"):
-        streams.append(("suricata", collectors.suricata_stream(c["suricata_eve"], host)))
+        path = c["suricata_eve"]
+        streams.append(("suricata", lambda path=path: collectors.suricata_stream(path, host)))
     if c.get("rsyslog"):
-        streams.append(("rsyslog", collectors.syslog_stream(c["rsyslog"], host)))
+        path = c["rsyslog"]
+        streams.append(("rsyslog", lambda path=path: collectors.syslog_stream(path, host)))
     if c.get("zeek"):
-        streams.append(("zeek", collectors.zeek(c["zeek"], host)))
+        path = c["zeek"]
+        streams.append(("zeek", lambda path=path: collectors.zeek(path, host)))
     if c.get("journald"):
-        streams.append(("journald", collectors.journald(host)))
+        streams.append(("journald", lambda: collectors.journald(host)))
     if c.get("auditd"):
-        streams.append(("auditd", collectors.auditd(c["auditd"], host)))
+        path = c["auditd"]
+        streams.append(("auditd", lambda path=path: collectors.auditd(path, host)))
     if c.get("nft"):
-        streams.append(("nft", collectors.nft(c["nft"], host)))
+        path = c["nft"]
+        streams.append(("nft", lambda path=path: collectors.nft(path, host)))
     return streams
 
 
@@ -138,28 +150,45 @@ def run(config_path: str) -> None:
     print(f"  periodic:   {', '.join(n for n, _, _ in periodic) or 'none'}")
 
     last_run = {name: 0.0 for name, _, _ in periodic}
-    batch: list[dict] = []
 
-    def flush():
-        nonlocal batch
-        if batch and shipper.send(batch):
-            batch = []
+    # One queue feeds a single sender. Bounded so a long server outage applies
+    # backpressure to the collectors instead of growing memory without limit.
+    events: queue.Queue = queue.Queue(maxsize=10000)
+
+    def stream_worker(name: str, factory: callable) -> None:
+        while True:
+            try:
+                for ev in factory():
+                    events.put(ev)
+            except Exception as exc:  # a single collector must not kill the agent
+                print(f"  collector {name} stopped: {exc}")
+            time.sleep(2)
+
+    def send_worker() -> None:
+        while True:
+            batch = [events.get()]
+            while len(batch) < 50:
+                try:
+                    batch.append(events.get_nowait())
+                except queue.Empty:
+                    break
+            while not shipper.send(batch):
+                time.sleep(2)
+
+    for name, factory in streams:
+        threading.Thread(
+            target=stream_worker, args=(name, factory),
+            name=f"ocelli-{name}", daemon=True,
+        ).start()
+    threading.Thread(target=send_worker, name="ocelli-shipper", daemon=True).start()
 
     while True:
         for name, interval, fn in periodic:
             if time.time() - last_run[name] >= interval:
                 last_run[name] = time.time()
                 try:
-                    batch.extend(fn())
+                    for ev in fn():
+                        events.put(ev)
                 except Exception:
                     pass  # a failing collector must not take down the agent
-                flush()
-
-        for name, stream in streams:
-            for ev in stream:
-                batch.append(ev)
-                if len(batch) >= 50:
-                    flush()
-
-        flush()
         time.sleep(1)

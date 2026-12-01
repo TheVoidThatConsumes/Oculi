@@ -131,7 +131,12 @@ class _Handler(BaseHTTPRequestHandler):
                 "<code>web.dir</code> in the server config, or export <code>OCELLI_WEB_DIR</code>.</p>"
                 "</body>").encode())
             return
-        self._html(200, DASHBOARD.read_bytes())
+        body = DASHBOARD.read_bytes()
+        # Brand the generic Gossamer Web shell for this server without forking
+        # the shared gossamer-web assets.
+        body = body.replace(b"<title>Web</title>", "<title>Ocelli · SIEM</title>".encode())
+        body = body.replace(b'<div class="logo">Web</div>', b'<div class="logo">Ocelli</div>')
+        self._html(200, body)
 
     # ---- auth ----
     def _token(self) -> str | None:
@@ -459,7 +464,7 @@ class _Handler(BaseHTTPRequestHandler):
             f"<td>{e(c['title'])}</td><td>{e(c['host'])}</td><td>{c['count']}</td>"
             f"<td>{e(c['first'] or '')}</td><td>{e(c['last'] or '')}</td></tr>" for c in report["cases"]) or "<tr><td colspan=6 class=dim>none</td></tr>"
         sev = report["summary"]["severity_cases"]
-        html = f"""<!doctype html><html><head><meta charset=utf-8><title>Web — Security Report</title>
+        html = f"""<!doctype html><html><head><meta charset=utf-8><title>Ocelli — Security Report</title>
 <style>
 body{{font-family:Inter,system-ui,-apple-system,'Segoe UI',Arial,sans-serif;color:#1b1f27;background:#fff;margin:0;padding:32px;}}
 h1{{font-size:22px;margin:0 0 4px;}} .sub{{color:#5b6472;font-size:12px;margin-bottom:20px;}}
@@ -476,7 +481,7 @@ th{{color:#6b7280;font-weight:600;}}
 .dim{{color:#8a93a2;}}
 @media print{{body{{padding:0;}} .card{{break-inside:avoid;}}}}
 </style></head><body>
-<h1>Web — Security Report</h1>
+<h1>Ocelli — Security Report</h1>
 <div class=sub>Generated {e(report['generated_at'])} · window {e(str(since or 'all'))} → {e(str(until or 'now'))}{(' · q='+e(q)) if q else ''}</div>
 <div class=cards>
   <div class=card><div class=l>Events</div><div class=v>{report['summary']['events']}</div></div>
@@ -569,14 +574,25 @@ def run(config_path: str) -> None:
     )
 
     corr_cfg = cfg.get("correlation", {}) or {}
+    bundled_sigma = Path(__file__).parent / "rules" / "sigma"
+    configured_sigma = corr_cfg.get("sigma_dir") or (cfg.get("rules") or {}).get("sigma_dir")
+
     correlator = Correlator.from_dir(
         rules_dir=corr_cfg.get("rules_dir"),
-        sigma_dir=corr_cfg.get("sigma_dir") or cfg.get("rules", {}).get("sigma_dir"),
+        sigma_dir=configured_sigma or str(bundled_sigma),
     )
 
-    sigma_dir = (corr_cfg.get("sigma_dir") or (cfg.get("rules") or {}).get("sigma_dir")
-                 or (Path(__file__).parent / "rules" / "sigma"))
-    sigma_rules = sigma_engine.load_rules(sigma_dir)
+    # The bundled rules are always active; a configured directory is additive.
+    # This keeps detection working when the config points at an empty path
+    # (the old behaviour silently loaded zero rules).
+    sigma_rules = sigma_engine.load_rules(bundled_sigma)
+    if configured_sigma and Path(configured_sigma).resolve() != bundled_sigma.resolve():
+        sigma_rules += sigma_engine.load_rules(configured_sigma)
+    if sigma_rules:
+        unique = {}
+        for rule in sigma_rules:
+            unique[rule.get("id") or rule.get("title") or id(rule)] = rule
+        sigma_rules = list(unique.values())
 
     enrich_cfg = cfg.get("enrichment", {}) or {}
     geoip_db = enrich_cfg.get("geoip_db")
