@@ -111,7 +111,7 @@ export function worldMap(geo, src, dst) {
   geo.forEach((c) => {
     let d = '';
     rings(c).forEach((ring) => { ring.forEach((pt, i) => { const [x, y] = P(pt[0], pt[1]); d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }); d += 'Z'; });
-    land += `<path d="${d}" fill="#232a38" stroke="#3b464f" stroke-width="0.5"/>`;
+    land += `<path d="${d}" fill="#262b35" stroke="#3a4150" stroke-width="0.5"/>`;
   });
   const conts = [['NORTH AMERICA', -100, 45], ['SOUTH AMERICA', -60, -15], ['EUROPE', 18, 52], ['AFRICA', 20, 3], ['ASIA', 95, 45], ['OCEANIA', 140, -25]];
   const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#a7b6cc" font-size="9" font-weight="700" letter-spacing="1" text-anchor="middle" pointer-events="none">${t}</text>`; }).join('');

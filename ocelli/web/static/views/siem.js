@@ -38,9 +38,9 @@ export function renderSiem(state, res, geo) {
   const { page, pageSize } = state, pages = Math.max(1, Math.ceil(total / pageSize));
   const s = page * pageSize + 1, e = Math.min(total, (page + 1) * pageSize);
 
-  const rows = hits.map((ev) => {
+  const rows = hits.map((ev, i) => {
     const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
-    return `<tr><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti">${C.esc(summ(ev))}</td></tr>`;
+    return `<tr data-idx="${i}"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti">${C.esc(summ(ev))}</td></tr>`;
   }).join('') || `<tr><td colspan="5" class="empty">no events</td></tr>`;
 
   const pills = types.map((t) => `<span class="pill${state.eventType === t.key ? ' on' : ''}" data-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');

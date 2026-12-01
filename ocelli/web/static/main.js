@@ -111,6 +111,7 @@ function scheduleReload() { if (reloadTimer) return; reloadTimer = setTimeout(()
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 function onClick(e) {
+  const row = e.target.closest('#app tbody tr[data-idx]'); if (row) { const i = parseInt(row.dataset.idx, 10); const ev = s().data && s().data.hits && s().data.hits[i]; if (ev) { const f = document.getElementById('flyout'); document.getElementById('flyTitle').textContent = (ev.event_type || '') + ' · ' + (ev.source || ''); document.getElementById('flyBody').textContent = JSON.stringify(ev, null, 2); f.hidden = false; } return; }
   const nav = e.target.closest('.nav[data-sec]'); if (nav) { router.go(nav.dataset.sec); return; }
   const tab = e.target.closest('.tab[data-view]'); if (tab) { router.go(tab.dataset.view === 'sc' ? 'findings' : 'overview'); return; }
   const pill = e.target.closest('.pill[data-type]'); if (pill) { store.set({ eventType: s().eventType === pill.dataset.type ? '' : pill.dataset.type, page: 0 }); load(); return; }
@@ -161,6 +162,8 @@ async function boot() {
   $('#file').addEventListener('change', onFile);
   $('#exportBtn').addEventListener('click', exportCsv);
   $('#app').addEventListener('click', onClick);
+  document.getElementById('toolsBtn').addEventListener('click', () => { const t = document.getElementById('toolbar'); t.hidden = !t.hidden; });
+  document.getElementById('flyClose').addEventListener('click', () => { document.getElementById('flyout').hidden = true; });
   api.stream(() => scheduleReload(), () => {});
   setInterval(() => { if (s().view === 'siem') load(); }, 20000);
 

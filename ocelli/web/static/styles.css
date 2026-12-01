@@ -3,15 +3,15 @@
    Fonts: OUI $ouiFontFamily / $ouiCodeFontFamily. Colors: OUI primary/secondary/
    warning/danger + OUI dark grays + OUI visualization palette. */
 :root{
-  --bg:#050F21; --panel:#111C2C; --panel-2:#172336; --header:#0B1628;
-  --border:#2B394F; --border-soft:#243147;
-  --text:#B4C1D5; --muted:#a9b7cd; --faint:#8290a9;
-  --primary:#61A2FF; --primary-t:#61A2FF; --success:#24C292; --warn:#FACB3D; --danger:#F6726A;
-  --v0:#24C292; --v1:#61A2FF; --v2:#EE72A6; --v3:#B386F9; --v5:#FACB3D; --v9:#F6726A;
-  --crit:#F6726A; --high:#FF995E; --med:#FACB3D; --low:#24C292; --info:#61A2FF;
-  --accent:#61A2FF; --sc-accent:#00BDA0;
+  --bg:#14171c; --panel:#1b1f27; --panel-2:#232833; --header:#14171c;
+  --border:#2b313d; --border-soft:#222733;
+  --text:#dfe5ef; --muted:#98a2b3; --faint:#6f7a8a;
+  --primary:#36a2ef; --primary-t:#4aa3f0; --success:#54b399; --warn:#d6bf57; --danger:#e7664c;
+  --v0:#54b399; --v1:#6092c0; --v2:#d36086; --v3:#9170b8; --v5:#d6bf57; --v9:#e7664c;
+  --crit:#e7664c; --high:#da8b45; --med:#d6bf57; --low:#54b399; --info:#6092c0;
+  --accent:#36a2ef; --sc-accent:#54b399;
   --r:6px;
-  --sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif,'Apple Color Emoji','Segoe UI Emoji','Segoe UI Symbol';
+  --sans:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif,'Apple Color Emoji','Segoe UI Emoji','Segoe UI Symbol';
   --mono:'Roboto Mono',Consolas,Menlo,Courier,monospace;
 }
 *{box-sizing:border-box;} html,body{margin:0;height:100%;}
@@ -150,3 +150,12 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
 .fldrow .sel{flex:1;max-width:220px;}
 .fldlist{display:flex;flex-wrap:wrap;gap:4px;padding:4px 6px;max-height:32vh;overflow:auto;}
 .fldtag{font-family:var(--mono);font-size:10.5px;color:var(--muted);border:1px solid var(--border);border-radius:3px;padding:1px 6px;}
+
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--border);}
+.toolbar[hidden]{display:none;}
+.flyout{position:fixed;top:48px;right:0;bottom:0;width:440px;max-width:92vw;background:var(--panel);border-left:1px solid var(--border);box-shadow:-8px 0 24px rgba(0,0,0,.4);z-index:45;display:flex;flex-direction:column;}
+.flyout[hidden]{display:none;}
+.flyout .fh{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);}
+.flyout .fh .ft{font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.flyout .fb{overflow:auto;padding:12px 14px;}
+.flyout pre{font-family:var(--mono);font-size:11.5px;color:var(--text);white-space:pre-wrap;word-break:break-word;margin:0;}
