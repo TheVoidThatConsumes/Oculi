@@ -201,13 +201,31 @@ class Storage:
                 try:
                     if typ == "date_histogram":
                         iv = int(a.get("interval", interval) or 60)
-                        rowsb = self._conn.execute(
-                            f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, COUNT(*) n FROM events {where()} GROUP BY b ORDER BY b",
-                            [iv, iv] + params,
-                        ).fetchall()
-                        out_aggs[name] = {"buckets": [
-                            {"key": datetime.fromtimestamp(b, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "count": n}
-                            for b, n in rowsb]}
+                        split = a.get("split")
+                        if split:
+                            fs = self._field_sql(split)
+                            rowsb = self._conn.execute(
+                                f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, {fs} AS k, COUNT(*) n "
+                                f"FROM events {where()} GROUP BY b, k ORDER BY b",
+                                [iv, iv] + params,
+                            ).fetchall()
+                            agg_map = {}
+                            for b, k, n in rowsb:
+                                e = agg_map.setdefault(b, {"key": b, "count": 0, "series": {}})
+                                e["count"] += n
+                                e["series"][k if k is not None else "—"] = n
+                            out_aggs[name] = {"buckets": [
+                                {"key": datetime.fromtimestamp(b, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                 "count": e["count"], "series": e["series"]}
+                                for b, e in sorted(agg_map.items())]}
+                        else:
+                            rowsb = self._conn.execute(
+                                f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, COUNT(*) n FROM events {where()} GROUP BY b ORDER BY b",
+                                [iv, iv] + params,
+                            ).fetchall()
+                            out_aggs[name] = {"buckets": [
+                                {"key": datetime.fromtimestamp(b, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "count": n}
+                                for b, n in rowsb]}
                     elif typ == "terms":
                         fs = self._field_sql(field); lim = int(a.get("size", 10))
                         rowsb = self._conn.execute(

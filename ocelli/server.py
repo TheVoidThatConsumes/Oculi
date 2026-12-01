@@ -39,6 +39,7 @@ from .auth import Auth
 from .correlate import Correlator
 from .enrich import enrich
 from .alerting import emit as emit_alert
+from . import sigma as sigma_engine
 
 WEB_DIR = Path(__file__).parent / "web"
 STATIC_DIR = WEB_DIR / "static"
@@ -57,6 +58,7 @@ class _Handler(BaseHTTPRequestHandler):
     cors: bool = False
     alerting_cfg: dict | None = None
     alerting_dir: Path | None = None
+    sigma_rules: list | None = None
 
     # ---- output helpers ----
     def _json(self, code: int, obj: dict) -> None:
@@ -276,6 +278,18 @@ class _Handler(BaseHTTPRequestHandler):
                 except ValidationError:
                     pass
 
+            # Sigma detection rules -> generated alerts
+            for rule in (self.sigma_rules or []):
+                try:
+                    if sigma_engine.evaluate(rule, ev):
+                        sa = sigma_engine.to_alert(rule, ev)
+                        validate_event(sa)
+                        self.storage.insert(sa)
+                        generated += 1
+                        emit_alert(sa, self.alerting_cfg or {}, self.alerting_dir)
+                except (ValidationError, Exception):
+                    pass
+
         self._json(200, {"accepted": accepted, "rejected": rejected, "alerts_generated": generated})
 
     def _tabs(self) -> list[dict]:
@@ -318,7 +332,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    geoip_db: str | None, cors: bool,
-                   alerting_cfg: dict | None = None, alerting_dir=None):
+                   alerting_cfg: dict | None = None, alerting_dir=None, sigma_rules=None):
     class Handler(_Handler):
         pass
     Handler.storage = storage
@@ -328,6 +342,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.cors = cors
     Handler.alerting_cfg = alerting_cfg
     Handler.alerting_dir = alerting_dir
+    Handler.sigma_rules = sigma_rules or []
     return Handler
 
 
@@ -364,6 +379,10 @@ def run(config_path: str) -> None:
         sigma_dir=corr_cfg.get("sigma_dir") or cfg.get("rules", {}).get("sigma_dir"),
     )
 
+    sigma_dir = (corr_cfg.get("sigma_dir") or (cfg.get("rules") or {}).get("sigma_dir")
+                 or (Path(__file__).parent / "rules" / "sigma"))
+    sigma_rules = sigma_engine.load_rules(sigma_dir)
+
     enrich_cfg = cfg.get("enrichment", {}) or {}
     geoip_db = enrich_cfg.get("geoip_db")
 
@@ -372,7 +391,7 @@ def run(config_path: str) -> None:
     alerting_dir = Path(storage_cfg.get("path", "/var/lib/ocelli/events.db")).parent
 
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
-                             alerting_cfg, alerting_dir)
+                             alerting_cfg, alerting_dir, sigma_rules)
     server = ThreadingHTTPServer((host, port), handler)
 
     tls = cfg.get("tls", {})
@@ -389,7 +408,7 @@ def run(config_path: str) -> None:
     t.start()
 
     print(f"ocelli server listening on {'https' if tls.get('cert') else 'http'}://{listen}")
-    print(f"  auth enforced: {auth.enforced}; rules: {len(correlator.rules)}; "
+    print(f"  auth enforced: {auth.enforced}; corr rules: {len(correlator.rules)}; sigma: {len(sigma_rules)}; "
           f"retention_days: {storage.retention_days}; geoip: {bool(geoip_db)}")
     try:
         server.serve_forever()

@@ -1,0 +1,9 @@
+title: Network scan signature
+id: SIGMA-NET-SCAN
+level: medium
+description: A network-scanning signature fired.
+detection:
+  selection:
+    event_type: alert
+    signature|contains: 'scan'
+  condition: selection

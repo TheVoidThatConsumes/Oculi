@@ -1,0 +1,9 @@
+title: SSH brute-force attempt
+id: SIGMA-SSH-BRUTE
+level: high
+description: Multiple failed SSH passwords (heuristic single-event form).
+detection:
+  selection:
+    event_type: syslog
+    message|contains: 'Failed password'
+  condition: selection

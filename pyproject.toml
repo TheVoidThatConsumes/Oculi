@@ -23,6 +23,8 @@ dependencies = [
     # platform (no openssl CLI dependency); ships prebuilt wheels for Linux,
     # macOS, and Windows.
     "cryptography>=41.0",
+    # Sigma detection rules are YAML (graceful: sigma disabled if absent)
+    "PyYAML>=6.0",
 ]
 # Ocelli is one installable tool with two roles (server/agent). The Web viewer
 # (gossamer-web) is BUNDLED and served same-origin — it is core, not an extra.

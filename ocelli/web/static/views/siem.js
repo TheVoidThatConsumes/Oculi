@@ -53,7 +53,7 @@ export function renderSiem(state, res, geo) {
       ${C.stat('Hosts', hostCount, { sub: 'reporting' })}
     </div>
     <div class="grid">
-      ${C.panel('Events over time', C.histBars(hist))}
+      ${C.panel('Events over time', C.histStacked(hist))}
       ${C.panel('Event types', C.donut(types))}
       ${C.panel('Top sources', C.radial(sources))}
     </div>

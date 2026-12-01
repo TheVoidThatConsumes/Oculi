@@ -25,7 +25,7 @@ function query() {
   const t = secFilter(s().sec); if (t) q.event_types = t;
   const since = sinceISO(s().range); if (since) q.since = since;
   q.aggs = [
-    { name: 'over_time', type: 'date_histogram', interval: q.interval },
+    { name: 'over_time', type: 'date_histogram', interval: q.interval, split: 'event_type' },
     { name: 'types', type: 'terms', field: 'event_type', size: 10 },
     { name: 'sources', type: 'terms', field: 'data.src_ip', size: 10 },
     { name: 'src_card', type: 'cardinality', field: 'data.src_ip' },

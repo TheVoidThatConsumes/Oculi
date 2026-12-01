@@ -50,6 +50,36 @@ export function radial(items) {
   return `<div class="donut"><svg width="132" height="132" viewBox="0 0 132 132">${out}</svg><div class="legend">${legend || '—'}</div></div>`;
 }
 
+export function histStacked(buckets) {
+  if (!buckets || !buckets.length) return empty('no events');
+  const totals = {};
+  buckets.forEach((b) => { const s = b.series || { events: b.count }; for (const k in s) totals[k] = (totals[k] || 0) + s[k]; });
+  const series = Object.keys(totals).sort((a, b) => totals[b] - totals[a]).slice(0, 7);
+  const W = 560, H = 150, PL = 30, PB = 16, PT = 6, PR = 6, plotW = W - PL - PR, plotH = H - PT - PB;
+  const max = Math.max(1, ...buckets.map((b) => b.count));
+  const bw = plotW / buckets.length;
+  let bars = '';
+  buckets.forEach((b, i) => {
+    const s = b.series || { events: b.count }; let y = PT + plotH;
+    series.forEach((k, si) => {
+      const v = s[k] || 0; if (!v) return;
+      const bh = (v / max) * plotH; y -= bh;
+      const col = k === 'alert' ? 'var(--crit)' : PAL[si % PAL.length];
+      bars += `<rect x="${(PL + i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="${col}"><title>${esc(k)} ×${v}</title></rect>`;
+    });
+  });
+  let grid = '';
+  for (let g = 0; g <= 2; g++) {
+    const y = PT + plotH - (g / 2) * plotH;
+    grid += `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W - PR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
+    grid += `<text x="${PL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9">${Math.round((max * g) / 2)}</text>`;
+  }
+  const fmt = (t) => { const d = new Date(t); return isNaN(d) ? t : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+  grid += `<text x="${PL}" y="${H - 3}" fill="var(--faint)" font-size="9">${fmt(buckets[0].key)}</text>`;
+  grid += `<text x="${W - PR}" y="${H - 3}" text-anchor="end" fill="var(--faint)" font-size="9">${fmt(buckets[buckets.length - 1].key)}</text>`;
+  const legend = series.map((k, si) => `<span class="lg"><span class="sw" style="background:${k === 'alert' ? 'var(--crit)' : PAL[si % PAL.length]}"></span>${esc(k)}</span>`).join('');
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${bars}</svg><div class="legend" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:11.5px">${legend}</div>`;
+}
 export function histBars(buckets) {
   if (!buckets || !buckets.length) return empty('no events');
   const W = 560, H = 150, PL = 30, PB = 16, PT = 6, PR = 6, plotW = W - PL - PR, plotH = H - PT - PB;
