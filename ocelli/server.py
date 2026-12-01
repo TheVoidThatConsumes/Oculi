@@ -24,6 +24,7 @@ events. Offline GeoIP enrichment is applied when `geoip2` + a local MMDB exist.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import ssl
 import threading
@@ -41,9 +42,35 @@ from .enrich import enrich
 from .alerting import emit as emit_alert
 from . import sigma as sigma_engine
 
-WEB_DIR = Path(__file__).parent / "web"
+WEB_DIR = Path(__file__).parent / "web"   # resolved at runtime from gossamer-suite
 STATIC_DIR = WEB_DIR / "static"
 DASHBOARD = WEB_DIR / "dashboard.html"
+
+
+def resolve_web_dir(cfg: dict | None = None) -> Path:
+    """Web belongs to gossamer-suite; Ocelli consumes it (single source).
+
+    Order: config web.dir -> env OCELLI_WEB_DIR -> installed gossamer package
+    sibling ./web -> local fallback.
+    """
+    cfg = cfg or {}
+    cands = []
+    wd = (cfg.get("web") or {}).get("dir")
+    if wd:
+        cands.append(Path(wd).expanduser())
+    env = os.environ.get("OCELLI_WEB_DIR")
+    if env:
+        cands.append(Path(env).expanduser())
+    try:
+        import gossamer  # gossamer-suite installed (editable or wheel)
+        cands.append(Path(gossamer.__file__).resolve().parent.parent / "web")
+    except Exception:
+        pass
+    cands.append(Path(__file__).parent / "web")
+    for c in cands:
+        if (c / "dashboard.html").exists():
+            return c
+    return cands[-1]
 _MIME = {".js": "application/javascript", ".css": "text/css", ".json": "application/json",
          ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".map": "application/json"}
 
@@ -85,7 +112,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _serve_dashboard(self) -> None:
         if not DASHBOARD.exists():
-            self._json(404, {"error": "dashboard.html not bundled"})
+            self._html(200, (
+                "<!doctype html><meta charset=utf-8><body style=\"font-family:system-ui;"
+                "background:#14171c;color:#dfe5ef;padding:40px\"><h2>Web is provided by gossamer-suite</h2>"
+                "<p>Ocelli uses Web from the Gossamer suite. Install gossamer-suite, set "
+                "<code>web.dir</code> in the server config, or export <code>OCELLI_WEB_DIR</code>.</p>"
+                "</body>").encode())
             return
         self._html(200, DASHBOARD.read_bytes())
 
@@ -509,6 +541,11 @@ def run(config_path: str) -> None:
         storage_cfg.get("retention_days", 90),
     )
 
+    global WEB_DIR, STATIC_DIR, DASHBOARD
+    WEB_DIR = resolve_web_dir(cfg)
+    STATIC_DIR = WEB_DIR / "static"
+    DASHBOARD = WEB_DIR / "dashboard.html"
+
     listen = cfg.get("listen", "127.0.0.1:8443")
     host, _, port = listen.partition(":")
     port = int(port or 8443)
@@ -554,6 +591,7 @@ def run(config_path: str) -> None:
     t.start()
 
     print(f"ocelli server listening on {'https' if tls.get('cert') else 'http'}://{listen}")
+    print(f"  web: {WEB_DIR}")
     print(f"  auth enforced: {auth.enforced}; corr rules: {len(correlator.rules)}; sigma: {len(sigma_rules)}; "
           f"retention_days: {storage.retention_days}; geoip: {bool(geoip_db)}")
     try:

@@ -85,6 +85,20 @@ fetch only — nothing is downloaded automatically.
 | `GET/POST/DELETE` | `/api/searches` | saved searches |
 
 
+## Web viewer
+
+The **Gossamer Web** dashboard belongs to the gossamer-suite; Ocelli *consumes* it
+(single source of truth, no fork). Ocelli resolves the Web directory in this order:
+
+1. `web.dir` in the server config
+2. `OCELLI_WEB_DIR` environment variable
+3. the installed `gossamer` package's sibling `web/` (gossamer-suite repo)
+4. a local fallback `ocelli/web` (only if present)
+
+So install **gossamer-suite** (or set `web.dir` / `OCELLI_WEB_DIR`) to get the UI.
+Ocelli uses Web to visualize its SIEM findings (its own tab), separate from the
+suite's Supply Chain aggregation.
+
 ## Architecture
 
 ```
