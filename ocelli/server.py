@@ -239,38 +239,41 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(200, {"accepted": accepted, "rejected": rejected, "alerts_generated": generated})
 
     def _tabs(self) -> list[dict]:
-        """Dynamic tabs. NO default tab. Gossamer Web is a UI skeleton; each
-        tool installed + supporting Web registers its own tab. Nothing shows
-        for missing tools; tabs disappear on uninstall.
+        """Dynamic tabs. NO default tab. Each tool that ships bundled Web gets
+        its own tab on Web load; a tool without bundled Web gets none (it is
+        visualized *inside* the tool that owns the Web).
 
-        Ocelli is an SIEM with its OWN UNIQUE TAB and CANNOT surface supply-
-        chain findings. Supply-chain tools in the Gossamer suite (gossamer-
-        suite, tokenwatch, pipewatch, vsac, molt) are independent and add their
-        own tab only when installed.
+        Survey of the Gossamer suite (see the repos):
+        - Ocelli        -> bundled Web, SIEM findings/events      -> Ocelli tab (SIEM)
+        - gossamer-suite-> bundled Web, supply-chain findings      -> Supply Chain tab
+        - tokenwatch / pipewatch / vsac / molt -> findings, but NO bundled Web;
+          their findings render *inside* the gossamer-suite Supply Chain tab
+          (per-tool ID prefix), so they get no tab of their own.
+        - Web installed with no tool requiring it -> [] -> blank + helpful text.
         """
+        import importlib.util
         import shutil
+
+        def _present(module: str, cmd: str) -> bool:
+            # installed package (works even when its bin/ isn't on PATH) or CLI on PATH
+            try:
+                if importlib.util.find_spec(module) is not None:
+                    return True
+            except (ImportError, ValueError):
+                pass
+            return shutil.which(cmd) is not None
+
         tabs: list[dict] = []
 
-        # Ocelli itself (this server is installed + serving). Not a "default" —
-        # a registered tool. SIEM only; no supply-chain surfacing.
+        # Ocelli: this server, bundled Web, SIEM only (cannot surface supply chain)
         tabs.append({"id": "ocelli", "label": "Ocelli", "view": "siem",
                      "kind": "siem", "data": "/events"})
 
-        # Other Gossamer-suite tools that need Web (independent of Ocelli).
-        supply_cmds = {
-            "gossamer-suite": "gossamer",
-            "tokenwatch": "tokenwatch",
-            "pipewatch": "pipewatch",
-            "vsac": "vsac",
-            "molt": "molt",
-        }
-        for name, cmd in supply_cmds.items():
-            if shutil.which(cmd):
-                # Supply-chain tools are independent + serve their own Web;
-                # this flag advertises the tool's tab, it is not backed by an
-                # Ocelli endpoint (Ocelli cannot surface supply chain).
-                tabs.append({"id": name, "label": name, "kind": "supply-chain",
-                             "own_web": True})
+        # gossamer-suite: bundled Web, supply-chain findings
+        if _present("gossamer", "gossamer"):
+            tabs.append({"id": "gossamer-suite", "label": "Supply Chain",
+                         "view": "supply-chain", "kind": "supply-chain",
+                         "data": "/gossamer/audit"})
         return tabs
 
     def _serve_gossamer_audit(self) -> None:
