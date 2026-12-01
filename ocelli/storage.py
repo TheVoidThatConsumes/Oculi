@@ -77,6 +77,17 @@ class Storage:
             )
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS case_state (
+                id       TEXT PRIMARY KEY,
+                status   TEXT NOT NULL DEFAULT 'open',
+                assignee TEXT,
+                note     TEXT,
+                updated  TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
         self._conn.commit()
         # SSE subscribers (queues); not persisted.
         self._subscribers: list = []
@@ -292,6 +303,17 @@ class Storage:
         with self._lock:
             self._conn.close()
 
+    def source_health(self, limit: int = 200) -> list[dict]:
+        """Last-seen and volume per (source, host), ordered by recency."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT source, host, COUNT(*) AS n, MAX(ts) AS last "
+                "FROM events GROUP BY source, host ORDER BY last DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [{"source": r["source"], "host": r["host"], "count": r["n"],
+                 "last": r["last"]} for r in rows]
+
     def alert_events(self, limit: int = 200000) -> list[dict]:
         """Return recent alert payloads (used by the MITRE ATT&CK view)."""
         with self._lock:
@@ -308,6 +330,38 @@ class Storage:
         return out
 
     # ---- case / incident grouping (group related alerts) ----
+    @staticmethod
+    def case_key(title: str, host: str) -> str:
+        import hashlib
+        return hashlib.sha1(f"{title}|{host}".encode()).hexdigest()[:16]
+
+    def set_case_state(self, case_id: str, status: str | None = None,
+                       assignee: str | None = None, note: str | None = None) -> dict:
+        if status is not None and status not in ("open", "ack", "closed"):
+            raise ValueError("status must be open, ack or closed")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT status, assignee, note FROM case_state WHERE id=?", (case_id,)
+            ).fetchone()
+            cur = {
+                "status": row["status"] if row else "open",
+                "assignee": row["assignee"] if row else None,
+                "note": row["note"] if row else None,
+            }
+            if status is not None: cur["status"] = status
+            if assignee is not None: cur["assignee"] = assignee
+            if note is not None: cur["note"] = note
+            self._conn.execute(
+                """INSERT INTO case_state (id, status, assignee, note, updated)
+                   VALUES (?,?,?,?,datetime('now'))
+                   ON CONFLICT(id) DO UPDATE SET
+                     status=excluded.status, assignee=excluded.assignee,
+                     note=excluded.note, updated=datetime('now')""",
+                (case_id, cur["status"], cur["assignee"], cur["note"]),
+            )
+            self._conn.commit()
+        return {"id": case_id, **cur}
+
     @staticmethod
     def _sev(a: dict) -> str:
         labels = ((a.get("metadata") or {}).get("signature_severity") or [])
@@ -353,6 +407,17 @@ class Storage:
                     "proto": d.get("proto"),
                     "rule": ((a.get("metadata") or {}).get("sigma_rule") or [None])[0],
                 })
+        with self._lock:
+            states = {r["id"]: r for r in self._conn.execute(
+                "SELECT id, status, assignee, note, updated FROM case_state"
+            ).fetchall()}
+        for g in groups.values():
+            g["id"] = self.case_key(g["title"], g["host"])
+            srow = states.get(g["id"])
+            g["status"] = srow["status"] if srow else "open"
+            g["assignee"] = srow["assignee"] if srow else None
+            g["note"] = srow["note"] if srow else None
+            g["updated"] = srow["updated"] if srow else None
         return sorted(groups.values(), key=lambda g: (order[g["severity"]], -g["count"]))[:limit]
 
     # ---- field discovery (Kibana data-view fields) ----

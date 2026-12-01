@@ -100,6 +100,11 @@ class _Handler(BaseHTTPRequestHandler):
     alerting_dir: Path | None = None
     sigma_rules: list | None = None
     mitre_map: list | None = None
+    tls: bool = False
+    started_at: float = 0.0
+    ingest_stats: dict = {"accepted": 0, "rejected": 0, "alerts_generated": 0,
+                          "last_reject": None, "last_reject_at": None}
+    _ingest_lock = threading.Lock()
 
     # ---- output helpers ----
     def _json(self, code: int, obj: dict, headers: dict | None = None) -> None:
@@ -228,6 +233,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"cases": self.storage.cases()})
         elif path == "/api/mitre":
             self._json(200, mitre.aggregate(self.storage.alert_events(), self.mitre_map))
+        elif path == "/api/status":
+            self._json(200, self._status())
         elif path == "/api/fields":
             self._json(200, {"fields": self.storage.discover_fields()})
         elif path == "/api/objects":
@@ -282,7 +289,8 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/auth/logout":
             self.auth.logout(self._token() or "")
             self._json(200, {"status": "ok"},
-                       {"Set-Cookie": "ocelli_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
+                       {"Set-Cookie": "ocelli_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+                                      + ("; Secure" if self.tls else "")})
             return
 
         if path == "/ingest":
@@ -291,6 +299,22 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._ingest()
             return
+
+        if path.startswith("/api/cases/"):
+            if not self._ok("alert_ack"):
+                self._json(401, {"error": "unauthorized"}); return
+            case_id = path.rsplit("/", 1)[1][:64]
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            try:
+                state = self.storage.set_case_state(
+                    case_id, body.get("status"), body.get("assignee"), body.get("note"))
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._json(200, state); return
 
         if path == "/api/objects":
             if not self._ok("save_search"):
@@ -381,7 +405,8 @@ class _Handler(BaseHTTPRequestHandler):
             200,
             {"token": token, "username": session.get("username"),
              "role": session.get("role")},
-            {"Set-Cookie": f"ocelli_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400"},
+            {"Set-Cookie": f"ocelli_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400"
+                           + ("; Secure" if self.tls else "")},
         )
 
     def _ingest(self) -> None:
@@ -430,7 +455,40 @@ class _Handler(BaseHTTPRequestHandler):
                 except (ValidationError, Exception):
                     pass
 
+        with self._ingest_lock:
+            self.ingest_stats["accepted"] += accepted
+            self.ingest_stats["rejected"] += len(rejected)
+            self.ingest_stats["alerts_generated"] += generated
+            if rejected:
+                self.ingest_stats["last_reject"] = str(rejected[-1].get("error"))[:500]
+                self.ingest_stats["last_reject_at"] = time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         self._json(200, {"accepted": accepted, "rejected": rejected, "alerts_generated": generated})
+
+    def _status(self) -> dict:
+        from . import __version__
+        host, port = self.server.server_address[:2]
+        with self._ingest_lock:
+            ingest = dict(self.ingest_stats)
+        return {
+            "version": __version__,
+            "status": "ok",
+            "uptime_seconds": int(time.time() - self.started_at) if self.started_at else 0,
+            "counts": self.storage.counts(),
+            "sources": self.storage.source_health(),
+            "ingest": ingest,
+            "config": {
+                "listen": f"{host}:{port}",
+                "tls": bool(self.tls),
+                "auth_enforced": self.auth.enforced,
+                "retention_days": self.storage.retention_days,
+                "geoip": bool(self.geoip_db and Path(self.geoip_db).exists()),
+                "sigma_rules": len(self.sigma_rules or []),
+                "correlation_rules": len(self.correlator.rules),
+                "database": str(self.storage.path),
+                "web_dir": str(WEB_DIR),
+            },
+        }
 
     def _tabs(self) -> list[dict]:
         """Dynamic tabs. NO default tab.
@@ -637,6 +695,11 @@ def run(config_path: str) -> None:
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
                              alerting_cfg, alerting_dir, sigma_rules)
     handler.mitre_map = corr_cfg.get("mitre_map") or []
+    handler.started_at = time.time()
+    handler.ingest_stats = {"accepted": 0, "rejected": 0, "alerts_generated": 0,
+                            "last_reject": None, "last_reject_at": None}
+    tls = cfg.get("tls", {}) or {}
+    handler.tls = bool(tls.get("cert") and tls.get("key"))
     server = ThreadingHTTPServer((host, port), handler)
 
     tls = cfg.get("tls", {})

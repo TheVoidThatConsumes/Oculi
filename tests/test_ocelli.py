@@ -164,3 +164,24 @@ def test_auth_persistent_tokens_survive_reload(tmp_path):
     assert sess and sess["username"] == "agent" and sess["role"] == "agent"
     assert b.authorized(token, "ingest")
     assert not b.authorized(token, "read")
+
+
+def test_case_state_and_source_health():
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            for i in range(2):
+                s.insert(_ev("alert", f"2026-11-30T12:0{i}:00Z", {
+                    "alert": {"signature": "test sig", "severity": 2, "metadata": {}}
+                }, source="suricata"))
+            cases = s.cases()
+            assert len(cases) == 1
+            cid = cases[0]["id"]
+            assert cases[0]["status"] == "open"
+
+            s.set_case_state(cid, status="ack", assignee="ana", note="looking")
+            c2 = s.cases()[0]
+            assert (c2["status"], c2["assignee"], c2["note"]) == ("ack", "ana", "looking")
+
+            health = s.source_health()
+            assert health[0]["source"] == "suricata"
+            assert health[0]["count"] == 2
