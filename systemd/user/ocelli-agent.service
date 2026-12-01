@@ -1,0 +1,15 @@
+[Unit]
+Description=Ocelli SIEM agent
+After=network.target ocelli-server.service
+Wants=ocelli-server.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.config/ocelli
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/.local/share/ocelli-venv/bin/python -m ocelli.cli agent --config %h/.config/ocelli/agent.json
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

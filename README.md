@@ -69,6 +69,30 @@ Put the agent token in `agent.json` as `"auth_token": "…"`. The dashboard show
 a sign-in panel on the first 401; `Ctrl-C`/restart invalidates browser sessions,
 not persistent tokens.
 
+### Run as a user service (Linux, survives logout/reboot)
+
+The bundled units assume an install at `~/.local/share/ocelli-venv` and config
+in `~/.config/ocelli`:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp systemd/user/*.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now ocelli-server ocelli-agent
+loginctl enable-linger "$USER"        # already done on most desktops
+```
+
+`journalctl --user -u ocelli-server -u ocelli-agent -f` follows both.
+
+### TLS trust
+
+TLS is on by default (`ca.crt` / `server.crt` / `server.key`). To avoid a
+browser warning, add the CA to your user trust store once:
+
+```bash
+certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n "Ocelli Local CA" -i ~/.config/ocelli/ca.crt
+```
+
 
 ### TLS model
 
