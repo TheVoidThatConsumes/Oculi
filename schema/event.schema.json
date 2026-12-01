@@ -28,7 +28,16 @@
         "fim",
         "sca",
         "inventory",
-        "malware"
+        "malware",
+        "anomaly",
+        "smtp",
+        "ftp",
+        "smb",
+        "dcerpc",
+        "ike",
+        "krb5",
+        "dhcp",
+        "fileinfo"
       ]
     },
     "timestamp": {

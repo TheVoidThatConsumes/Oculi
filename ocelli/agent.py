@@ -51,7 +51,9 @@ class Shipper:
         try:
             with urlopen(req, context=self.ctx, timeout=5) as resp:
                 return resp.status == 200
-        except URLError:
+        except (URLError, TimeoutError, OSError):
+            # A slow/busy server must not kill the agent; keep the batch and
+            # retry after the next collect cycle.
             return False
 
 

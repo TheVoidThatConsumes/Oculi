@@ -83,14 +83,18 @@ def suricata(raw: str, host: str) -> dict | None:
     et = obj.get("event_type")
     if et not in KEEP_EVENT_TYPES:
         return None
-    return {
+    fid = obj.get("flow_id") or (obj.get("alert", {}) or {}).get("signature_id")
+    ev = {
         "event_type": et,
         "timestamp": obj.get("timestamp"),
         "source": "suricata",
         "host": host,
-        "id": obj.get("flow_id") or (obj.get("alert", {}) or {}).get("signature_id"),
         "data": obj,
     }
+    # The envelope's `id` is a string; Suricata's flow_id/signature_id are ints.
+    if fid is not None:
+        ev["id"] = str(fid)
+    return ev
 
 
 def syslog(raw: str, host: str) -> dict | None:

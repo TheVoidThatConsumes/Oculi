@@ -22,6 +22,9 @@ class ValidationError(ValueError):
     """Raised when an event fails schema validation."""
 
 
+_validator_cache = None
+
+
 def _load_schema(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise FileNotFoundError(f"schema not found: {path}")
@@ -30,7 +33,18 @@ def _load_schema(path: Path) -> dict[str, Any]:
 
 
 def _validator():
-    return jsonschema.validators.validator_for(_load_schema(EVENT_SCHEMA))
+    """Return a cached validator.
+
+    Loading + compiling the schema for every event is the difference between
+    a real ingest rate and ~5 events/sec on a live Suricata feed.
+    """
+    global _validator_cache
+    if _validator_cache is None:
+        schema = _load_schema(EVENT_SCHEMA)
+        cls = jsonschema.validators.validator_for(schema)
+        cls.check_schema(schema)
+        _validator_cache = cls(schema)
+    return _validator_cache
 
 
 def validate_event(event: dict[str, Any]) -> None:
@@ -46,8 +60,7 @@ def validate_event(event: dict[str, Any]) -> None:
     if ts is not None and not validate_rfc3339(ts):
         raise ValidationError(f"timestamp is not valid RFC3339: {ts!r}")
 
-    schema = _load_schema(EVENT_SCHEMA)
     try:
-        jsonschema.validate(event, schema)
+        _validator().validate(event)
     except jsonschema.ValidationError as exc:
         raise ValidationError(str(exc)) from exc

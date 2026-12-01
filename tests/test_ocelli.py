@@ -11,6 +11,7 @@ import pytest
 from ocelli.schema import validate_event, ValidationError
 from ocelli.storage import Storage
 from ocelli.collectors import suricata, syslog, fim, sca, inventory, malware
+from ocelli.schema import validate_event
 
 
 def test_validate_good_event():
@@ -75,7 +76,10 @@ def test_normalize_suricata_keeps_alert_skips_stats():
         }
     )
     stats = json.dumps({"event_type": "stats"})
-    assert suricata(alert, "h") is not None
+    ev = suricata(alert, "h")
+    assert ev is not None
+    assert ev["id"] == "1"  # envelope id is a string, not Suricata's int
+    validate_event(ev)
     assert suricata(stats, "h") is None
 
 
@@ -83,3 +87,15 @@ def test_normalize_syslog():
     ev = syslog("Nov 30 12:00:00 host sshd: login", "h")
     assert ev["event_type"] == "syslog"
     assert ev["source"] == "rsyslog"
+
+
+def test_every_kept_suricata_type_is_a_valid_envelope():
+    from ocelli.collectors import KEEP_EVENT_TYPES
+    for et in KEEP_EVENT_TYPES:
+        validate_event({
+            "event_type": et,
+            "timestamp": "2026-12-01T12:00:00Z",
+            "source": "suricata",
+            "host": "sensor",
+            "data": {"flow_id": 1},
+        })
