@@ -198,14 +198,20 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
     document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.v===v));
     render();
   }
-  document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>setView(t.dataset.v)));
-  function setSec(s){
-    sec=s;
+  // ---- router (mirrors Wazuh router-search / Kibana URL state) ----
+  const SECTIONS=['overview','alerts','events','network','hunting','mitre','findings','dependencies'];
+  function goSec(s){ if(location.hash==='#/'+s){ route(); } else { location.hash='#/'+s; } }
+  function route(){
+    const m=(location.hash||'').match(/^#\/([a-z]+)/);
+    const s=SECTIONS.includes(m&&m[1])?(m&&m[1]):'overview';
+    sec=s; siemPage=0;
     document.querySelectorAll('.nav[data-sec]').forEach(n=>n.classList.toggle('on',n.dataset.sec===s));
-    if(s==='findings'||s==='dependencies'){ setView('sc'); return; }
-    setView('siem'); siemPage=0; render();
+    const v = (s==='findings'||s==='dependencies') ? 'sc' : 'siem';
+    setView(v); render();
   }
-  document.querySelectorAll('.nav[data-sec]').forEach(n=>n.addEventListener('click',()=>setSec(n.dataset.sec)));
+  document.querySelectorAll('.nav[data-sec]').forEach(n=>n.addEventListener('click',()=>goSec(n.dataset.sec)));
+  document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>goSec(t.dataset.v==='sc'?'findings':'overview')));
+  window.addEventListener('hashchange',route);
 
   function live(txt,cls){$('#liveTxt').textContent=txt;$('#live').className='live'+(cls?' '+cls:'');}
 
@@ -574,7 +580,7 @@ vsac scan --json &gt; vs.json</pre><p style="margin-top:12px">Nothing here is se
   // ---------- init ----------
   const isHttp=location.protocol==='http:'||location.protocol==='https:';
   if(isHttp){base=location.origin;fetchSiem();streamSiem();setInterval(()=>{if(view==='siem'&&(!stream||stream.readyState===2))fetchSiem();},15000);}
-  setView('siem');
+  if(location.hash && /^#\/[a-z]+/.test(location.hash)) route(); else location.hash='#/overview';
 })();
 </script>
 </body>
