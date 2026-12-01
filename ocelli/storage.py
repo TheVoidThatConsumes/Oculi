@@ -90,6 +90,17 @@ class Storage:
         )
         self._conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS alert_state (
+                eid      INTEGER PRIMARY KEY,
+                status   TEXT NOT NULL DEFAULT 'open',
+                assignee TEXT,
+                note     TEXT,
+                updated  TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        self._conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS reports (
                 id       INTEGER PRIMARY KEY AUTOINCREMENT,
                 name     TEXT,
@@ -101,11 +112,16 @@ class Storage:
                 medium   INTEGER NOT NULL DEFAULT 0,
                 low      INTEGER NOT NULL DEFAULT 0,
                 info     INTEGER NOT NULL DEFAULT 0,
+                dependencies INTEGER NOT NULL DEFAULT 0,
                 payload  TEXT NOT NULL,
                 created  TEXT NOT NULL DEFAULT (datetime('now'))
             )
             """
         )
+        try:
+            self._conn.execute("ALTER TABLE reports ADD COLUMN dependencies INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass  # already present
         self._conn.commit()
         # SSE subscribers (queues); not persisted.
         self._subscribers: list = []
@@ -269,7 +285,7 @@ class Storage:
         with self._lock:
             total = self._conn.execute(f"SELECT COUNT(*) FROM events {where()}", params).fetchone()[0]
             rows = self._conn.execute(
-                f"SELECT payload FROM events {where()} ORDER BY {sort_col} {order_sql} LIMIT ? OFFSET ?",
+                f"SELECT id, payload FROM events {where()} ORDER BY {sort_col} {order_sql} LIMIT ? OFFSET ?",
                 params + [int(size), int(offset)],
             ).fetchall()
             for a in (aggs or []):
@@ -315,7 +331,29 @@ class Storage:
                         out_aggs[name] = {"value": v}
                 except Exception as exc:  # noqa: BLE001
                     out_aggs[name] = {"error": str(exc)}
-        return {"total": total, "hits": [json.loads(r["payload"]) for r in rows], "aggregations": out_aggs}
+            hits = []
+            for r in rows:
+                try:
+                    ev = json.loads(r["payload"])
+                except json.JSONDecodeError:
+                    continue
+                ev["_eid"] = r["id"]
+                hits.append(ev)
+            eids = [h["_eid"] for h in hits if h.get("event_type") == "alert"]
+            if eids:
+                marks = ",".join("?" * len(eids))
+                states = {st["eid"]: st for st in self._conn.execute(
+                    f"SELECT eid, status, assignee, note FROM alert_state WHERE eid IN ({marks})",
+                    eids,
+                ).fetchall()}
+                for h in hits:
+                    if h.get("event_type") != "alert":
+                        continue
+                    st = states.get(h["_eid"])
+                    h["ack_status"] = st["status"] if st else "open"
+                    h["ack_assignee"] = st["assignee"] if st else None
+                    h["ack_note"] = st["note"] if st else None
+        return {"total": total, "hits": hits, "aggregations": out_aggs}
 
     def close(self) -> None:
         with self._lock:
@@ -335,7 +373,8 @@ class Storage:
     # ---- supply-chain reports ----
     @staticmethod
     def _report_counts(report: dict) -> dict:
-        c = {"findings": 0, "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+        c = {"findings": 0, "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0,
+             "dependencies": len(report.get("dependencies") or [])}
         for f in (report.get("findings") or []):
             c["findings"] += 1
             sev = str(f.get("severity") or "").upper()
@@ -347,11 +386,11 @@ class Storage:
         c = self._report_counts(report)
         with self._lock:
             cur = self._conn.execute(
-                """INSERT INTO reports (name, repo, ts, findings, critical, high, medium, low, info, payload)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO reports (name, repo, ts, findings, critical, high, medium, low, info, dependencies, payload)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (name or report.get("name") or (report.get("repo") or "report"),
                  report.get("repo"), report.get("timestamp"), c["findings"], c["critical"],
-                 c["high"], c["medium"], c["low"], c["info"], json.dumps(report)),
+                 c["high"], c["medium"], c["low"], c["info"], c["dependencies"], json.dumps(report)),
             )
             self._conn.commit()
             return int(cur.lastrowid)
@@ -359,7 +398,7 @@ class Storage:
     def list_reports(self, limit: int = 100) -> list[dict]:
         with self._lock:
             rows = self._conn.execute(
-                """SELECT id, name, repo, ts, findings, critical, high, medium, low, info, created
+                """SELECT id, name, repo, ts, findings, critical, high, medium, low, info, dependencies, created
                    FROM reports ORDER BY id DESC LIMIT ?""", (int(limit),)
             ).fetchall()
         return [dict(r) for r in rows]
@@ -405,9 +444,17 @@ class Storage:
             sigs[sig] = sigs.get(sig, 0) + 1
             host = ev.get("host") or "?"
             hosts[host] = hosts.get(host, 0) + 1
+        with self._lock:
+            ackrows = self._conn.execute(
+                "SELECT status, COUNT(*) AS n FROM alert_state GROUP BY status"
+            ).fetchall()
+        ack = {"open": 0, "ack": 0, "closed": 0}
+        for r in ackrows:
+            ack[r["status"]] = r["n"]
         return {
             "total": len(rows),
             "severity": sev,
+            "ack": ack,
             "signatures": [{"signature": k, "count": v}
                            for k, v in sorted(sigs.items(), key=lambda x: -x[1])[:50]],
             "hosts": [{"host": k, "count": v}
@@ -434,6 +481,33 @@ class Storage:
     def case_key(title: str, host: str) -> str:
         import hashlib
         return hashlib.sha1(f"{title}|{host}".encode()).hexdigest()[:16]
+
+    def set_alert_state(self, eid: int, status: str | None = None,
+                        assignee: str | None = None, note: str | None = None) -> dict:
+        if status is not None and status not in ("open", "ack", "closed"):
+            raise ValueError("status must be open, ack or closed")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT status, assignee, note FROM alert_state WHERE eid=?", (int(eid),)
+            ).fetchone()
+            cur = {
+                "status": row["status"] if row else "open",
+                "assignee": row["assignee"] if row else None,
+                "note": row["note"] if row else None,
+            }
+            if status is not None: cur["status"] = status
+            if assignee is not None: cur["assignee"] = assignee
+            if note is not None: cur["note"] = note
+            self._conn.execute(
+                """INSERT INTO alert_state (eid, status, assignee, note, updated)
+                   VALUES (?,?,?,?,datetime('now'))
+                   ON CONFLICT(eid) DO UPDATE SET
+                     status=excluded.status, assignee=excluded.assignee,
+                     note=excluded.note, updated=datetime('now')""",
+                (int(eid), cur["status"], cur["assignee"], cur["note"]),
+            )
+            self._conn.commit()
+        return {"eid": int(eid), **cur}
 
     def set_case_state(self, case_id: str, status: str | None = None,
                        assignee: str | None = None, note: str | None = None) -> dict:

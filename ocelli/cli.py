@@ -153,6 +153,48 @@ def _cmd_user(args) -> int:
     return 2
 
 
+def _cmd_report(args) -> int:
+    """Import/list stored supply-chain reports (including CycloneDX/SPDX)."""
+    import json
+    from pathlib import Path
+
+    from . import config as config_mod
+    from . import sbom
+    from .storage import Storage
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"cannot load config {args.config}: {exc}", file=sys.stderr)
+        return 2
+
+    path = Path(cfg.get("storage", {}).get("path", "/var/lib/ocelli/events.db")).expanduser()
+    storage = Storage(path)
+
+    if args.action == "import":
+        try:
+            report = json.loads(Path(args.file).expanduser().read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"cannot read {args.file}: {exc}", file=sys.stderr)
+            return 2
+        report = sbom.normalize(report)
+        rid = storage.save_report(report, args.name)
+        print(f"stored report {rid} in {path}")
+        return 0
+
+    if args.action == "list":
+        rows = storage.list_reports()
+        if not rows:
+            print("no stored reports")
+            return 0
+        for r in rows:
+            print(f"{r['id']}\t{r['name']}\t{r['findings']} findings\t{r['dependencies']} deps\t{r['created']}")
+        return 0
+
+    print(f"unknown report action: {args.action}", file=sys.stderr)
+    return 2
+
+
 def _cmd_doctor(args) -> int:
     from .schema import validate_event, ValidationError
     import json
@@ -222,6 +264,17 @@ def build_parser() -> argparse.ArgumentParser:
         if action == "passwd":
             p.add_argument("--password", default=None)
         p.set_defaults(func=_cmd_user)
+
+    p_report = sub.add_parser("report", help="import/list supply-chain reports")
+    rsub = p_report.add_subparsers(dest="action", required=True)
+    p_imp = rsub.add_parser("import", help="import a report/SBOM JSON file")
+    p_imp.add_argument("--file", required=True)
+    p_imp.add_argument("--name", default=None)
+    p_imp.add_argument("--config", default="server.json")
+    p_imp.set_defaults(func=_cmd_report)
+    p_lst = rsub.add_parser("list", help="list stored reports")
+    p_lst.add_argument("--config", default="server.json")
+    p_lst.set_defaults(func=_cmd_report)
 
     p_doctor = sub.add_parser("doctor", help="check schema + runtime health")
     p_doctor.set_defaults(func=_cmd_doctor)

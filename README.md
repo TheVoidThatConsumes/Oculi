@@ -69,6 +69,23 @@ Put the agent token in `agent.json` as `"auth_token": "…"`. The dashboard show
 a sign-in panel on the first 401; `Ctrl-C`/restart invalidates browser sessions,
 not persistent tokens.
 
+### Hunting, alert triage, SBOMs
+
+- Hunting supports free-text plus field/operator/value conditions and **saved
+  hunts** (stored via `/api/objects`, type `hunt`).
+- Click an alert row to **acknowledge / assign / close** it; state is stored per
+  event in SQLite (`alert_state`).
+- Supply-chain reports are stored server-side. Import a CycloneDX/SPDX SBOM
+  directly; the Dependencies view renders its packages:
+
+```bash
+ocelli report import --file sbom.json --config server.json
+ocelli report list --config server.json
+```
+
+- Settings & health shows per-collector last-seen, ingest accepted/rejected
+  counters, and the last 100 rejected events with validation errors.
+
 ### Run as a user service (Linux, survives logout/reboot)
 
 The bundled units assume an install at `~/.local/share/ocelli-venv` and config

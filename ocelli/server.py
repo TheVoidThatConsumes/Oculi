@@ -29,12 +29,14 @@ import queue
 import ssl
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 from . import config
 from . import mitre
+from . import sbom
 from .schema import validate_event, ValidationError
 from .storage import Storage
 from .auth import Auth
@@ -88,6 +90,28 @@ _MIME = {".js": "application/javascript", ".css": "text/css", ".json": "applicat
          ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".map": "application/json"}
 
 
+def _normalize_ts(ts):
+    """Return an RFC3339 UTC timestamp (Z) or the original value."""
+    if not isinstance(ts, str) or not ts:
+        return ts
+    s = ts.strip()
+    if s.endswith("Z"):
+        try:
+            datetime.fromisoformat(s[:-1] + "+00:00")
+            return s
+        except ValueError:
+            return ts
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return ts
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    out = dt.astimezone(timezone.utc)
+    timespec = "microseconds" if out.microsecond else "seconds"
+    return out.isoformat(timespec=timespec).replace("+00:00", "Z")
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "Ocelli/0.2"
 
@@ -104,6 +128,7 @@ class _Handler(BaseHTTPRequestHandler):
     started_at: float = 0.0
     ingest_stats: dict = {"accepted": 0, "rejected": 0, "alerts_generated": 0,
                           "last_reject": None, "last_reject_at": None}
+    recent_rejects: list = []
     _ingest_lock = threading.Lock()
 
     # ---- output helpers ----
@@ -330,6 +355,25 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(exc)}); return
             self._json(200, state); return
 
+        if path.startswith("/api/alerts/"):
+            if not self._ok("alert_ack"):
+                self._json(401, {"error": "unauthorized"}); return
+            try:
+                eid = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                self._json(400, {"error": "bad id"}); return
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            try:
+                state = self.storage.set_alert_state(
+                    eid, body.get("status"), body.get("assignee"), body.get("note"))
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._json(200, state); return
+
         if path == "/api/reports":
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -341,6 +385,7 @@ class _Handler(BaseHTTPRequestHandler):
             report = body.get("report") if isinstance(body, dict) and "report" in body else body
             if not isinstance(report, dict):
                 self._json(400, {"error": "report object required"}); return
+            report = sbom.normalize(report)
             rid = self.storage.save_report(report, body.get("name") if isinstance(body, dict) else None)
             self._json(200, {"id": rid}); return
 
@@ -458,10 +503,23 @@ class _Handler(BaseHTTPRequestHandler):
         accepted, rejected, generated = 0, [], 0
 
         for ev in events:
+            if isinstance(ev, dict):
+                ev["timestamp"] = _normalize_ts(ev.get("timestamp"))
             try:
                 validate_event(ev)
             except (ValidationError, TypeError) as exc:
                 rejected.append({"error": str(exc)})
+                rec = {
+                    "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "error": str(exc)[:300],
+                    "event_type": ev.get("event_type") if isinstance(ev, dict) else type(ev).__name__,
+                    "source": ev.get("source") if isinstance(ev, dict) else None,
+                    "host": ev.get("host") if isinstance(ev, dict) else None,
+                }
+                with self._ingest_lock:
+                    self.recent_rejects.append(rec)
+                    if len(self.recent_rejects) > 100:
+                        del self.recent_rejects[:-100]
                 continue
 
             # enrichment (offline GeoIP; no-op if unavailable)
@@ -515,6 +573,7 @@ class _Handler(BaseHTTPRequestHandler):
         host, port = self.server.server_address[:2]
         with self._ingest_lock:
             ingest = dict(self.ingest_stats)
+            ingest["recent_rejects"] = list(self.recent_rejects)
         return {
             "version": __version__,
             "status": "ok",
@@ -743,6 +802,7 @@ def run(config_path: str) -> None:
     handler.started_at = time.time()
     handler.ingest_stats = {"accepted": 0, "rejected": 0, "alerts_generated": 0,
                             "last_reject": None, "last_reject_at": None}
+    handler.recent_rejects = []
     tls = cfg.get("tls", {}) or {}
     handler.tls = bool(tls.get("cert") and tls.get("key"))
     server = ThreadingHTTPServer((host, port), handler)

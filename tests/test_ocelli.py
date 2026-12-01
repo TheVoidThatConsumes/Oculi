@@ -83,6 +83,14 @@ def test_normalize_suricata_keeps_alert_skips_stats():
     assert suricata(stats, "h") is None
 
 
+def test_suricata_timestamp_is_rfc3339():
+    raw = json.dumps({"event_type": "alert", "timestamp": "2026-12-01T14:15:54.731772+0100",
+                      "flow_id": 1, "alert": {"signature_id": 2}})
+    ev = suricata(raw, "h")
+    assert ev["timestamp"] == "2026-12-01T14:15:54.731772+01:00"
+    validate_event(ev)
+
+
 def test_normalize_syslog():
     ev = syslog("Nov 30 12:00:00 host sshd: login", "h")
     assert ev["event_type"] == "syslog"
@@ -208,3 +216,46 @@ def test_report_store_and_alert_summary():
             assert summ["total"] == 1
             assert summ["severity"]["HIGH"] == 1
             assert summ["signatures"][0]["signature"] == "sig"
+
+
+def test_per_alert_ack_and_sbom_normalization():
+    from ocelli import sbom
+
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            s.insert(_ev("alert", "2026-12-01T01:00:00Z", {
+                "alert": {"signature": "sig", "severity": 2, "metadata": {"signature_severity": ["High"]}}
+            }))
+            hit = s.search(event_type="alert")["hits"][0]
+            assert isinstance(hit["_eid"], int)
+            assert hit["ack_status"] == "open"
+            s.set_alert_state(hit["_eid"], status="ack", assignee="ana", note="seen")
+            hit2 = s.search(event_type="alert")["hits"][0]
+            assert (hit2["ack_status"], hit2["ack_assignee"]) == ("ack", "ana")
+            assert s.alert_summary()["ack"]["ack"] == 1
+
+            cdx = {
+                "bomFormat": "CycloneDX", "specVersion": "1.7",
+                "metadata": {"component": {"name": "demo"}, "timestamp": "2026-12-01T00:00:00Z"},
+                "components": [
+                    {"name": "requests", "version": "2.31.0", "purl": "pkg:pypi/requests@2.31.0",
+                     "licenses": [{"license": {"id": "Apache-2.0"}}], "bom-ref": "pkg:pypi/requests@2.31.0"},
+                ],
+                "vulnerabilities": [{"id": "CVE-1", "ratings": [{"severity": "high"}],
+                                     "affects": [{"ref": "pkg:pypi/requests@2.31.0"}]}],
+            }
+            rep = sbom.normalize(cdx)
+            assert rep["repo"] == "demo" and len(rep["dependencies"]) == 1
+            assert rep["dependencies"][0]["severity"] == "HIGH"
+            assert rep["dependencies"][0]["license"] == "Apache-2.0"
+
+            rid = s.save_report(rep)
+            row = s.list_reports()[0]
+            assert row["id"] == rid and row["dependencies"] == 1
+
+
+def test_timestamp_normalization_to_utc_z():
+    from ocelli.server import _normalize_ts
+    assert _normalize_ts("2026-12-01T14:16:39.527958+01:00") == "2026-12-01T13:16:39.527958Z"
+    assert _normalize_ts("2026-12-01T13:16:39Z") == "2026-12-01T13:16:39Z"
+    assert _normalize_ts("bad") == "bad"

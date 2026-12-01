@@ -104,9 +104,13 @@ def suricata(raw: str, host: str) -> dict | None:
     if et not in KEEP_EVENT_TYPES:
         return None
     fid = obj.get("flow_id") or (obj.get("alert", {}) or {}).get("signature_id")
+    ts = obj.get("timestamp")
+    if isinstance(ts, str):
+        # Suricata emits +0100; RFC3339 (and the event schema) wants +01:00.
+        ts = re.sub(r"([+-][0-9]{2})([0-9]{2})$", r"\1:\2", ts)
     ev = {
         "event_type": et,
-        "timestamp": obj.get("timestamp"),
+        "timestamp": ts,
         "source": "suricata",
         "host": host,
         "data": obj,
