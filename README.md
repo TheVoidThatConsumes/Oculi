@@ -61,6 +61,16 @@ in SQLite and serves the query API + dashboard from the same origin.
 - No `Access-Control-Allow-Origin` is ever emittedb as the dashboard is served same-origin.
 
 
+### GeoIP (optional, offline after fetch)
+
+```bash
+ocelli geoip fetch   # downloads the free DB-IP country MMDB (CC BY 4.0, no key)
+```
+
+Sets `enrichment.geoip_db` (default `~/.config/ocelli/GeoLite2-Country.mmdb`); the
+server then annotates public `src_ip`/`dest_ip` with country at ingest. Explicit
+fetch only — nothing is downloaded automatically.
+
 ### API
 
 | Method | Path | Purpose |

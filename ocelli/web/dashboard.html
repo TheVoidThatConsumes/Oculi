@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gossamer Web</title>
+<title>Web</title>
 <style>
 /* ===== Wazuh / OpenSearch Dashboards (OUI) dark theme — copied tokens =====
    Fonts: OUI $ouiFontFamily / $ouiCodeFontFamily. Colors: OUI primary/secondary/
@@ -139,8 +139,7 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
 <body>
 
 <header class="top">
-  <div class="logo"><i></i><span class="badge-app">G</span></div>
-  <div class="crumb"><b>Gossamer Web</b> / <span id="crumbCur">SIEM</span></div>
+  <div class="logo">Web</div>
   <nav class="tabs" id="tabs">
     <button class="tab" data-v="siem">SIEM</button>
     <button class="tab" data-v="sc">Supply Chain</button>
@@ -148,7 +147,7 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
   <div class="spacer"></div>
   <input class="search" id="search" placeholder="search…">
   <select class="sel" id="range"><option value="all">all time</option><option value="24h">24h</option><option value="7d">7d</option><option value="30d">30d</option></select>
-  <div class="live" id="live"><span class="d"></span><span id="liveTxt">idle</span></div>
+  <div class="live" id="live"><span class="d"></span><span id="liveTxt">Connecting</span></div>
   <button class="btn" id="exportBtn">Export</button>
   <button class="btn pri" id="loadBtn">Load report</button>
   <input type="file" id="file" accept="application/json,.json" multiple hidden>
@@ -189,7 +188,6 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
   function setView(v){
     view=v;
     document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.v===v));
-    const _cc=document.getElementById('crumbCur'); if(_cc)_cc.textContent=(v==='sc'?'Supply Chain':'SIEM');
     render();
   }
   document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>setView(t.dataset.v)));
@@ -201,9 +199,9 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
     try{
       const p=new URLSearchParams({limit:'5000'}); if(q)p.set('q',q);
       const r=await fetch(base+'/events?'+p); if(!r.ok) throw new Error('HTTP '+r.status);
-      const d=await r.json(); siemEvents=(d.events||[]); live(base.replace(/^https?:\/\//,'')||'local','');
+      const d=await r.json(); siemEvents=(d.events||[]); live('Live','');
       if(view==='siem')render();
-    }catch(e){live('disconnected','bad');}
+    }catch(e){live('Offline','bad');}
   }
   function streamSiem(){
     try{if(stream)stream.close();stream=new EventSource(base+'/stream');
@@ -248,6 +246,34 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
     const legend=items.slice(0,8).map((it,i)=>`<div class="lg"><span class="sw" style="background:${colors[i%colors.length]}"></span>${esc(it.name)} <b style="color:var(--text)">${it.value}</b></div>`).join('');
     return `<div class="donut"><svg width="132" height="132" viewBox="0 0 132 132">${out}</svg><div class="legend">${legend||'—'}</div></div>`;
   }
+  function stackedBars(ev){
+    const L=ev.filter(e=>!isNaN(Date.parse(e.timestamp)));
+    if(L.length<1) return '<div class="empty">—</div>';
+    const ts=L.map(e=>Date.parse(e.timestamp)), mn=Math.min(...ts),mx=Math.max(...ts);
+    const span=mx-mn||1, N=Math.min(40, Math.max(12, Math.round(span/3600000)||24));
+    const cnt={};L.forEach(e=>cnt[e.event_type]=(cnt[e.event_type]||0)+1);
+    const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x[0]);
+    const B={};top.forEach(t=>B[t]=new Array(N).fill(0));
+    L.forEach(e=>{if(!(e.event_type in B))return;const i=Math.min(N-1,Math.floor((Date.parse(e.timestamp)-mn)/span*N));B[e.event_type][i]++;});
+    const totals=new Array(N).fill(0);top.forEach(t=>B[t].forEach((v,i)=>totals[i]+=v));
+    const pk=Math.max(1,...totals);
+    const colors=['var(--v1)','var(--v0)','var(--v9)','var(--v5)','var(--v2)'];
+    const W=560,H=150,PL=30,PB=16,PT=6,PR=6; const plotW=W-PL-PR, plotH=H-PT-PB;
+    const bw=plotW/N; let bars='';
+    for(let i=0;i<N;i++){let y=PT+plotH;
+      top.forEach((t,ti)=>{const v=B[t][i]; if(!v)return; const bh=(v/pk)*plotH; y-=bh;
+        bars+=`<rect x="${(PL+i*bw+1).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1,bw-2).toFixed(1)}" height="${bh.toFixed(1)}" fill="${colors[ti%colors.length]}" opacity="0.9"/>`;});
+    }
+    // y grid + labels
+    let grid=''; for(let g=0;g<=2;g++){const val=Math.round(pk*g/2); const y=PT+plotH-(g/2)*plotH;
+      grid+=`<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W-PR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
+      grid+=`<text x="${PL-5}" y="${(y+3).toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9">${val}</text>`;}
+    const fmt=t=>new Date(t).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
+    grid+=`<text x="${PL}" y="${H-3}" fill="var(--faint)" font-size="9">${fmt(mn)}</text>`;
+    grid+=`<text x="${W-PR}" y="${H-3}" text-anchor="end" fill="var(--faint)" font-size="9">${fmt(mx)}</text>`;
+    const legend=top.map((t,i)=>`<span class="lg"><span class="sw" style="background:${colors[i%colors.length]}"></span>${esc(t)}</span>`).join('');
+    return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${bars}</svg><div class="legend" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:11.5px">${legend}</div>`;
+  }
   function stackedArea(ev){
     const L=ev.filter(e=>!isNaN(Date.parse(e.timestamp)));
     if(L.length<2) return '<div class="empty">—</div>';
@@ -287,7 +313,7 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
         <div class="kpi"><div class="l">Hosts</div><div class="v">${hosts.size}</div><div class="s">reporting</div></div>
       </div>
       <div class="grid">
-        <div class="panel"><h3>Events over time</h3><div id="trend">${stackedArea(ev)}</div></div>
+        <div class="panel"><h3>Events over time</h3><div id="trend">${stackedBars(ev)}</div></div>
         <div class="panel"><h3>Event types</h3>${donut(Object.entries(types).sort((a,b)=>b[1]-a[1]).map(([k,n])=>({name:k,value:n})))}</div>
         <div class="panel"><h3>Top sources</h3>${radial(Object.entries(srcc).sort((a,b)=>b[1]-a[1]).slice(0,10).map(([k,n])=>({name:k,value:n})))}</div>
       </div>
@@ -350,7 +376,7 @@ footer{margin-top:16px;color:var(--faint);font-size:11px;display:flex;justify-co
     if(tools.length) report.tools_run = tools;
     findings=merged.slice(); expanded=null;
     if(view!=='sc') setView('sc'); else render();
-    live('report · '+merged.length+' findings','');
+    live('Loaded','');
   }
   // embedding API for other suite tools
   window.GossamerWeb={load:o=>ingest(o),show:v=>setView(v)};

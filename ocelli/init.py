@@ -58,7 +58,7 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
         },
         "auth": {"rbac": False, "users_file": str(config_dir / "users.json")},
         "rules": {"sigma_dir": str(config_dir / "sigma")},
-        "enrichment": {"geoip_db": str(config_dir / "GeoLite2.mmdb")},
+        "enrichment": {"geoip_db": str(config_dir / "GeoLite2-Country.mmdb")},
         "correlation": {"sagan": False, "sagan_config": "/etc/sagan/sagan.conf"},
         "alerting": {"enabled": True, "outputs": ["file"]},
         "web": {"enabled": True, "bind": "127.0.0.1:8443"},

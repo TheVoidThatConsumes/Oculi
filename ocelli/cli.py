@@ -90,6 +90,21 @@ def _cmd_up(args) -> int:
     return 0
 
 
+def _cmd_geoip(args) -> int:
+    from . import geoip
+    if args.action == "fetch":
+        try:
+            out = geoip.fetch(url=(args.url or geoip.DBIP_COUNTRY_URL), out=args.out)
+        except Exception as exc:
+            print(f"geoip fetch failed: {exc}", file=sys.stderr)
+            return 1
+        print(f"saved GeoIP MMDB -> {out}")
+        print("set enrichment.geoip_db to this path (ocelli init already defaults here).")
+        return 0
+    print(f"unknown geoip action: {args.action}", file=sys.stderr)
+    return 2
+
+
 def _cmd_doctor(args) -> int:
     from .schema import validate_event, ValidationError
     import json
@@ -130,6 +145,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_agent = sub.add_parser("agent", help="run the agent role")
     p_agent.add_argument("--config", default="agent.json")
     p_agent.set_defaults(func=_cmd_agent)
+
+    p_geo = sub.add_parser("geoip", help="GeoIP database tools (explicit fetch)")
+    p_geo.add_argument("action", choices=["fetch"])
+    p_geo.add_argument("--url", default=None)
+    p_geo.add_argument("--out", default=None)
+    p_geo.set_defaults(func=_cmd_geoip)
 
     p_up = sub.add_parser("up", help="one command: auto-init + start server + agent + Web")
     p_up.add_argument("--config-dir", default=None)
