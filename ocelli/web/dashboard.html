@@ -45,7 +45,21 @@ button{font-family:inherit;} .mono{font-family:var(--mono);}
 .btn:hover{border-color:var(--accent);color:var(--accent);}
 .btn.pri{background:var(--accent);border-color:var(--accent);color:#04101f;font-weight:600;}
 
-main{max-width:1280px;margin:0 auto;padding:14px;}
+.sidenav{position:fixed;left:0;top:48px;bottom:0;width:190px;background:#0b0d11;border-right:1px solid var(--border);padding:10px 8px;z-index:20;}
+.sidenav .sec{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:10px 10px 6px;}
+.nav{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r);color:var(--muted);font-size:12px;cursor:default;}
+.nav:hover{background:var(--panel-2);color:var(--text);}
+.nav.on{background:var(--accent-bg);color:var(--accent);}
+.nav .ic{width:15px;text-align:center;font-size:12px;opacity:.9;}
+.shell{margin-left:190px;max-width:1180px;padding:14px;}
+@media (max-width:820px){.sidenav{display:none;}.shell{margin-left:0;}}
+.donut{display:flex;align-items:center;gap:14px;}
+.donut svg{flex:none;}
+.legend{font-size:11px;line-height:1.7;}
+.legend .lg{display:flex;align-items:center;gap:6px;}
+.legend .sw{width:9px;height:9px;border-radius:2px;}
+.spark{height:22px;margin-top:2px;opacity:.8;}
+.kpi{border-top:2px solid transparent;}
 
 /* KPI */
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px;margin-bottom:10px;}
@@ -139,7 +153,20 @@ footer{margin-top:14px;color:var(--faint);font-size:10.5px;display:flex;justify-
   <input type="file" id="file" accept="application/json,.json" multiple hidden>
 </header>
 
-<main id="main"></main>
+<nav class="sidenav">
+  <div class="sec">Monitor</div>
+  <div class="nav on"><span class="ic">◉</span>Overview</div>
+  <div class="nav"><span class="ic">⚠</span>Alerts</div>
+  <div class="nav"><span class="ic">≡</span>Events</div>
+  <div class="nav"><span class="ic">⇄</span>Network</div>
+  <div class="sec">Detect</div>
+  <div class="nav"><span class="ic">◎</span>Threat hunting</div>
+  <div class="nav"><span class="ic">▦</span>MITRE ATT&amp;CK</div>
+  <div class="sec">Supply chain</div>
+  <div class="nav"><span class="ic">⌂</span>Findings</div>
+  <div class="nav"><span class="ic">◈</span>Dependencies</div>
+</nav>
+<main id="main" class="shell"></main>
 
 <script>
 (function(){
@@ -305,14 +332,14 @@ vsac scan --json &gt; vs.json</pre><p style="margin-top:12px">Nothing here is se
   // --- per-tool field parsing (envelope-derived; no tool changes needed) ---
   function twInfo(f){
     const ev=(f.evidence||'')+' '+(f.description||'');
-    const layer=/entropy/i.test(ev)?'entropy':(/pattern/i.test(ev)?'pattern':'other');
-    const subtype=(f.id||'').split('-')[1]||'GEN';
-    const hist=/commit|history/i.test(ev)||((f.location||'').split(':').length>=3);
-    const file=(f.location||'').replace(/^[0-9a-f]{7,40}:/,'').replace(/:[0-9]+$/,'')||'—';
+    const layer=f.layer||(/entropy/i.test(ev)?'entropy':(/pattern/i.test(ev)?'pattern':'other'));
+    const subtype=f.secret_type||(f.id||'').split('-')[1]||'GEN';
+    const hist=!!f.commit||/commit|history/i.test(ev)||((f.location||'').split(':').length>=3);
+    const file=f.file||(f.location||'').replace(/^[0-9a-f]{7,40}:/,'').replace(/:[0-9]+$/,'')||'—';
     return {layer,subtype,hist,file};
   }
-  function pwInfo(f){ return {wf:(f.location||'').split(':')[0]||'—'}; }
-  function vsInfo(f){ const m=(f.location||'').match(/^([^@\s]+)@([^\s]+)\s*(.*)$/); return m?{pkg:m[1],eco:m[3]||'—'}:{pkg:(f.location||'—'),eco:'—'}; }
+  function pwInfo(f){ const m=(f.location||'').split(':'); return {wf:f.workflow||m[0]||'—', step:f.step||m[1]||null}; }
+  function vsInfo(f){ const m=(f.location||'').match(/^([^@\s]+)@([^\s]+)\s*(.*)$/); return {pkg:f.package||(m?m[1]:'—'), eco:f.ecosystem||(m?m[3]:'—'), cve:f.cve||null, fixed:f.fixed||null}; }
   function groupCount(list,fn){const m={};list.forEach(f=>{const k=fn(f);m[k]=(m[k]||0)+1;});return Object.entries(m).sort((a,b)=>b[1]-a[1]);}
 
   function toolCharts(prefix,list){
@@ -331,9 +358,12 @@ vsac scan --json &gt; vs.json</pre><p style="margin-top:12px">Nothing here is se
         ['Workflow file', groupCount(list,f=>pwInfo(f).wf).slice(0,8).map(([k,n])=>({name:k,n})), ()=>'var(--info)'],
       ];
     } else if(prefix==='VS'){
+      const withFix=list.filter(f=>vsInfo(f).fixed).length;
+      const cves=list.filter(f=>vsInfo(f).cve).length;
       extra=[
         ['Package', groupCount(list,f=>vsInfo(f).pkg).slice(0,8).map(([k,n])=>({name:k,n})), ()=>'var(--sc-accent)'],
         ['Ecosystem', groupCount(list,f=>vsInfo(f).eco).map(([k,n])=>({name:k,n})), ()=>'var(--info)'],
+        ['Fix / CVE', [{name:'CVE ids',n:cves},{name:'fix available',n:withFix}].filter(x=>x.n), ()=>'var(--low)'],
       ];
     } else {
       extra=[['Category', groupCount(list,f=>f.category||'—').slice(0,8).map(([k,n])=>({name:k,n})), ()=>'var(--sc-accent)']];
@@ -360,7 +390,7 @@ vsac scan --json &gt; vs.json</pre><p style="margin-top:12px">Nothing here is se
       <th data-k="location" data-scope="sc">Location<span class="ar">▾</span></th></tr></thead>
       <tbody>${list.map(f=>{const open=expanded===f.id;
         let h=`<tr data-fid="${esc(f.id)}"><td><span class="badge s-${esc(f.severity)}"><span class="d"></span>${esc(f.severity)}</span></td><td class="dim">${esc(f.id)}</td><td class="ti">${esc(f.title)}</td><td class="dim">${esc(f.category||'')}</td><td class="dim">${esc(f.location||'')}</td></tr>`;
-        if(open)h+=`<tr class="detail"><td colspan="5"><div class="in">${f.description?esc(f.description):''}${f.evidence?`\n\n`+esc(f.evidence):''}${!f.description&&!f.evidence?'no detail':''}</div></td></tr>`;
+        if(open){const bits=[];if(f.description)bits.push(esc(f.description));if(f.cve)bits.push('CVE: '+esc(f.cve));if(f.fixed)bits.push('fixed in: '+esc(f.fixed));if(f.commit)bits.push('commit: '+esc(f.commit));if(f.evidence)bits.push(esc(f.evidence));h+=`<tr class="detail"><td colspan="5"><div class="in">${bits.join('\n')||'no detail'}</div></td></tr>`;}
         return h;}).join('')||'<tr><td colspan="5" class="empty">no findings</td></tr>'}</tbody></table>`;
   }
 
