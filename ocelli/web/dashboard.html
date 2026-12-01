@@ -165,27 +165,6 @@ footer{margin-top:18px;color:var(--ink-faint);font-size:10.5px;display:flex;just
     </div>
   </section>
 
-  <!-- SUPPLY CHAIN -->
-  <section id="view-supply-chain" hidden>
-    <div class="kpis" id="scKpis"></div>
-    <div class="grid">
-      <div class="panel"><h3>Severity</h3><div id="scSeverity"></div></div>
-      <div class="panel"><h3>Categories</h3><div id="scCategories"></div></div>
-      <div class="panel"><h3>Tools</h3><div id="scTools"></div></div>
-    </div>
-    <div class="panel table-panel">
-      <div class="t-head"><h3>Findings</h3><input class="search" id="scSearch" placeholder="search…"></div>
-      <table><thead><tr>
-        <th data-key="severity">Severity<span class="arrow">▾</span></th>
-        <th data-key="id">ID<span class="arrow">▾</span></th>
-        <th data-key="tool">Tool<span class="arrow">▾</span></th>
-        <th data-key="title">Title<span class="arrow">▾</span></th>
-        <th data-key="category">Category<span class="arrow">▾</span></th>
-        <th data-key="location">Location<span class="arrow">▾</span></th>
-      </tr></thead><tbody id="scTbody"></tbody></table>
-      <div class="count-line" id="scCount"></div>
-    </div>
-  </section>
 
   <footer><span>offline · nothing sent anywhere</span><span id="ver"></span></footer>
 </main>
@@ -207,14 +186,14 @@ footer{margin-top:18px;color:var(--ink-faint);font-size:10.5px;display:flex;just
   const tool=f=>PRE[(f.id||'').split('-')[0]]||null;
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-  let siemEvents=[],scFindings=[],scMeta=null,base='';
-  let siemSort={key:'timestamp',dir:-1},scSort={key:'severity',dir:1};
-  let siemQ='',scQ='',siemSince='',siemUntil='',expanded=null;
+  let siemEvents=[],base='';
+  let siemSort={key:'timestamp',dir:-1};
+  let siemQ='',siemSince='',siemUntil='';
   let sse=null;
 
   // tabs + theme
-  function view(v){document.body.dataset.theme=v==='supply-chain'?'supply-chain':'siem';
-    $('#view-siem').hidden=v!=='siem';$('#view-supply-chain').hidden=v!=='supply-chain';
+  function view(v){document.body.dataset.theme='siem';
+    $('#view-siem').hidden=false;
     document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.dataset.view===v));}
   async function renderTabs(){
     let tabs=[];
@@ -249,12 +228,9 @@ footer{margin-top:18px;color:var(--ink-faint);font-size:10.5px;display:flex;just
     const r=await fetch(base+'/events?'+p);if(!r.ok)throw new Error('events HTTP '+r.status);
     const d=await r.json();if(!Array.isArray(d.events))throw new Error('bad /events');return d.events;
   }
-  async function fetchSupply(){
-    try{const r=await fetch(base+'/gossamer/audit');if(!r.ok)return;scMeta=await r.json();scFindings=scMeta.findings||[];$('#ver').textContent='schema v'+(scMeta.schema_version||'?');}catch(e){}
-  }
   async function refresh(){
-    try{siemEvents=await fetchEvents();await fetchSupply();
-      $('#overlay').hidden=true;setStatus(true,base.replace(/^https?:\/\//,'')||'localhost');renderSiem();renderSupply();}
+    try{siemEvents=await fetchEvents();
+      $('#overlay').hidden=true;setStatus(true,base.replace(/^https?:\/\//,'')||'localhost');renderSiem();}
     catch(e){setStatus(false,'offline');$('#errMsg').textContent=e.message;$('#errMsg').style.display='block';}
   }
 
@@ -329,42 +305,11 @@ footer{margin-top:18px;color:var(--ink-faint);font-size:10.5px;display:flex;just
   }
 
   // supply chain
-  function renderSupply(){
-    const s=scMeta?scMeta.summary:null,total=scFindings.length;
-    const crit=s?(s.CRITICAL||0):scFindings.filter(f=>f.severity==='CRITICAL').length;
-    const high=s?(s.HIGH||0):scFindings.filter(f=>f.severity==='HIGH').length;
-    const tools=scMeta?(scMeta.tools_run||[]):[];
-    $('#scKpis').innerHTML=`
-      <div class="kpi"><div class="label">Findings</div><div class="value accent">${total}</div></div>
-      <div class="kpi crit"><div class="label">Critical</div><div class="value">${crit}</div></div>
-      <div class="kpi high"><div class="label">High</div><div class="value">${high}</div></div>
-      <div class="kpi"><div class="label">Tools</div><div class="value">${tools.length}</div></div>`;
-    bars($('#scSeverity'),SEV.map(k=>({name:k,n:scFindings.filter(f=>f.severity===k).length})).filter(x=>x.n>0),i=>SEVC[i.name]||'var(--accent)');
-    const cats={};scFindings.forEach(f=>cats[f.category||'?']=(cats[f.category||'?']||0)+1);
-    bars($('#scCategories'),Object.entries(cats).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([k,n])=>({name:k,n})),()=>'var(--med)');
-    const tc={};scFindings.forEach(f=>{const t=tool(f)||'unknown';tc[t]=(tc[t]||0)+1;});
-    bars($('#scTools'),Object.entries(tc).sort((a,b)=>b[1]-a[1]).map(([k,n])=>({name:k,n})),()=>'var(--low)');
-    scTable();
-  }
 
-  function scTable(){
-    let list=scFindings.slice();
-    if(scQ){const q=scQ.toLowerCase();list=list.filter(f=>(f.id||'').toLowerCase().includes(q)||(f.title||'').toLowerCase().includes(q)||(f.category||'').toLowerCase().includes(q)||(f.location||'').toLowerCase().includes(q));}
-    list.sort((a,b)=>{let av,bv;if(scSort.key==='severity'){av=SEV.indexOf(a.severity);bv=SEV.indexOf(b.severity);}else if(scSort.key==='tool'){av=tool(a)||'';bv=tool(b)||'';}else{av=(a[scSort.key]||'').toString().toLowerCase();bv=(b[scSort.key]||'').toString().toLowerCase();}return av<bv?-scSort.dir:av>bv?scSort.dir:0;});
-    const tb=$('#scTbody');
-    tb.innerHTML=list.map(f=>{const t=tool(f),open=expanded===f.id;
-      let h=`<tr data-id="${esc(f.id)}"><td><span class="badge s-${esc(f.severity)}"><span class="dot"></span>${esc(f.severity)}</span></td><td class="dim">${esc(f.id)}</td><td class="dim">${t?esc(t):'—'}</td><td class="title">${esc(f.title)}</td><td class="dim">${esc(f.category||'')}</td><td class="loc">${esc(f.location||'')}</td></tr>`;
-      if(open)h+=`<tr class="detail-row"><td colspan="6"><div class="detail-inner">${f.description?`<div class="kv">${esc(f.description)}</div>`:''}${f.evidence?`<div class="kv" style="margin-top:5px;color:var(--ink-faint)">${esc(f.evidence)}</div>`:''}${!f.description&&!f.evidence?'<div class="kv">no detail</div>':''}</div></td></tr>`;
-      return h;}).join('')||'<tr><td colspan="6" class="empty">no findings</td></tr>';
-    $('#scCount').textContent=`${list.length} / ${scFindings.length}`;
-    tb.querySelectorAll('tr[data-id]').forEach(tr=>tr.addEventListener('click',()=>{const id=tr.dataset.id;expanded=expanded===id?null:id;scTable();}));
-  }
 
   // sort + filter wiring
   document.querySelectorAll('#view-siem thead th').forEach(th=>th.addEventListener('click',()=>{const k=th.dataset.key;if(!k)return;siemSort=siemSort.key===k?{key:k,dir:-siemSort.dir}:{key:k,dir:-1};table();}));
-  document.querySelectorAll('#view-supply-chain thead th').forEach(th=>th.addEventListener('click',()=>{const k=th.dataset.key;if(!k)return;scSort=scSort.key===k?{key:k,dir:-scSort.dir}:{key:k,dir:1};scTable();}));
   $('#siemSearch').addEventListener('input',e=>{siemQ=e.target.value.trim();table();});
-  $('#scSearch').addEventListener('input',e=>{scQ=e.target.value.trim();scTable();});
   $('#siemApply').addEventListener('click',()=>{siemSince=$('#siemSince').value.trim();siemUntil=$('#siemUntil').value.trim();refresh();});
 
   // connect

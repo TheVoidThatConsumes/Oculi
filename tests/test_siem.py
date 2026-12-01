@@ -8,7 +8,6 @@ from ocelli.auth import Auth, hash_password, verify_password
 from ocelli.correlate import Correlator
 from ocelli.enrich import enrich
 from ocelli.storage import Storage
-from ocelli.gossamer import suricata_alert_to_finding
 
 
 # ---- #3 auth + RBAC ----
@@ -89,32 +88,8 @@ def test_correlation_throttle():
     assert len(corr.evaluate(ev, now=1400)) == 1  # after window
 
 
-def test_generated_alert_is_gossamer_aligned():
-    corr = Correlator(rules=[{"id": "SSH-BRUTE-001", "title": "brute", "severity": "HIGH", "match": {"event_type": "syslog"}}])
-    ev = {"event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z", "source": "rsyslog", "host": "h", "data": {"message": "x"}}
-    alert = corr.evaluate(ev)[0]
-    finding = suricata_alert_to_finding(alert)
-    import re
-    assert re.match(r"^[A-Z]{2,3}-[A-Z0-9]+-[0-9]{3,}$", finding["id"])
-    assert finding["id"].startswith("OC-NET-")
-    assert finding["non_scored"] is False
-    assert finding["severity"] == "HIGH"
 
 
-def test_suricata_alert_to_finding_numeric_id_still_works():
-    ev = {"event_type": "alert", "alert": {"signature_id": 2020, "signature": "s", "severity": 2, "metadata": {"signature_severity": ["Major"]}}}
-    f = suricata_alert_to_finding(ev)
-    assert f["id"] == "OC-NET-2020"
-
-
-def test_suricata_alert_to_finding_string_id_robust():
-    ev = {"event_type": "alert", "alert": {"signature_id": "MY-RULE", "signature": "s", "severity": 1, "metadata": {}}}
-    f = suricata_alert_to_finding(ev)
-    import re
-    assert re.match(r"^OC-NET-[0-9]{3,}$", f["id"])
-
-
-# ---- #5 enrichment ----
 
 def test_enrich_noop_without_db():
     ev = {"event_type": "flow", "data": {"src_ip": "8.8.8.8"}}

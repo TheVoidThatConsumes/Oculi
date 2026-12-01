@@ -88,7 +88,6 @@ def _agent_example(config_dir: Path) -> dict:
             "sca": False,
             "inventory": True,
             "malware": False,
-            "gossamer": {"enabled": True, "repo": ".", "interval": 3600},
         },
     }
 

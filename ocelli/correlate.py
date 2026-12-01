@@ -1,8 +1,7 @@
 """Server-side correlation + alerting for ocelli-server.
 
 A lightweight rule engine over normalized events. When a rule matches, Ocelli
-emits a *new* ``alert`` event (Suricata-shaped, so it also flows through the
-gossamer ``suricata_alert_to_finding`` adapter) with clear provenance
+emits a *new* Suricata-shaped ``alert`` event with clear provenance
 (``source="ocelli-correlation"``). This is genuine correlation -> generated
 alerts, not pass-through.
 

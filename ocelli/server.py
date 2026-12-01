@@ -7,7 +7,6 @@ TLS HTTP server backed by SQLite. Endpoints:
 - ``GET  /counts``          event_type histogram
 - ``GET  /events``          query stored events (event_type/source/host/since/
   until/q full-text/limit)
-- ``GET  /gossamer/audit``  gossamer aggregate-report shape for Gossamer Web
 - ``POST /ingest``          accept one event, or a JSON array
 - ``POST /auth/login``      {username,password} -> {token}
 - ``POST /auth/logout``
@@ -36,7 +35,6 @@ from urllib.parse import urlparse, parse_qs
 from . import config
 from .schema import validate_event, ValidationError
 from .storage import Storage
-from .gossamer import suricata_alert_to_finding, events_to_aggregate_report
 from .auth import Auth
 from .correlate import Correlator
 from .enrich import enrich
@@ -126,8 +124,6 @@ class _Handler(BaseHTTPRequestHandler):
                 limit=int(qs.get("limit", ["100"])[0]),
             )
             self._json(200, {"events": events})
-        elif path == "/gossamer/audit":
-            self._serve_gossamer_audit()
         elif path == "/stream":
             self._sse()
         elif path == "/api/searches":
@@ -239,52 +235,16 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(200, {"accepted": accepted, "rejected": rejected, "alerts_generated": generated})
 
     def _tabs(self) -> list[dict]:
-        """Dynamic tabs. NO default tab. Each tool that ships bundled Web gets
-        its own tab on Web load; a tool without bundled Web gets none (it is
-        visualized *inside* the tool that owns the Web).
+        """Dynamic tabs. NO default tab.
 
-        Survey of the Gossamer suite (see the repos):
-        - Ocelli        -> bundled Web, SIEM findings/events      -> Ocelli tab (SIEM)
-        - gossamer-suite-> bundled Web, supply-chain findings      -> Supply Chain tab
-        - tokenwatch / pipewatch / vsac / molt -> findings, but NO bundled Web;
-          their findings render *inside* the gossamer-suite Supply Chain tab
-          (per-tool ID prefix), so they get no tab of their own.
-        - Web installed with no tool requiring it -> [] -> blank + helpful text.
+        Ocelli is an SIEM with its own unique tab and CANNOT surface supply-
+        chain findings. Supply-chain findings belong to gossamer-suite's own
+        bundled Web, not Ocelli. Tools installed with no bundled Web get no tab.
+        If Web is loaded with no tool requiring it, the UI shows blank +
+        helpful install text (handled in the frontend).
         """
-        import importlib.util
-        import shutil
-
-        def _present(module: str, cmd: str) -> bool:
-            # installed package (works even when its bin/ isn't on PATH) or CLI on PATH
-            try:
-                if importlib.util.find_spec(module) is not None:
-                    return True
-            except (ImportError, ValueError):
-                pass
-            return shutil.which(cmd) is not None
-
-        tabs: list[dict] = []
-
-        # Ocelli: this server, bundled Web, SIEM only (cannot surface supply chain)
-        tabs.append({"id": "ocelli", "label": "Ocelli", "view": "siem",
-                     "kind": "siem", "data": "/events"})
-
-        # gossamer-suite: bundled Web, supply-chain findings
-        if _present("gossamer", "gossamer"):
-            tabs.append({"id": "gossamer-suite", "label": "Supply Chain",
-                         "view": "supply-chain", "kind": "supply-chain",
-                         "data": "/gossamer/audit"})
-        return tabs
-
-    def _serve_gossamer_audit(self) -> None:
-        host = self.headers.get("Host", "ocelli")
-        findings: list[dict] = []
-        for ev in self.storage.query(event_type="finding", limit=10000):
-            findings.append(ev.get("data", {}))
-        for ev in self.storage.query(event_type="alert", limit=10000):
-            findings.append(suricata_alert_to_finding(ev.get("data", ev)))
-        report = events_to_aggregate_report(findings, host=host)
-        self._json(200, report)
+        return [{"id": "ocelli", "label": "Ocelli", "view": "siem",
+                 "kind": "siem", "data": "/events"}]
 
     def _sse(self) -> None:
         q = self.storage.subscribe()

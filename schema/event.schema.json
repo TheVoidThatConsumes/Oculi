@@ -4,15 +4,31 @@
   "title": "Ocelli Event Envelope",
   "description": "Normalized event shipped by ocelli-agent to ocelli-server.",
   "type": "object",
-  "required": ["event_type", "timestamp", "source", "host"],
+  "required": [
+    "event_type",
+    "timestamp",
+    "source",
+    "host"
+  ],
   "properties": {
     "event_type": {
       "type": "string",
-      "description": "Normalized category: alert, dns, http, tls, ssh, flow, syslog, journald, auditd, nft, fim, sca, inventory, malware, finding",
+      "description": "Normalized category: alert, dns, http, tls, ssh, flow, syslog, journald, auditd, nft, fim, sca, inventory, malware",
       "enum": [
-        "alert", "dns", "http", "tls", "ssh", "flow", "syslog",
-        "journald", "auditd", "nft", "fim", "sca", "inventory",
-        "malware", "finding"
+        "alert",
+        "dns",
+        "http",
+        "tls",
+        "ssh",
+        "flow",
+        "syslog",
+        "journald",
+        "auditd",
+        "nft",
+        "fim",
+        "sca",
+        "inventory",
+        "malware"
       ]
     },
     "timestamp": {

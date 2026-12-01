@@ -2,7 +2,7 @@
 
 Collectors (all optional, degrade gracefully):
 - continuous: Suricata eve.json, rsyslog, Zeek logs, journald, auditd, nft
-- periodic:   gossamer audit, file-integrity monitoring (FIM), security
+- periodic:   file-integrity monitoring (FIM), security
   configuration assessment (SCA), asset inventory, YARA malware scan
 
 Each collector normalizes to the Ocelli event envelope and ships to ``/ingest``
@@ -24,7 +24,6 @@ from urllib.error import URLError
 
 from . import config
 from . import collectors
-from .gossamer import audit_report_to_events
 from .init import default_config_dir
 
 
@@ -56,23 +55,6 @@ class Shipper:
             return False
 
 
-def run_gossamer_audit(repo: str = ".") -> dict | None:
-    """Run ``gossamer audit --json``; return the report or None if unavailable."""
-    try:
-        proc = subprocess.run(
-            ["gossamer", "audit", "--json", "--repo", repo],
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return None
-    try:
-        return json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        return None
-
-
 def _interval(cfg, default: int) -> int:
     if isinstance(cfg, dict):
         return int(cfg.get("interval", default))
@@ -82,14 +64,6 @@ def _interval(cfg, default: int) -> int:
 def _build_periodic(c: dict, host: str) -> list[tuple[str, int, callable]]:
     """Return [(name, interval_seconds, func -> list[events])]."""
     periodic: list[tuple[str, int, callable]] = []
-
-    gc = c.get("gossamer")
-    if gc and (not isinstance(gc, dict) or gc.get("enabled", True)):
-        repo = gc.get("repo", ".") if isinstance(gc, dict) else "."
-        def _gossamer():
-            report = run_gossamer_audit(repo)
-            return audit_report_to_events(report, host) if report else []
-        periodic.append(("gossamer", _interval(gc, 3600), _gossamer))
 
     fc = c.get("fim")
     if isinstance(fc, dict) and fc.get("paths"):
