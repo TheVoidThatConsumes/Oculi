@@ -13,8 +13,9 @@ endpoint**, so the OS already decrypts the traffic before the agent sees it.
 Ocelli does the same thing, without the pricing, the cloud, or the weight:
 
 - No Wazuh, no OpenSearch, no Elastic, no Splunk, no SaaS.
-- SQLite retention (WAL mode), TLS + mTLS, RBAC, a JSON event schema.
-- Essential (albeit optional) addons: Suricata, Zeek, rsyslog, Sagan, Sigma, YARA, GeoIP, gossamer-web
+- SQLite retention (WAL mode), TLS + mTLS, session RBAC, correlation->alerts, free-text search, SSE push, and a JSON event schema (SIEM event types only — no supply-chain `finding` type).
+- Essential (albeit optional) addons: Suricata, Zeek, rsyslog, Sagan, Sigma, YARA, GeoIP
+- Bundled **Gossamer Web**: one dashboard skeleton with two tabs — **SIEM** (this server's `/events` + `/stream`) and **Supply Chain** (loads Gossamer-suite reports). Ocelli itself is SIEM-only and does not surface supply-chain findings; the Supply Chain tab consumes reports produced by gossamer-suite tools.
 
 
 ## Install
@@ -32,8 +33,8 @@ ocelli doctor                  # verify schema + runtime
 Optional extras reuse suite parts on demand (nothing is a hard dependency):
 
 ```bash
-pip install ocelli[gossamer]   # pulls gossamer-suite for the supply-chain collector
-pip install ocelli[full]   # pulls the full ocelli package with all the add-ons 
+pip install ocelli[full]   # all detection add-ons (suricata/sigma/yara/geoip)
+# Gossamer Web's Supply Chain tab loads reports produced separately by gossamer-suite.
 ```
 
 ## Run (single machine)
@@ -67,9 +68,11 @@ in SQLite and serves the query API + dashboard from the same origin.
 | `GET`  | `/` | bundled Gossamer Web dashboard |
 | `GET`  | `/health` | liveness + event counts |
 | `GET`  | `/counts` | event_type histogram |
-| `GET`  | `/events?event_type=alert&limit=100` | query stored events |
-| `GET`  | `/gossamer/audit` | gossamer aggregate-report shape (findings + adapted Suricata alerts) for Gossamer Web |
-| `POST` | `/ingest` | accept one event or a JSON array |
+| `GET`  | `/events?event_type=&source=&host=&since=&until=&q=&limit=` | query events (free-text `q`, time range) |
+| `GET`  | `/stream` | Server-Sent Events push |
+| `POST` | `/ingest` | accept one event or a JSON array (runs correlation -> generated alerts) |
+| `POST` | `/auth/login` · `/auth/logout` | session token (RBAC when users configured) |
+| `GET/POST/DELETE` | `/api/searches` | saved searches |
 
 
 ## Architecture
@@ -77,7 +80,7 @@ in SQLite and serves the query API + dashboard from the same origin.
 ```
 wlan0 → Suricata → eve.json ─┐
 rsyslog/journald/auditd/nft ─┼─→ ocelli agent ──(TLS)──▶ ocelli server ──▶ SQLite
-gossamer audit --json ───────┘                                      └─▶ Gossamer Web / API
+                              └─▶ Gossamer Web (SIEM tab) / API
 ```
 
 - **agent** = collectors (sensors + logs), normalization, shipping.
@@ -97,7 +100,6 @@ events, not a crash):
 | continuous | journald | systemd journal (Linux only) |
 | continuous | auditd | audit log (Linux only) |
 | continuous | nft | nftables drop lines from syslog (Linux only) |
-| periodic | gossamer | `gossamer audit --json` findings |
 | periodic | FIM | file-integrity (hash diff against a path-scoped baseline) |
 | periodic | SCA | security config assessment (file existence/mode) |
 | periodic | inventory | OS + host + Python identity |
@@ -117,7 +119,7 @@ events, not a crash):
 | GeoIP | enrichment | server |
 | SOAR | response (separate) | server |
 | gossamer-suite / gossamer-threat-feed | supply-chain intel | server |
-| Gossamer Web | viewer (bundled + served same-origin) | server |
+| Gossamer Web | bundled 2-tab dashboard (SIEM + Supply Chain) | server |
 | Postgres / OpenSearch / S3 / cluster | optional scale | server |
 
 
