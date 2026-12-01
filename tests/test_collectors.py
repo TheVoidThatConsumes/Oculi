@@ -97,7 +97,7 @@ def test_stream_factories_keep_their_own_path(monkeypatch):
     )
     monkeypatch.setattr(
         agent.collectors, "syslog_stream",
-        lambda p, h: calls.append(("rsyslog", p)) or iter(()),
+        lambda p, h, include=None: calls.append(("rsyslog", p)) or iter(()),
     )
 
     streams = agent._build_streams(
@@ -114,3 +114,9 @@ def test_syslog_and_suricata_normalize():
     assert syslog("", "h") is None
     alert = json.dumps({"event_type": "alert", "timestamp": "2026-11-30T12:00:00Z"})
     assert suricata(alert, "h")["event_type"] == "alert"
+
+
+def test_syslog_include_filter():
+    assert syslog("systemd: Started thing", "h", include="sshd|failed") is None
+    ev = syslog("sshd[1]: Failed password for root", "h", include="sshd|failed")
+    assert ev is not None and ev["event_type"] == "syslog"

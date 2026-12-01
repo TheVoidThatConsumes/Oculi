@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -116,9 +117,11 @@ def suricata(raw: str, host: str) -> dict | None:
     return ev
 
 
-def syslog(raw: str, host: str) -> dict | None:
+def syslog(raw: str, host: str, include: str | None = None) -> dict | None:
     raw = raw.rstrip("\n")
     if not raw:
+        return None
+    if include and not re.search(include, raw, re.I):
         return None
     return _envelope("syslog", "rsyslog", host, {"message": raw})
 
@@ -131,10 +134,10 @@ def suricata_stream(path: str | Path, host: str) -> Iterator[dict]:
             yield ev
 
 
-def syslog_stream(path: str | Path, host: str) -> Iterator[dict]:
+def syslog_stream(path: str | Path, host: str, include: str | None = None) -> Iterator[dict]:
     """Tail a syslog text file and yield normalized events."""
     for raw in follow(path):
-        ev = syslog(raw, host)
+        ev = syslog(raw, host, include)
         if ev is not None:
             yield ev
 
@@ -198,8 +201,13 @@ def zeek(log_dir: str | Path, host: str) -> Iterator[dict]:
         time.sleep(0.2)
 
 
-def journald(host: str) -> Iterator[dict]:
-    """Tail the systemd journal (Linux only)."""
+def journald(host: str, include: str | None = None,
+             max_priority: int | None = None) -> Iterator[dict]:
+    """Tail the systemd journal (Linux only).
+
+    ``include`` is an optional regex over MESSAGE; ``max_priority`` drops
+    entries below the given syslog priority (0 emerg .. 7 debug).
+    """
     if os.name == "nt" or not Path("/run/systemd").exists():
         return
     try:
@@ -215,6 +223,15 @@ def journald(host: str) -> Iterator[dict]:
         try:
             data = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if max_priority is not None:
+            try:
+                priority = int(data.get("PRIORITY", 6))
+            except (TypeError, ValueError):
+                priority = 6
+            if priority > int(max_priority):
+                continue
+        if include and not re.search(include, str(data.get("MESSAGE", "")), re.I):
             continue
         yield _envelope("journald", "journald", host, data)
 

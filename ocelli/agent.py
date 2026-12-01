@@ -118,12 +118,16 @@ def _build_streams(c: dict, host: str) -> list[tuple[str, callable]]:
         streams.append(("suricata", lambda path=path: collectors.suricata_stream(path, host)))
     if c.get("rsyslog"):
         path = c["rsyslog"]
-        streams.append(("rsyslog", lambda path=path: collectors.syslog_stream(path, host)))
+        include = c.get("rsyslog_include")
+        streams.append(("rsyslog", lambda path=path, include=include: collectors.syslog_stream(path, host, include)))
     if c.get("zeek"):
         path = c["zeek"]
         streams.append(("zeek", lambda path=path: collectors.zeek(path, host)))
     if c.get("journald"):
-        streams.append(("journald", lambda: collectors.journald(host)))
+        include = c.get("journald_include")
+        max_priority = c.get("journald_max_priority")
+        streams.append(("journald", lambda include=include, max_priority=max_priority:
+                        collectors.journald(host, include, max_priority)))
     if c.get("auditd"):
         path = c["auditd"]
         streams.append(("auditd", lambda path=path: collectors.auditd(path, host)))

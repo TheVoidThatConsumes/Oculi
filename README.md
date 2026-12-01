@@ -174,6 +174,11 @@ events, not a crash):
 | periodic | inventory | OS + host + Python identity |
 | periodic | malware | YARA scan over watched paths |
 
+Continuous log collectors accept optional noise filters in `agent.json`:
+`rsyslog_include` / `journald_include` (case-insensitive regex over the line or
+`MESSAGE`) and `journald_max_priority` (0 emerg … 7 debug; drop lower-priority
+entries). Without them, every syslog/journal line is shipped.
+
 
 ## Addons (most optional, all offline when pre-staged)
 
