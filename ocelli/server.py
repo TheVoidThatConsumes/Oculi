@@ -155,6 +155,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -204,6 +205,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", _MIME.get(target.suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache, must-revalidate")
         self.end_headers()
         self.wfile.write(body)
 
@@ -230,6 +232,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"username": session["username"], "role": session["role"],
                              "enforced": True})
+            return
+
+        if path == "/tabs":
+            self._json(200, {"tabs": self._tabs()})
             return
 
         if not self._ok("read"):
@@ -303,8 +309,6 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "not found"})
             else:
                 self._json(200, obj)
-        elif path == "/tabs":
-            self._json(200, {"tabs": self._tabs()})
         else:
             self._json(404, {"error": "not found"})
 
