@@ -48,12 +48,16 @@ DASHBOARD = WEB_DIR / "dashboard.html"
 
 
 def resolve_web_dir(cfg: dict | None = None) -> Path:
-    """Web belongs to gossamer-suite; Ocelli consumes it (single source).
+    """Resolve the Gossamer Web assets (owned by gossamer-suite).
 
-    Order: config web.dir -> env OCELLI_WEB_DIR -> installed gossamer package
-    sibling ./web -> local fallback.
+    Web ships as the tiny ``gossamer-web`` package, so Ocelli can pull in the
+    UI without the suite CLI or any suite member. Resolution order:
+    config ``web.dir`` -> ``OCELLI_WEB_DIR`` -> installed ``gossamer-web`` ->
+    legacy installed ``gossamer`` sibling ``web/`` -> dev source checkout ->
+    local fallback.
     """
     cfg = cfg or {}
+    here = Path(__file__).resolve()
     cands = []
     wd = (cfg.get("web") or {}).get("dir")
     if wd:
@@ -62,15 +66,23 @@ def resolve_web_dir(cfg: dict | None = None) -> Path:
     if env:
         cands.append(Path(env).expanduser())
     try:
-        import gossamer  # gossamer-suite installed (editable or wheel)
+        import gossamer_web  # the assets-only package (pip install gossamer-web)
+        cands.append(Path(gossamer_web.WEB_DIR))
+    except Exception:
+        pass
+    try:
+        import gossamer  # legacy: suite installed with a sibling web/
         cands.append(Path(gossamer.__file__).resolve().parent.parent / "web")
     except Exception:
         pass
-    cands.append(Path(__file__).parent / "web")
+    # working from the Ocelli source checkout next to gossamer-suite
+    cands.append(here.parent.parent.parent / "gossamer-suite" / "packages"
+                 / "gossamer-web" / "gossamer_web" / "assets")
+    cands.append(here.parent / "web")
     for c in cands:
         if (c / "dashboard.html").exists():
             return c
-    return cands[-1]
+    return here.parent / "web"
 _MIME = {".js": "application/javascript", ".css": "text/css", ".json": "application/json",
          ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".map": "application/json"}
 

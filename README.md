@@ -24,7 +24,7 @@ PyPI-installable, pure-Python, and cross-platform (Linux, macOS, Windows). Certi
 there is no platform-specific toolchain.
 
 ```bash
-pip install ocelli            # installs jsonschema, rfc3339-validator, cryptography
+pip install ocelli            # + gossamer-web (the Web UI assets), cryptography, …
 ocelli init --role server      # scaffolds server.json + CA + server cert
 ocelli init --role agent       # scaffolds agent.json + agent cert (reuses the CA)
 ocelli doctor                  # verify schema + runtime
@@ -92,12 +92,16 @@ The **Gossamer Web** dashboard belongs to the gossamer-suite; Ocelli *consumes* 
 
 1. `web.dir` in the server config
 2. `OCELLI_WEB_DIR` environment variable
-3. the installed `gossamer` package's sibling `web/` (gossamer-suite repo)
-4. a local fallback `ocelli/web` (only if present)
+3. the installed **`gossamer-web`** package (`gossamer_web.WEB_DIR`)
+4. a legacy installed `gossamer` package's sibling `web/`
+5. a `gossamer-suite/packages/gossamer-web` source checkout (development)
+6. a local fallback `ocelli/web` (only if present)
 
-So install **gossamer-suite** (or set `web.dir` / `OCELLI_WEB_DIR`) to get the UI.
-Ocelli uses Web to visualize its SIEM findings (its own tab), separate from the
-suite's Supply Chain aggregation.
+`gossamer-web` is an assets-only package (dashboard + static files), so
+`pip install ocelli` pulls the UI **without** the gossamer-suite CLI or any
+suite member. Until it is on PyPI, install it from a suite checkout:
+`pip install gossamer-suite/packages/gossamer-web`. Ocelli uses Web to visualize its SIEM findings (its own tab),
+separate from the suite's Supply Chain aggregation.
 
 ## Architecture
 

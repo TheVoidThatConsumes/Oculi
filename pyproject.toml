@@ -25,9 +25,13 @@ dependencies = [
     "cryptography>=41.0",
     # Sigma detection rules are YAML (graceful: sigma disabled if absent)
     "PyYAML>=6.0",
+    # The Web dashboard belongs to gossamer-suite, but ships as this assets-only
+    # package so Ocelli can serve it without the suite CLI or its tools.
+    "gossamer-web>=0.1.0,<0.2.0",
 ]
 # Ocelli is one installable tool with two roles (server/agent). The Web viewer
-# (gossamer-web) is BUNDLED and served same-origin — it is core, not an extra.
+# (gossamer-web) is a small assets-only dependency served same-origin — core,
+# not an extra, and never the full gossamer-suite.
 # The addons below are "essential albeit optional": important for full
 # detection coverage, but not required to install or run, and each degrades
 # gracefully when absent. System packages (zeek/sagan/rsyslog) have empty
