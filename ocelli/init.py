@@ -56,7 +56,7 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
             "retention_days": 90,
             "wal": True,
         },
-        "auth": {"rbac": True, "users_file": str(config_dir / "users.json")},
+        "auth": {"rbac": False, "users_file": str(config_dir / "users.json")},
         "rules": {"sigma_dir": str(config_dir / "sigma")},
         "enrichment": {"geoip_db": str(config_dir / "GeoLite2.mmdb")},
         "correlation": {"sagan": False, "sagan_config": "/etc/sagan/sagan.conf"},

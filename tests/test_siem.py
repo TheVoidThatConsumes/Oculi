@@ -1,0 +1,185 @@
+"""Tests for Ocelli 1-7 SIEM features + Gossamer-rule alignment."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ocelli.auth import Auth, hash_password, verify_password
+from ocelli.correlate import Correlator
+from ocelli.enrich import enrich
+from ocelli.storage import Storage
+from ocelli.gossamer import suricata_alert_to_finding
+
+
+# ---- #3 auth + RBAC ----
+
+def test_password_hash_and_verify():
+    digest, salt = hash_password("hunter2")
+    assert verify_password("hunter2", digest, salt)
+    assert not verify_password("wrong", digest, salt)
+
+
+def test_auth_disabled_when_no_users():
+    a = Auth()
+    assert not a.enforced
+    assert a.authorized(None, "read")
+
+
+def test_rbac_roles(tmp_path: Path):
+    users = tmp_path / "users.json"
+    a = Auth(users_file=users)
+    a.add_user("admin", "x", role="admin")
+    a.add_user("reader", "y", role="viewer")
+    a.save_users()
+
+    a2 = Auth(users_file=users)
+    assert a2.enforced
+
+    admin_tok = a2.authenticate("admin", "x")
+    viewer_tok = a2.authenticate("reader", "y")
+    assert admin_tok and viewer_tok
+
+    assert a2.authorized(admin_tok, "ingest")
+    assert a2.authorized(admin_tok, "save_search")
+    assert a2.authorized(viewer_tok, "read")
+    assert not a2.authorized(viewer_tok, "ingest")
+    assert not a2.authorized(viewer_tok, "save_search")
+    assert not a2.authorized("bad-token", "read")
+
+
+def test_authenticate_rejects_bad_password(tmp_path: Path):
+    a = Auth(users_file=tmp_path / "u.json")
+    a.add_user("u", "secret", role="analyst")
+    assert a.authenticate("u", "secret") is not None
+    assert a.authenticate("u", "nope") is None
+    assert a.authenticate("nobody", "x") is None
+
+
+# ---- #4 correlation ----
+
+def test_correlation_generates_alert():
+    corr = Correlator(rules=[{
+        "id": "SSH-BRUTE-001",
+        "title": "SSH brute force attempt",
+        "severity": "HIGH",
+        "category": "network-privilege-escalation",
+        "match": {"event_type": "syslog", "all": [{"field": "data.message", "contains": "Failed password"}]},
+    }])
+    event = {"event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z",
+             "source": "rsyslog", "host": "h", "data": {"message": "sshd: Failed password for root"}}
+    alerts = corr.evaluate(event)
+    assert len(alerts) == 1
+    a = alerts[0]
+    assert a["event_type"] == "alert"
+    assert a["source"] == "ocelli-correlation"
+    assert a["data"]["alert"]["signature"] == "SSH brute force attempt"
+    assert a["data"]["alert"]["metadata"]["ocelli_rule"] == ["SSH-BRUTE-001"]
+
+
+def test_correlation_no_match():
+    corr = Correlator(rules=[{"id": "X", "match": {"event_type": "alert"}}])
+    assert corr.evaluate({"event_type": "dns", "data": {}}) == []
+
+
+def test_correlation_throttle():
+    corr = Correlator(rules=[{"id": "T", "match": {"event_type": "syslog"}, "throttle_seconds": 300}])
+    ev = {"event_type": "syslog", "host": "h", "data": {}}
+    assert len(corr.evaluate(ev, now=1000)) == 1
+    assert corr.evaluate(ev, now=1001) == []  # within throttle window
+    assert len(corr.evaluate(ev, now=1400)) == 1  # after window
+
+
+def test_generated_alert_is_gossamer_aligned():
+    corr = Correlator(rules=[{"id": "SSH-BRUTE-001", "title": "brute", "severity": "HIGH", "match": {"event_type": "syslog"}}])
+    ev = {"event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z", "source": "rsyslog", "host": "h", "data": {"message": "x"}}
+    alert = corr.evaluate(ev)[0]
+    finding = suricata_alert_to_finding(alert)
+    import re
+    assert re.match(r"^[A-Z]{2,3}-[A-Z0-9]+-[0-9]{3,}$", finding["id"])
+    assert finding["id"].startswith("OC-NET-")
+    assert finding["non_scored"] is False
+    assert finding["severity"] == "HIGH"
+
+
+def test_suricata_alert_to_finding_numeric_id_still_works():
+    ev = {"event_type": "alert", "alert": {"signature_id": 2020, "signature": "s", "severity": 2, "metadata": {"signature_severity": ["Major"]}}}
+    f = suricata_alert_to_finding(ev)
+    assert f["id"] == "OC-NET-2020"
+
+
+def test_suricata_alert_to_finding_string_id_robust():
+    ev = {"event_type": "alert", "alert": {"signature_id": "MY-RULE", "signature": "s", "severity": 1, "metadata": {}}}
+    f = suricata_alert_to_finding(ev)
+    import re
+    assert re.match(r"^OC-NET-[0-9]{3,}$", f["id"])
+
+
+# ---- #5 enrichment ----
+
+def test_enrich_noop_without_db():
+    ev = {"event_type": "flow", "data": {"src_ip": "8.8.8.8"}}
+    assert enrich(ev, None) == ev
+
+
+def test_enrich_ignores_private_ip():
+    ev = {"event_type": "flow", "data": {"src_ip": "10.0.0.1"}}
+    # no GeoIP db configured -> no-op anyway; just assert no crash
+    assert enrich(ev, None) == ev
+
+
+# ---- #6 search + saved searches + #2 retention ----
+
+def test_free_text_search_and_until(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.insert({"event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z", "source": "rsyslog", "host": "h", "data": {"message": "Failed password root"}})
+    s.insert({"event_type": "dns", "timestamp": "2026-12-02T00:00:00Z", "source": "suricata", "host": "h", "data": {"dns": {"query": "evil.example"}}})
+    assert len(s.query(q="failed password")) == 1
+    assert len(s.query(q="evil.example")) == 1
+    assert len(s.query(q="nothing")) == 0
+    assert len(s.query(since="2026-12-01T00:00:00Z", until="2026-12-01T23:59:59Z")) == 1
+
+
+def test_saved_searches(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    sid = s.save_search("brute", "q=Failed+password&event_type=syslog")
+    assert any(x["name"] == "brute" for x in s.list_saved_searches())
+    assert s.delete_saved_search(sid)
+    assert s.list_saved_searches() == []
+
+
+def test_retention_prune(tmp_path: Path):
+    s = Storage(tmp_path / "e.db", retention_days=90)
+    s.insert({"event_type": "dns", "timestamp": "2000-01-01T00:00:00Z", "source": "s", "host": "h", "data": {}})
+    s.insert({"event_type": "dns", "timestamp": "2026-12-01T00:00:00Z", "source": "s", "host": "h", "data": {}})
+    removed = s.prune()
+    assert removed == 1
+    assert len(s.query(limit=1000)) == 1
+
+
+# ---- #7 push ----
+
+def test_sse_subscribe_notify(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    q = s.subscribe()
+    s.insert({"event_type": "alert", "timestamp": "2026-12-01T00:00:00Z", "source": "s", "host": "h", "data": {}})
+    ev = q.get(timeout=1)
+    assert ev["event_type"] == "alert"
+    s.unsubscribe(q)
+    s.insert({"event_type": "dns", "timestamp": "2026-12-01T00:00:00Z", "source": "s", "host": "h", "data": {}})
+    assert q.empty()
+
+
+def test_alerting_file_output(tmp_path: Path):
+    from ocelli.alerting import emit
+    alert = {"event_type": "alert", "data": {"alert": {"signature": "x"}}}
+    out = tmp_path / "alerts.jsonl"
+    emit(alert, {"enabled": True, "outputs": ["file"], "file": str(out)})
+    assert out.exists()
+    assert json.loads(out.read_text().strip())["event_type"] == "alert"
+
+
+def test_alerting_disabled(tmp_path: Path):
+    from ocelli.alerting import emit
+    out = tmp_path / "alerts.jsonl"
+    emit({"event_type": "alert"}, {"enabled": False}, tmp_path)
+    assert not out.exists()

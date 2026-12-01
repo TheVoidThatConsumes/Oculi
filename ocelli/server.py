@@ -2,21 +2,33 @@
 
 TLS HTTP server backed by SQLite. Endpoints:
 
-- ``GET  /health``          liveness + event counts
-- ``POST /ingest``          accept one event, or a JSON array of events
-- ``GET  /events``          query stored events (event_type, source, host, since)
-- ``GET  /counts``          event_type histogram
-- ``GET  /gossamer/audit``  gossamer aggregate-report shape for Gossamer Web
 - ``GET  /``                serve the bundled Gossamer Web dashboard (same-origin)
+- ``GET  /health``          liveness + event counts
+- ``GET  /counts``          event_type histogram
+- ``GET  /events``          query stored events (event_type/source/host/since/
+  until/q full-text/limit)
+- ``GET  /gossamer/audit``  gossamer aggregate-report shape for Gossamer Web
+- ``POST /ingest``          accept one event, or a JSON array
+- ``POST /auth/login``      {username,password} -> {token}
+- ``POST /auth/logout``
+- ``GET  /api/searches``     list saved searches
+- ``POST /api/searches``     save a search
+- ``DELETE /api/searches/<id>``
+- ``GET  /stream``          Server-Sent Events push of new events
 
-Default bind is loopback; TLS + mTLS optional via config. The dashboard is
-served same-origin, so no CORS is needed and none is emitted.
+Default bind is loopback. TLS + optional mTLS. RBAC when users are configured.
+
+Retention (`retention_days`) is enforced automatically on a schedule.
+Correlation rules (Sigma-shaped + built-in matcher) generate new `alert`
+events. Offline GeoIP enrichment is applied when `geoip2` + a local MMDB exist.
 """
 from __future__ import annotations
 
 import json
+import queue
 import ssl
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -25,26 +37,41 @@ from . import config
 from .schema import validate_event, ValidationError
 from .storage import Storage
 from .gossamer import suricata_alert_to_finding, events_to_aggregate_report
+from .auth import Auth
+from .correlate import Correlator
+from .enrich import enrich
+from .alerting import emit as emit_alert
 
-# Bundled Gossamer Web dashboard (vendored from gossamer-suite/web/, Apache-2.0).
 WEB_DIR = Path(__file__).parent / "web"
 DASHBOARD = WEB_DIR / "dashboard.html"
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server_version = "Ocelli/0.1"
+    server_version = "Ocelli/0.2"
 
-    # Injected by the factory so the handler can reach the storage/config.
     storage: Storage
-    client_ca: str | None = None
+    auth: Auth
+    correlator: Correlator
+    geoip_db: str | None = None
+    cors: bool = False
+    alerting_cfg: dict | None = None
+    alerting_dir: Path | None = None
 
+    # ---- output helpers ----
     def _json(self, code: int, obj: dict) -> None:
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self._cors()
         self.end_headers()
         self.wfile.write(body)
+
+    def _cors(self) -> None:
+        # CORS is OFF by default: the dashboard is served same-origin. Enable
+        # `server.cors` only for a deliberately cross-origin deployment.
+        if self.cors:
+            self.send_header("Access-Control-Allow-Origin", "*")
 
     def _html(self, code: int, body: bytes) -> None:
         self.send_response(code)
@@ -59,13 +86,33 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._html(200, DASHBOARD.read_bytes())
 
+    # ---- auth ----
+    def _token(self) -> str | None:
+        h = self.headers.get("Authorization", "")
+        if h.lower().startswith("bearer "):
+            return h[7:].strip()
+        return None
+
+    def _ok(self, action: str) -> bool:
+        return self.auth.authorized(self._token(), action)
+
+    # ---- routing ----
     def do_GET(self):  # noqa: N802
         path = urlparse(self.path).path
+
         if path in ("/", "/index.html"):
             self._serve_dashboard()
-        elif path == "/health":
-            self._json(200, {"status": "ok", "counts": self.storage.counts()})
-        elif path == "/counts":
+            return
+        if path == "/health":
+            self._json(200, {"status": "ok", "counts": self.storage.counts(),
+                             "auth_enforced": self.auth.enforced})
+            return
+
+        if not self._ok("read"):
+            self._json(401, {"error": "unauthorized"})
+            return
+
+        if path == "/counts":
             self._json(200, {"counts": self.storage.counts()})
         elif path == "/events":
             qs = parse_qs(urlparse(self.path).query)
@@ -74,38 +121,88 @@ class _Handler(BaseHTTPRequestHandler):
                 source=qs.get("source", [None])[0],
                 host=qs.get("host", [None])[0],
                 since=qs.get("since", [None])[0],
+                until=qs.get("until", [None])[0],
+                q=qs.get("q", [None])[0],
                 limit=int(qs.get("limit", ["100"])[0]),
             )
             self._json(200, {"events": events})
         elif path == "/gossamer/audit":
             self._serve_gossamer_audit()
+        elif path == "/stream":
+            self._sse()
+        elif path == "/api/searches":
+            self._json(200, {"searches": self.storage.list_saved_searches()})
+        elif path == "/tabs":
+            self._json(200, {"tabs": self._tabs()})
         else:
             self._json(404, {"error": "not found"})
 
-    def _serve_gossamer_audit(self) -> None:
-        """Emit a gossamer aggregate-report shape for Gossamer Web.
-
-        Merges stored gossamer ``finding`` events with Suricata ``alert``
-        events (adapted via suricata_alert_to_finding), so network threats and
-        supply-chain findings render together in web/dashboard.html.
-        """
-        host = self.headers.get("Host", "ocelli")
-        findings: list[dict] = []
-
-        for ev in self.storage.query(event_type="finding", limit=10000):
-            findings.append(ev.get("data", {}))
-        for ev in self.storage.query(event_type="alert", limit=10000):
-            findings.append(suricata_alert_to_finding(ev.get("data", ev)))
-
-        report = events_to_aggregate_report(findings, host=host)
-        self._json(200, report)
-
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
-        if path != "/ingest":
-            self._json(404, {"error": "not found"})
+
+        if path == "/auth/login":
+            self._login()
+            return
+        if path == "/auth/logout":
+            self.auth.logout(self._token() or "")
+            self._json(200, {"status": "ok"})
             return
 
+        if path == "/ingest":
+            if not self._ok("ingest"):
+                self._json(401, {"error": "unauthorized"})
+                return
+            self._ingest()
+            return
+
+        if path == "/api/searches":
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"})
+                return
+            name = body.get("name", "untitled")
+            query = body.get("query", "")
+            sid = self.storage.save_search(name, query)
+            self._json(200, {"id": sid})
+            return
+
+        self._json(404, {"error": "not found"})
+
+    def do_DELETE(self):  # noqa: N802
+        path = urlparse(self.path).path
+        if path.startswith("/api/searches/"):
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"})
+                return
+            try:
+                sid = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                self._json(400, {"error": "bad id"})
+                return
+            self._json(200, {"removed": self.storage.delete_saved_search(sid)})
+            return
+        self._json(404, {"error": "not found"})
+
+    # ---- handlers ----
+    def _login(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            self._json(400, {"error": "invalid JSON"})
+            return
+        token = self.auth.authenticate(body.get("username", ""), body.get("password", ""))
+        if not token:
+            self._json(401, {"error": "invalid credentials"})
+            return
+        self._json(200, {"token": token})
+
+    def _ingest(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length else b""
         try:
@@ -115,28 +212,125 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         events = payload if isinstance(payload, list) else [payload]
-        accepted, rejected = [], []
+        accepted, rejected, generated = 0, [], 0
+
         for ev in events:
             try:
                 validate_event(ev)
-                rowid = self.storage.insert(ev)
-                accepted.append({"id": rowid})
             except (ValidationError, TypeError) as exc:
                 rejected.append({"error": str(exc)})
+                continue
 
-        self._json(200, {"accepted": len(accepted), "rejected": rejected})
+            # enrichment (offline GeoIP; no-op if unavailable)
+            ev = enrich(ev, self.geoip_db)
+            self.storage.insert(ev)
+            accepted += 1
 
-    def log_message(self, *args) -> None:  # silence default logging
+            # correlation -> generated alerts
+            for alert in self.correlator.evaluate(ev):
+                try:
+                    validate_event(alert)
+                    self.storage.insert(alert)
+                    generated += 1
+                    emit_alert(alert, self.alerting_cfg or {}, self.alerting_dir)
+                except ValidationError:
+                    pass
+
+        self._json(200, {"accepted": accepted, "rejected": rejected, "alerts_generated": generated})
+
+    def _tabs(self) -> list[dict]:
+        """Dynamic tabs. NO default tab. Gossamer Web is a UI skeleton; each
+        tool installed + supporting Web registers its own tab. Nothing shows
+        for missing tools; tabs disappear on uninstall.
+
+        Ocelli is an SIEM with its OWN UNIQUE TAB and CANNOT surface supply-
+        chain findings. Supply-chain tools in the Gossamer suite (gossamer-
+        suite, tokenwatch, pipewatch, vsac, molt) are independent and add their
+        own tab only when installed.
+        """
+        import shutil
+        tabs: list[dict] = []
+
+        # Ocelli itself (this server is installed + serving). Not a "default" —
+        # a registered tool. SIEM only; no supply-chain surfacing.
+        tabs.append({"id": "ocelli", "label": "Ocelli", "view": "siem",
+                     "kind": "siem", "data": "/events"})
+
+        # Other Gossamer-suite tools that need Web (independent of Ocelli).
+        supply_cmds = {
+            "gossamer-suite": "gossamer",
+            "tokenwatch": "tokenwatch",
+            "pipewatch": "pipewatch",
+            "vsac": "vsac",
+            "molt": "molt",
+        }
+        for name, cmd in supply_cmds.items():
+            if shutil.which(cmd):
+                # Supply-chain tools are independent + serve their own Web;
+                # this flag advertises the tool's tab, it is not backed by an
+                # Ocelli endpoint (Ocelli cannot surface supply chain).
+                tabs.append({"id": name, "label": name, "kind": "supply-chain",
+                             "own_web": True})
+        return tabs
+
+    def _serve_gossamer_audit(self) -> None:
+        host = self.headers.get("Host", "ocelli")
+        findings: list[dict] = []
+        for ev in self.storage.query(event_type="finding", limit=10000):
+            findings.append(ev.get("data", {}))
+        for ev in self.storage.query(event_type="alert", limit=10000):
+            findings.append(suricata_alert_to_finding(ev.get("data", ev)))
+        report = events_to_aggregate_report(findings, host=host)
+        self._json(200, report)
+
+    def _sse(self) -> None:
+        q = self.storage.subscribe()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        try:
+            while True:
+                try:
+                    ev = q.get(timeout=15)
+                except queue.Empty:
+                    self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+                    continue
+                self.wfile.write(f"event: ocelli\ndata: {json.dumps(ev)}\n\n".encode())
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ValueError):
+            pass
+        finally:
+            self.storage.unsubscribe(q)
+
+    def log_message(self, *args) -> None:
         pass
 
 
-def _build_handler(storage: Storage, client_ca: str | None):
+def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
+                   geoip_db: str | None, cors: bool,
+                   alerting_cfg: dict | None = None, alerting_dir=None):
     class Handler(_Handler):
         pass
-
     Handler.storage = storage
-    Handler.client_ca = client_ca
+    Handler.auth = auth
+    Handler.correlator = correlator
+    Handler.geoip_db = geoip_db
+    Handler.cors = cors
+    Handler.alerting_cfg = alerting_cfg
+    Handler.alerting_dir = alerting_dir
     return Handler
+
+
+def _retention_loop(storage: Storage, stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            storage.prune()
+        except Exception:
+            pass
+        stop.wait(300)  # re-run every 5 minutes
 
 
 def run(config_path: str) -> None:
@@ -151,27 +345,50 @@ def run(config_path: str) -> None:
     host, _, port = listen.partition(":")
     port = int(port or 8443)
 
-    tls = cfg.get("tls", {})
-    handler = _build_handler(storage, tls.get("ca"))
+    auth_cfg = cfg.get("auth", {})
+    auth = Auth(
+        users_file=auth_cfg.get("users_file"),
+        require_auth=bool(auth_cfg.get("rbac", False) or auth_cfg.get("require_auth", False)),
+    )
 
+    corr_cfg = cfg.get("correlation", {}) or {}
+    correlator = Correlator.from_dir(
+        rules_dir=corr_cfg.get("rules_dir"),
+        sigma_dir=corr_cfg.get("sigma_dir") or cfg.get("rules", {}).get("sigma_dir"),
+    )
+
+    enrich_cfg = cfg.get("enrichment", {}) or {}
+    geoip_db = enrich_cfg.get("geoip_db")
+
+    cors = bool(cfg.get("server", {}).get("cors", False) or cfg.get("cors", False))
+    alerting_cfg = cfg.get("alerting", {}) or {}
+    alerting_dir = Path(storage_cfg.get("path", "/var/lib/ocelli/events.db")).parent
+
+    handler = _build_handler(storage, auth, correlator, geoip_db, cors,
+                             alerting_cfg, alerting_dir)
     server = ThreadingHTTPServer((host, port), handler)
 
+    tls = cfg.get("tls", {})
     if tls.get("cert") and tls.get("key"):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(tls["cert"], tls["key"])
-        # Client-auth (mTLS) is opt-in: it gates the agent's /ingest, but the
-        # browser-facing dashboard needs plain server-TLS. Requiring client
-        # certs just because a CA is present would lock the browser out.
         if tls.get("client_auth") and tls.get("ca"):
             ctx.load_verify_locations(tls["ca"])
             ctx.verify_mode = ssl.CERT_REQUIRED
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
 
-    print(f"ocelli server listening on https://{listen}")
+    stop = threading.Event()
+    t = threading.Thread(target=_retention_loop, args=(storage, stop), daemon=True)
+    t.start()
+
+    print(f"ocelli server listening on {'https' if tls.get('cert') else 'http'}://{listen}")
+    print(f"  auth enforced: {auth.enforced}; rules: {len(correlator.rules)}; "
+          f"retention_days: {storage.retention_days}; geoip: {bool(geoip_db)}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         server.server_close()
         storage.close()

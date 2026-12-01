@@ -53,10 +53,30 @@ def _severity(alert: dict) -> str:
     return SEVERITY_BY_INT.get(alert.get("severity"), "HIGH")
 
 
+def _sig_id_num(raw) -> int:
+    """Coerce signature_id to an int for a gossamer-valid ``OC-NET-<digits>`` id.
+
+    Suricata uses numeric signature ids, but Ocelli's correlation rules use
+    string ids; derive a stable number so the finding id always matches
+    gossamer's ``^[A-Z]{2,3}-[A-Z0-9]+-[0-9]{3,}$`` pattern. (The rule name is
+    preserved in the finding title.)
+    """
+    import zlib
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and raw.isdigit():
+        return int(raw)
+    if isinstance(raw, str) and raw:
+        return zlib.crc32(raw.encode()) % 100000
+    return 0
+
+
 def suricata_alert_to_finding(alert_event: dict) -> dict:
     """Adapt a Suricata ``event_type: alert`` object into a gossamer finding."""
     a = alert_event.get("alert", {})
-    sig_id = a.get("signature_id", 0)
+    sig_id = _sig_id_num(a.get("signature_id", 0))
     category = NETWORK_CATEGORIES.get(a.get("category", ""), DEFAULT_NETWORK_CATEGORY)
     src = f"{alert_event.get('src_ip', '?')}:{alert_event.get('src_port', '?')}"
     dst = f"{alert_event.get('dest_ip', '?')}:{alert_event.get('dest_port', '?')}"
@@ -67,7 +87,7 @@ def suricata_alert_to_finding(alert_event: dict) -> dict:
         "title": a.get("signature", "Suricata alert"),
         "description": a.get("category", ""),
         "location": f"{src} -> {dst}",
-        "evidence": f"proto={alert_event.get('proto')} signature_id={sig_id}",
+        "evidence": f"proto={alert_event.get('proto')} signature_id={a.get('signature_id')}",
         "non_scored": False,
     }
 

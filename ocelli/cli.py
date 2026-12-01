@@ -26,6 +26,70 @@ def _cmd_agent(args) -> int:
     return 0
 
 
+def _cmd_up(args) -> int:
+    """One command: auto-init + start server + agent + print the Web URL.
+
+    Reduces setup to `pip install ocelli && ocelli up`, and avoids the
+    empty-server case by starting the agent (and its always-available local
+    collectors) together with the server.
+    """
+    import json
+    import subprocess
+    import time
+    from pathlib import Path
+    from . import init as _init
+
+    cfg_dir = Path(args.config_dir) if args.config_dir else _init.default_config_dir()
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+
+    server_cfg = Path(args.server_config) if args.server_config else Path.cwd() / "server.json"
+    agent_cfg = Path(args.agent_config) if args.agent_config else Path.cwd() / "agent.json"
+
+    if not server_cfg.exists():
+        _init.init("server", config_dir=cfg_dir, out=server_cfg)
+    if not agent_cfg.exists():
+        _init.init("agent", config_dir=cfg_dir, out=agent_cfg)
+
+    scheme = "http" if args.no_tls else "https"
+
+    # make sure the agent ships to the local server
+    a = json.loads(agent_cfg.read_text())
+    a["server_url"] = f"{scheme}://127.0.0.1:8443"
+    if args.no_tls:
+        a["tls"] = {}
+    agent_cfg.write_text(json.dumps(a, indent=2))
+
+    if args.no_tls:
+        s = json.loads(server_cfg.read_text())
+        s["tls"] = {}
+        server_cfg.write_text(json.dumps(s, indent=2))
+
+    prefix = [sys.executable, "-m", "ocelli.cli"]
+    server_proc = subprocess.Popen(prefix + ["server", "--config", str(server_cfg)])
+    time.sleep(1.0)
+    agent_proc = subprocess.Popen(prefix + ["agent", "--config", str(agent_cfg)])
+
+    print("\nocelli up")
+    print(f"  server : {scheme}://127.0.0.1:8443")
+    print(f"  Web    : {scheme}://127.0.0.1:8443/   (dual-theme: SIEM + Supply Chain)")
+    print(f"  config : {server_cfg}  ,  {agent_cfg}")
+    if not args.no_tls:
+        print(f"  CA     : {cfg_dir / 'ca.crt'}  (trust for browser, or `ocelli up --no-tls`)")
+    print("  Ctrl-C to stop.\n")
+
+    try:
+        server_proc.wait()
+    except KeyboardInterrupt:
+        print("\nstopping...")
+    finally:
+        for p in (agent_proc, server_proc):
+            try:
+                p.terminate()
+            except Exception:
+                pass
+    return 0
+
+
 def _cmd_doctor(args) -> int:
     from .schema import validate_event, ValidationError
     import json
@@ -66,6 +130,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_agent = sub.add_parser("agent", help="run the agent role")
     p_agent.add_argument("--config", default="agent.json")
     p_agent.set_defaults(func=_cmd_agent)
+
+    p_up = sub.add_parser("up", help="one command: auto-init + start server + agent + Web")
+    p_up.add_argument("--config-dir", default=None)
+    p_up.add_argument("--server-config", default=None)
+    p_up.add_argument("--agent-config", default=None)
+    p_up.add_argument("--no-tls", action="store_true", help="plain HTTP localhost (no CA trust needed)")
+    p_up.set_defaults(func=_cmd_up)
 
     p_doctor = sub.add_parser("doctor", help="check schema + runtime health")
     p_doctor.set_defaults(func=_cmd_doctor)

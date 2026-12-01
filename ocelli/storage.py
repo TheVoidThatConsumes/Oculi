@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -54,10 +54,22 @@ class Storage:
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_events_host ON events(host)"
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS saved_searches (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                name       TEXT NOT NULL,
+                query      TEXT NOT NULL,
+                created    TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
         self._conn.commit()
+        # SSE subscribers (queues); not persisted.
+        self._subscribers: list = []
 
     def insert(self, event: dict[str, Any]) -> int:
-        """Store a normalized event and return its row id."""
+        """Store a normalized event, notify SSE subscribers, return row id."""
         with self._lock:
             cur = self._conn.execute(
                 """
@@ -73,7 +85,27 @@ class Storage:
                 ),
             )
             self._conn.commit()
-            return cur.lastrowid
+            rowid = cur.lastrowid
+        self._notify(event)
+        return rowid
+
+    def _notify(self, event: dict[str, Any]) -> None:
+        import queue
+        for q in list(self._subscribers):
+            try:
+                q.put_nowait(event)
+            except queue.Full:
+                pass
+
+    def subscribe(self):
+        import queue
+        q = queue.Queue(maxsize=1000)
+        self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q) -> None:
+        if q in self._subscribers:
+            self._subscribers.remove(q)
 
     def query(
         self,
@@ -82,6 +114,8 @@ class Storage:
         host: str | None = None,
         limit: int = 100,
         since: str | None = None,
+        until: str | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -97,6 +131,13 @@ class Storage:
         if since:
             clauses.append("ts >= ?")
             params.append(since)
+        if until:
+            clauses.append("ts <= ?")
+            params.append(until)
+        if q:
+            # free-text search across the full JSON payload
+            clauses.append("LOWER(payload) LIKE ?")
+            params.append(f"%{q.lower()}%")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
         with self._lock:
@@ -115,7 +156,7 @@ class Storage:
 
     def prune(self) -> int:
         """Drop events older than the retention window. Returns rows removed."""
-        cutoff = (datetime.utcnow() - timedelta(days=self.retention_days)).isoformat()
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=self.retention_days)).isoformat()
         with self._lock:
             cur = self._conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
             self._conn.commit()
@@ -124,6 +165,28 @@ class Storage:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    # ---- saved searches ----
+    def save_search(self, name: str, query: str) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO saved_searches (name, query) VALUES (?, ?)", (name, query)
+            )
+            self._conn.commit()
+            return cur.lastrowid
+
+    def list_saved_searches(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, name, query, created FROM saved_searches ORDER BY id DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_saved_search(self, search_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
 
     def __enter__(self) -> "Storage":
         return self
