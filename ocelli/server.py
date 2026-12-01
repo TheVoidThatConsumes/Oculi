@@ -150,6 +150,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._sse()
         elif path == "/api/searches":
             self._json(200, {"searches": self.storage.list_saved_searches()})
+        elif path == "/api/fields":
+            self._json(200, {"fields": self.storage.discover_fields()})
         elif path == "/api/objects":
             qs = parse_qs(urlparse(self.path).query)
             self._json(200, {"objects": self.storage.list_objects(qs.get("type", [None])[0])})

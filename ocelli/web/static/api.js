@@ -47,3 +47,8 @@ export async function createObject(type, name, payload) {
 export async function deleteObject(id) {
   try { await fetch(base + '/api/objects/' + id, { method: 'DELETE' }); } catch (_) {}
 }
+
+export async function fields() {
+  try { const r = await fetch(base + '/api/fields'); return r.ok ? (await r.json()).fields : []; }
+  catch (_) { return []; }
+}

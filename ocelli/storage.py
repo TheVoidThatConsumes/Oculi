@@ -257,6 +257,36 @@ class Storage:
         with self._lock:
             self._conn.close()
 
+    # ---- field discovery (Kibana data-view fields) ----
+    def discover_fields(self, limit: int = 400) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute("SELECT payload FROM events LIMIT ?", (limit,)).fetchall()
+        fields: dict[str, set] = {}
+
+        def walk(prefix, obj):
+            if not isinstance(obj, dict):
+                return
+            for k, v in obj.items():
+                p = f"{prefix}.{k}" if prefix else k
+                if isinstance(v, dict):
+                    walk(p, v)
+                elif isinstance(v, list):
+                    fields.setdefault(p, set()).add("array")
+                else:
+                    tn = "null" if v is None else type(v).__name__
+                    fields.setdefault(p, set()).add(tn)
+
+        for r in rows:
+            try:
+                walk("", json.loads(r["payload"]))
+            except json.JSONDecodeError:
+                continue
+        out = []
+        for name in sorted(fields):
+            types = sorted(t for t in fields[name] if t != "null") or ["null"]
+            out.append({"name": name, "types": types})
+        return out
+
     # ---- saved objects (dashboards/searches; Kibana-style) ----
     def save_object(self, type_: str, name: str, payload: dict) -> int:
         with self._lock:

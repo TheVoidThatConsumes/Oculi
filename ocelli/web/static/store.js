@@ -11,6 +11,8 @@ export const state = {
   sort: { key: 'timestamp', dir: -1 },
   report: null,       // supply-chain report (GossamerWeb.load)
   geo: [],
+  groupField: 'data.src_ip',
+  geoField: 'data.geoip.src_ip.iso',
   data: null,         // last /api/search response
   live: false,
   error: null,

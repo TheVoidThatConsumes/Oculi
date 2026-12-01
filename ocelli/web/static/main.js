@@ -28,10 +28,10 @@ function query() {
   q.aggs = [
     { name: 'over_time', type: 'date_histogram', interval: q.interval, split: 'event_type' },
     { name: 'types', type: 'terms', field: 'event_type', size: 10 },
-    { name: 'sources', type: 'terms', field: 'data.src_ip', size: 10 },
+    { name: 'sources', type: 'terms', field: (s().groupField || 'data.src_ip'), size: 12 },
     { name: 'src_card', type: 'cardinality', field: 'data.src_ip' },
     { name: 'hosts_card', type: 'cardinality', field: 'host' },
-    { name: 'countries', type: 'terms', field: 'data.geoip.src_ip.iso', size: 60 },
+    { name: 'countries', type: 'terms', field: (s().geoField || 'data.geoip.src_ip.iso'), size: 60 },
     { name: 'countries_dst', type: 'terms', field: 'data.geoip.dest_ip.iso', size: 60 },
   ];
   return q;
@@ -56,6 +56,7 @@ function applyHash() {
     sec, view: v,
     q: params.get('q') || '', range: params.get('range') || 'all',
     eventType: params.get('type') || '', page: parseInt(params.get('page') || '0', 10) || 0,
+    groupField: params.get('g') || 'data.src_ip', geoField: params.get('m') || 'data.geoip.src_ip.iso',
   });
   if (v === 'siem') load(); else render();
 }
@@ -65,6 +66,8 @@ function syncHash() {
   if (s().range && s().range !== 'all') p.set('range', s().range);
   if (s().eventType) p.set('type', s().eventType);
   if (s().page) p.set('page', String(s().page));
+  if (s().groupField && s().groupField !== 'data.src_ip') p.set('g', s().groupField);
+  if (s().geoField && s().geoField !== 'data.geoip.src_ip.iso') p.set('m', s().geoField);
   const qs = p.toString();
   const h = '#/' + s().sec + (qs ? ('?' + qs) : '');
   if (location.hash !== h) history.replaceState(null, '', h);
@@ -166,7 +169,7 @@ async function boot() {
   document.getElementById('saveBtn').addEventListener('click', async () => {
     const name = prompt('Save current view as:', s().sec + ' — ' + (s().q || 'all'));
     if (!name) return;
-    const payload = { sec: s().sec, q: s().q, range: s().range, eventType: s().eventType, sort: s().sort, page: s().page };
+    const payload = { sec: s().sec, q: s().q, range: s().range, eventType: s().eventType, sort: s().sort, page: s().page, groupField: s().groupField, geoField: s().geoField };
     const r = await api.createObject('dashboard', name, payload);
     alert(r ? 'Saved.' : 'Save failed');
   });
@@ -178,12 +181,27 @@ async function boot() {
     menu.querySelectorAll('[data-load]').forEach((b) => b.addEventListener('click', async () => {
       const o = await api.getObject(b.dataset.load); if (!o) return;
       const p = o.payload || {};
-      store.set({ sec: p.sec || 'overview', q: p.q || '', range: p.range || 'all', eventType: p.eventType || '', page: p.page || 0, sort: p.sort || s().sort });
+      store.set({ sec: p.sec || 'overview', q: p.q || '', range: p.range || 'all', eventType: p.eventType || '', page: p.page || 0, sort: p.sort || s().sort, groupField: p.groupField || 'data.src_ip', geoField: p.geoField || 'data.geoip.src_ip.iso' });
       menu.hidden = true;
       history.replaceState(null, '', '#/' + (p.sec || 'overview'));
       applyHash();
     }));
     menu.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await api.deleteObject(b.dataset.del); b.closest('.savedrow').remove(); }));
+  });
+  // data-view / field picker
+  const fmenu = document.getElementById('fieldsMenu');
+  document.getElementById('fieldsBtn').addEventListener('click', async () => {
+    fmenu.hidden = !fmenu.hidden;
+    if (fmenu.hidden) return;
+    const fl = await api.fields();
+    const opts = (sel) => fl.map((f) => `<option value="${f.name}" ${f.name === sel ? 'selected' : ''}>${f.name}</option>`).join('');
+    fmenu.innerHTML = `<div class="fldhead">Aggregate fields</div>
+      <label class="fldrow">Group by<select id="grpSel" class="sel">${opts(s().groupField)}</select></label>
+      <label class="fldrow">Map by<select id="geoSel" class="sel">${opts(s().geoField)}</select></label>
+      <div class="fldhead" style="margin-top:8px">Available fields (${fl.length})</div>
+      <div class="fldlist">${fl.map((f) => `<span class="fldtag">${esc(f.name)}</span>`).join('')}</div>`;
+    const g = fmenu.querySelector('#grpSel'); if (g) g.addEventListener('change', (e) => { store.set({ groupField: e.target.value, page: 0 }); load(); });
+    const gm = fmenu.querySelector('#geoSel'); if (gm) gm.addEventListener('change', (e) => { store.set({ geoField: e.target.value }); load(); });
   });
 }
 

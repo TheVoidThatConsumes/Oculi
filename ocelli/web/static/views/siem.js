@@ -55,7 +55,7 @@ export function renderSiem(state, res, geo) {
     <div class="grid">
       ${C.panel('Events over time', C.histStacked(hist))}
       ${C.panel('Event types', C.donut(types))}
-      ${C.panel('Top sources', C.radial(sources))}
+      ${C.panel('Top by ' + (state.groupField || 'data.src_ip'), C.radial(sources))}
     </div>
     ${C.panel('Attack origins — world map', C.worldMap(geo, cmap, cmapDst), 'style="margin-bottom:12px"')}
     <div class="panel" style="padding:0">
