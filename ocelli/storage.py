@@ -88,6 +88,24 @@ class Storage:
             )
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS reports (
+                id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                name     TEXT,
+                repo     TEXT,
+                ts       TEXT,
+                findings INTEGER NOT NULL DEFAULT 0,
+                critical INTEGER NOT NULL DEFAULT 0,
+                high     INTEGER NOT NULL DEFAULT 0,
+                medium   INTEGER NOT NULL DEFAULT 0,
+                low      INTEGER NOT NULL DEFAULT 0,
+                info     INTEGER NOT NULL DEFAULT 0,
+                payload  TEXT NOT NULL,
+                created  TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
         self._conn.commit()
         # SSE subscribers (queues); not persisted.
         self._subscribers: list = []
@@ -313,6 +331,88 @@ class Storage:
             ).fetchall()
         return [{"source": r["source"], "host": r["host"], "count": r["n"],
                  "last": r["last"]} for r in rows]
+
+    # ---- supply-chain reports ----
+    @staticmethod
+    def _report_counts(report: dict) -> dict:
+        c = {"findings": 0, "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+        for f in (report.get("findings") or []):
+            c["findings"] += 1
+            sev = str(f.get("severity") or "").upper()
+            if sev in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"):
+                c[sev.lower()] += 1
+        return c
+
+    def save_report(self, report: dict, name: str | None = None) -> int:
+        c = self._report_counts(report)
+        with self._lock:
+            cur = self._conn.execute(
+                """INSERT INTO reports (name, repo, ts, findings, critical, high, medium, low, info, payload)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (name or report.get("name") or (report.get("repo") or "report"),
+                 report.get("repo"), report.get("timestamp"), c["findings"], c["critical"],
+                 c["high"], c["medium"], c["low"], c["info"], json.dumps(report)),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_reports(self, limit: int = 100) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT id, name, repo, ts, findings, critical, high, medium, low, info, created
+                   FROM reports ORDER BY id DESC LIMIT ?""", (int(limit),)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_report(self, report_id: int) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM reports WHERE id=?", (int(report_id),)
+            ).fetchone()
+        if not row:
+            return None
+        out = dict(row)
+        try:
+            out["report"] = json.loads(out.pop("payload"))
+        except json.JSONDecodeError:
+            out["report"] = None
+        return out
+
+    def delete_report(self, report_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM reports WHERE id=?", (int(report_id),))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    # ---- alarms ----
+    def alert_summary(self, limit: int = 5000) -> dict:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT payload FROM events WHERE event_type='alert' ORDER BY ts DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+        sigs: dict[str, int] = {}
+        hosts: dict[str, int] = {}
+        for r in rows:
+            try:
+                ev = json.loads(r["payload"])
+            except json.JSONDecodeError:
+                continue
+            a = (ev.get("data") or {}).get("alert") or {}
+            sev[self._sev(a)] = sev.get(self._sev(a), 0) + 1
+            sig = a.get("signature") or "alert"
+            sigs[sig] = sigs.get(sig, 0) + 1
+            host = ev.get("host") or "?"
+            hosts[host] = hosts.get(host, 0) + 1
+        return {
+            "total": len(rows),
+            "severity": sev,
+            "signatures": [{"signature": k, "count": v}
+                           for k, v in sorted(sigs.items(), key=lambda x: -x[1])[:50]],
+            "hosts": [{"host": k, "count": v}
+                      for k, v in sorted(hosts.items(), key=lambda x: -x[1])[:20]],
+        }
 
     def alert_events(self, limit: int = 200000) -> list[dict]:
         """Return recent alert payloads (used by the MITRE ATT&CK view)."""

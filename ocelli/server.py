@@ -235,6 +235,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, mitre.aggregate(self.storage.alert_events(), self.mitre_map))
         elif path == "/api/status":
             self._json(200, self._status())
+        elif path == "/api/alerts":
+            self._json(200, self.storage.alert_summary())
+        elif path == "/api/reports":
+            self._json(200, {"reports": self.storage.list_reports()})
+        elif path.startswith("/api/reports/"):
+            try:
+                rid = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                self._json(400, {"error": "bad id"}); return
+            rep = self.storage.get_report(rid)
+            if rep is None:
+                self._json(404, {"error": "not found"})
+            else:
+                self._json(200, rep)
         elif path == "/api/fields":
             self._json(200, {"fields": self.storage.discover_fields()})
         elif path == "/api/objects":
@@ -316,6 +330,20 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(exc)}); return
             self._json(200, state); return
 
+        if path == "/api/reports":
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            report = body.get("report") if isinstance(body, dict) and "report" in body else body
+            if not isinstance(report, dict):
+                self._json(400, {"error": "report object required"}); return
+            rid = self.storage.save_report(report, body.get("name") if isinstance(body, dict) else None)
+            self._json(200, {"id": rid}); return
+
         if path == "/api/objects":
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -375,6 +403,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "bad id"}); return
             self._json(200, {"removed": self.storage.delete_object(oid)})
             return
+        if path.startswith("/api/reports/"):
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            try:
+                rid = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                self._json(400, {"error": "bad id"}); return
+            self._json(200, {"removed": self.storage.delete_report(rid)}); return
         if path.startswith("/api/searches/"):
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"})
@@ -430,6 +466,15 @@ class _Handler(BaseHTTPRequestHandler):
 
             # enrichment (offline GeoIP; no-op if unavailable)
             ev = enrich(ev, self.geoip_db)
+            if ev.get("event_type") == "alert":
+                # Normalise the display/filter severity once, at ingest, so the
+                # table, KPIs and filters all agree (metadata labels can be
+                # "Informational"/"Unknown", not just numbers).
+                try:
+                    a = (ev.get("data") or {}).get("alert") or {}
+                    ev.setdefault("data", {}).setdefault("alert", {})["severity_label"] = self.storage._sev(a)
+                except Exception:
+                    pass
             self.storage.insert(ev)
             accepted += 1
 

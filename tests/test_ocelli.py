@@ -185,3 +185,26 @@ def test_case_state_and_source_health():
             health = s.source_health()
             assert health[0]["source"] == "suricata"
             assert health[0]["count"] == 2
+
+
+def test_report_store_and_alert_summary():
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            rid = s.save_report({"repo": "demo", "timestamp": "2026-12-01T00:00:00Z", "findings": [
+                {"id": "TW-1", "severity": "CRITICAL", "title": "key"},
+                {"id": "VS-2", "severity": "HIGH", "title": "dep"},
+            ]})
+            lst = s.list_reports()
+            assert lst[0]["id"] == rid and lst[0]["findings"] == 2 and lst[0]["critical"] == 1
+            got = s.get_report(rid)
+            assert got["report"]["repo"] == "demo"
+            assert s.delete_report(rid) is True
+            assert s.list_reports() == []
+
+            s.insert(_ev("alert", "2026-12-01T01:00:00Z", {
+                "alert": {"signature": "sig", "severity": 2, "metadata": {"signature_severity": ["High"]}}
+            }))
+            summ = s.alert_summary()
+            assert summ["total"] == 1
+            assert summ["severity"]["HIGH"] == 1
+            assert summ["signatures"][0]["signature"] == "sig"
