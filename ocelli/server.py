@@ -41,7 +41,10 @@ from .enrich import enrich
 from .alerting import emit as emit_alert
 
 WEB_DIR = Path(__file__).parent / "web"
+STATIC_DIR = WEB_DIR / "static"
 DASHBOARD = WEB_DIR / "dashboard.html"
+_MIME = {".js": "application/javascript", ".css": "text/css", ".json": "application/json",
+         ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".map": "application/json"}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -95,11 +98,28 @@ class _Handler(BaseHTTPRequestHandler):
         return self.auth.authorized(self._token(), action)
 
     # ---- routing ----
+    def _serve_static(self, rel: str) -> None:
+        # safe join inside WEB_DIR (no traversal)
+        target = (STATIC_DIR / rel).resolve()
+        if STATIC_DIR.resolve() not in target.parents and target != STATIC_DIR.resolve():
+            self._json(404, {"error": "not found"}); return
+        if not target.is_file():
+            self._json(404, {"error": "not found"}); return
+        body = target.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", _MIME.get(target.suffix, "application/octet-stream"))
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):  # noqa: N802
         path = urlparse(self.path).path
 
         if path in ("/", "/index.html"):
             self._serve_dashboard()
+            return
+        if path.startswith("/static/"):
+            self._serve_static(path[len("/static/"):])
             return
         if path == "/health":
             self._json(200, {"status": "ok", "counts": self.storage.counts(),
@@ -135,6 +155,30 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
+
+        if path == "/api/search":
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"})
+                return
+            import json as _j
+            body = body if isinstance(body, dict) else {}
+            res = self.storage.search(
+                q=body.get("q"), event_type=body.get("event_type"),
+                event_types=body.get("event_types"),
+                source=body.get("source"), host=body.get("host"),
+                since=body.get("since"), until=body.get("until"),
+                size=int(body.get("size", 50)), offset=int(body.get("offset", 0)),
+                sort=body.get("sort", "ts"), order=body.get("order", "desc"),
+                aggs=body.get("aggs"), interval=int(body.get("interval", 60)),
+            )
+            self._json(200, res)
+            return
 
         if path == "/auth/login":
             self._login()

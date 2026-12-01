@@ -1,0 +1,96 @@
+// components.js — shared render primitives (EUI-inspired)
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const SEV = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
+export const SEVC = { CRITICAL: 'var(--crit)', HIGH: 'var(--high)', MEDIUM: 'var(--med)', LOW: 'var(--low)', INFO: 'var(--info)' };
+export const SEVERITY = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
+
+const PAL = ['var(--v1)', 'var(--v0)', 'var(--v9)', 'var(--v5)', 'var(--v2)', 'var(--v3)'];
+
+export function stat(label, value, opts = {}) {
+  const cls = opts.cls || '';
+  return `<div class="kpi ${cls}"><div class="l">${esc(label)}</div><div class="v ${opts.accent ? 'a' : ''}">${value}</div><div class="s">${esc(opts.sub || '')}</div></div>`;
+}
+
+export function panel(title, body, extra = '') {
+  return `<div class="panel" ${extra}><h3>${esc(title)}</h3>${body}</div>`;
+}
+
+export function empty(msg) { return `<div class="empty">${esc(msg || '—')}</div>`; }
+
+// buckets: [{key,count}]
+export function bars(items, color) {
+  if (!items || !items.length) return empty('no data');
+  const max = Math.max(1, ...items.map((i) => i.count));
+  return items.map((i) => { const c = typeof color === 'function' ? color(i) : (color || 'var(--sc-accent)'); return `<div class="bar"><span class="nm">${esc(i.key)}</span><span class="tk"><span class="fl" style="width:${Math.round((i.count / max) * 100)}%;background:${c}"></span></span><span class="vl">${i.count}</span></div>`; }).join('');
+}
+
+export function donut(items) {
+  const total = items.reduce((s, i) => s + i.count, 0) || 1;
+  const R = 56, r = 36, cx = 66, cy = 66; let a = -Math.PI / 2, arcs = '';
+  items.slice(0, 6).forEach((it, i) => {
+    const frac = it.count / total, a1 = a + frac * 2 * Math.PI, large = frac > 0.5 ? 1 : 0;
+    const x0 = cx + R * Math.cos(a), y0 = cy + R * Math.sin(a), x1 = cx + R * Math.cos(a1), y1 = cy + R * Math.sin(a1);
+    const xi0 = cx + r * Math.cos(a1), yi0 = cy + r * Math.sin(a1), xi1 = cx + r * Math.cos(a), yi1 = cy + r * Math.sin(a);
+    arcs += `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A ${R} ${R} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L ${xi0.toFixed(1)} ${yi0.toFixed(1)} A ${r} ${r} 0 ${large} 0 ${xi1.toFixed(1)} ${yi1.toFixed(1)} Z" fill="${PAL[i % PAL.length]}"/>`;
+    a = a1;
+  });
+  const legend = items.slice(0, 6).map((it, i) => `<div class="lg"><span class="sw" style="background:${PAL[i % PAL.length]}"></span>${esc(it.key)} <b style="color:var(--text)">${it.count}</b></div>`).join('');
+  return `<div class="donut"><svg width="132" height="132" viewBox="0 0 132 132">${arcs}<text x="66" y="66" text-anchor="middle" dy="5" fill="var(--text)" font-size="18" font-weight="700">${total}</text></svg><div class="legend">${legend || '—'}</div></div>`;
+}
+
+export function radial(items) {
+  const n = items.length || 1, max = Math.max(1, ...items.map((i) => i.count));
+  const cx = 66, cy = 66; let out = '';
+  items.slice(0, 14).forEach((it, i) => {
+    const ang = (i / n) * 2 * Math.PI - Math.PI / 2, len = 10 + (it.count / max) * 54;
+    const x0 = cx + 10 * Math.cos(ang), y0 = cy + 10 * Math.sin(ang), x1 = cx + len * Math.cos(ang), y1 = cy + len * Math.sin(ang);
+    out += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${PAL[i % PAL.length]}" stroke-width="5" stroke-linecap="round"/>`;
+  });
+  const legend = items.slice(0, 8).map((it, i) => `<div class="lg"><span class="sw" style="background:${PAL[i % PAL.length]}"></span>${esc(it.key)} <b style="color:var(--text)">${it.count}</b></div>`).join('');
+  return `<div class="donut"><svg width="132" height="132" viewBox="0 0 132 132">${out}</svg><div class="legend">${legend || '—'}</div></div>`;
+}
+
+export function histBars(buckets) {
+  if (!buckets || !buckets.length) return empty('no events');
+  const W = 560, H = 150, PL = 30, PB = 16, PT = 6, PR = 6, plotW = W - PL - PR, plotH = H - PT - PB;
+  const max = Math.max(1, ...buckets.map((b) => b.count));
+  const bw = plotW / buckets.length; let bars = '', grid = '';
+  buckets.forEach((b, i) => {
+    const bh = (b.count / max) * plotH;
+    bars += `<rect x="${(PL + i * bw + 1).toFixed(1)}" y="${(PT + plotH - bh).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="var(--primary)" opacity="0.9"><title>${esc(b.key)}: ${b.count}</title></rect>`;
+  });
+  for (let g = 0; g <= 2; g++) {
+    const y = PT + plotH - (g / 2) * plotH;
+    grid += `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W - PR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
+    grid += `<text x="${PL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9">${Math.round((max * g) / 2)}</text>`;
+  }
+  const fmt = (t) => { const d = new Date(t); return isNaN(d) ? t : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+  grid += `<text x="${PL}" y="${H - 3}" fill="var(--faint)" font-size="9">${fmt(buckets[0].key)}</text>`;
+  grid += `<text x="${W - PR}" y="${H - 3}" text-anchor="end" fill="var(--faint)" font-size="9">${fmt(buckets[buckets.length - 1].key)}</text>`;
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${bars}</svg>`;
+}
+
+function shade(t) { t = Math.max(0.14, Math.min(1, t)); const a = [214, 191, 87], b = [231, 102, 76]; const m = a.map((v, i) => Math.round(v + (b[i] - v) * t)); return `rgb(${m[0]},${m[1]},${m[2]})`; }
+
+export function worldMap(geo, counts) {
+  const W = 760, H = 360, P = (lon, lat) => [((lon + 180) / 360) * W, ((90 - lat) / 180) * H];
+  const max = Math.max(1, ...Object.values(counts));
+  const rings = (c) => (typeof c.g[0][0][0] === 'number') ? c.g : c.g.flat();
+  let land = '';
+  geo.forEach((c) => {
+    let d = '';
+    rings(c).forEach((ring) => { ring.forEach((pt, i) => { const [x, y] = P(pt[0], pt[1]); d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }); d += 'Z'; });
+    const fill = counts[c.iso] ? shade(counts[c.iso] / max) : '#2a2d35';
+    land += `<path d="${d}" fill="${fill}" stroke="#3a3f4b" stroke-width="0.4"><title>${esc(c.name)}${counts[c.iso] ? ' — ' + counts[c.iso] : ''}</title></path>`;
+  });
+  const conts = [['NORTH AMERICA', -100, 45], ['SOUTH AMERICA', -60, -15], ['EUROPE', 18, 52], ['AFRICA', 20, 3], ['ASIA', 95, 45], ['OCEANIA', 140, -25]];
+  const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#6b7280" font-size="9" font-weight="700" letter-spacing="1" text-anchor="middle">${t}</text>`; }).join('');
+  let bubbles = '';
+  geo.forEach((c) => { const n = counts[c.iso]; if (!n) return; const [x, y] = P(c.c[0], c.c[1]); const r = (2.5 + (n / max) * 9).toFixed(1); const col = shade(n / max); bubbles += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${col}" fill-opacity="0.72" stroke="${col}"><title>${esc(c.name)}: ${n}</title></circle>`; });
+  const leg = `<div class="maplegend"><div style="opacity:.7;margin-bottom:2px">alerts</div>` + [0.2, 0.5, 0.8, 1].map((f) => `<div class="lg"><span class="sw" style="background:${shade(f)}"></span>${Math.max(1, Math.round(max * f))}${f === 1 ? '+' : ''}</div>`).join('') + `</div>`;
+  const tools = `<div class="maptools"><button class="mz" data-z="1" aria-label="zoom in">+</button><button class="mz" data-z="-1" aria-label="zoom out">−</button><button class="mz" data-z="0" aria-label="reset">⌂</button></div>`;
+  const overlay = Object.keys(counts).length ? '' : '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;pointer-events:none;text-align:center">GeoIP not configured — run <span class="mono" style="margin:0 4px">ocelli geoip fetch</span></div>';
+  return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">${land}${clabels}${bubbles}</svg>${leg}${overlay}</div>`;
+}
+
+export function severityBadge(sev) { return `<span class="badge s-${esc(sev)}"><span class="d"></span>${esc(sev)}</span>`; }
