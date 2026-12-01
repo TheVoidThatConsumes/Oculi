@@ -105,6 +105,54 @@ def _cmd_geoip(args) -> int:
     return 2
 
 
+def _cmd_user(args) -> int:
+    """Manage dashboard users and persistent API tokens."""
+    import getpass
+    from pathlib import Path
+
+    from .auth import Auth
+    from .init import default_config_dir
+
+    users_file = Path(args.users_file) if args.users_file else default_config_dir() / "users.json"
+    auth = Auth(users_file)
+
+    if args.action == "add":
+        password = args.password or getpass.getpass("Password: ")
+        if not password:
+            print("a password is required", file=sys.stderr)
+            return 2
+        auth.add_user(args.username, password, args.role)
+        auth.save_users()
+        print(f"user {args.username!r} ({args.role}) added to {users_file}")
+        return 0
+
+    if args.action == "passwd":
+        password = args.password or getpass.getpass("New password: ")
+        if not password:
+            print("a password is required", file=sys.stderr)
+            return 2
+        auth.set_password(args.username, password)
+        print(f"password updated for {args.username!r}")
+        return 0
+
+    if args.action == "token":
+        token = auth.issue_token(args.username)
+        print(token)
+        return 0
+
+    if args.action == "list":
+        users = auth.list_users()
+        if not users:
+            print(f"no users in {users_file}")
+            return 0
+        for u in users:
+            print(f"{u['username']}\t{u['role']}\t{u['tokens']} token(s)")
+        return 0
+
+    print(f"unknown user action: {args.action}", file=sys.stderr)
+    return 2
+
+
 def _cmd_doctor(args) -> int:
     from .schema import validate_event, ValidationError
     import json
@@ -158,6 +206,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_up.add_argument("--agent-config", default=None)
     p_up.add_argument("--no-tls", action="store_true", help="plain HTTP localhost (no CA trust needed)")
     p_up.set_defaults(func=_cmd_up)
+
+    p_user = sub.add_parser("user", help="manage users and API tokens")
+    usub = p_user.add_subparsers(dest="action", required=True)
+    for action, help_text in (("add", "create a user"), ("passwd", "change a password"),
+                              ("token", "issue a persistent API token"), ("list", "list users")):
+        p = usub.add_parser(action, help=help_text)
+        p.add_argument("--users-file", default=None)
+        if action != "list":
+            p.add_argument("--username", required=True)
+        if action == "add":
+            p.add_argument("--password", default=None)
+            p.add_argument("--role", choices=["admin", "analyst", "viewer", "agent"],
+                           default="viewer")
+        if action == "passwd":
+            p.add_argument("--password", default=None)
+        p.set_defaults(func=_cmd_user)
 
     p_doctor = sub.add_parser("doctor", help="check schema + runtime health")
     p_doctor.set_defaults(func=_cmd_doctor)

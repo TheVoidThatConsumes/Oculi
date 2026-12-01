@@ -151,6 +151,16 @@ def to_alert(rule: dict, event: dict) -> dict:
     rid = str(rule.get("id") or rule.get("title") or "SIGMA")
     sig = zlib.crc32(rid.encode()) % 100000
     d = event.get("data") or {}
+    tags = [str(t) for t in (rule.get("tags") or [])]
+    meta = {"signature_severity": [sev.capitalize()], "sigma_rule": [rid]}
+    tids = [t.split("attack.", 1)[1].upper() for t in tags
+            if t.lower().startswith("attack.t")]
+    tactics = [t.split("attack.", 1)[1].lower() for t in tags
+               if t.lower().startswith("attack.") and not t.lower().startswith("attack.t")]
+    if tids:
+        meta["mitre_technique_id"] = tids
+    if tactics:
+        meta["mitre_tactic"] = tactics
     return {
         "event_type": "alert",
         "timestamp": event.get("timestamp"),
@@ -164,8 +174,8 @@ def to_alert(rule: dict, event: dict) -> dict:
                 "signature": rule.get("title", "Sigma rule"),
                 "category": "network-threat",
                 "severity": SEV_NUM.get(sev, 3),
-                "metadata": {"signature_severity": [sev.capitalize()], "sigma_rule": [rid]},
+                "metadata": meta,
             },
-            "sigma": {"rule": rid, "level": level},
+            "sigma": {"rule": rid, "level": level, "tags": tags},
         },
     }

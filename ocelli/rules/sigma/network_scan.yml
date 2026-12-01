@@ -1,5 +1,6 @@
 title: Network scan signature
 id: SIGMA-NET-SCAN
+tags: [attack.discovery, attack.t1046]
 level: medium
 description: A network-scanning signature fired.
 detection:

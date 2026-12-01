@@ -32,8 +32,10 @@ from .init import default_config_dir
 class Shipper:
     """Posts normalized events to the Ocelli server over TLS."""
 
-    def __init__(self, server_url: str, tls: dict | None = None):
+    def __init__(self, server_url: str, tls: dict | None = None,
+                 token: str | None = None):
         self.server_url = server_url.rstrip("/")
+        self.token = token
         self.ctx = ssl.create_default_context()
         tls = tls or {}
         if tls.get("ca"):
@@ -45,11 +47,10 @@ class Shipper:
         if not events:
             return True
         data = json.dumps(events).encode()
-        req = Request(
-            f"{self.server_url}/ingest",
-            data=data,
-            headers={"Content-Type": "application/json"},
-        )
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        req = Request(f"{self.server_url}/ingest", data=data, headers=headers)
         try:
             with urlopen(req, context=self.ctx, timeout=5) as resp:
                 return resp.status == 200
@@ -135,7 +136,8 @@ def _build_streams(c: dict, host: str) -> list[tuple[str, callable]]:
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
     host = cfg.get("host", socket.gethostname())
-    shipper = Shipper(cfg.get("server_url", "https://127.0.0.1:8443"), cfg.get("tls"))
+    shipper = Shipper(cfg.get("server_url", "https://127.0.0.1:8443"),
+                      cfg.get("tls"), cfg.get("auth_token"))
     c = cfg.get("collectors", {})
 
     streams = _build_streams(c, host)

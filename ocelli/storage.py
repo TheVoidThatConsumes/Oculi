@@ -6,6 +6,7 @@ indexed by event_type, source, host, and timestamp for fast dashboard queries.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
@@ -182,7 +183,7 @@ class Storage:
 
     def search(self, *, q=None, event_type=None, event_types=None, source=None, host=None,
                since=None, until=None, size=50, offset=0, sort="ts",
-               order="desc", aggs=None, interval=60):
+               order="desc", aggs=None, interval=60, filters=None):
         clauses, params = [], []
         if event_types:
             clauses.append("event_type IN (%s)" % ",".join("?" * len(event_types)))
@@ -194,6 +195,40 @@ class Storage:
         if since: clauses.append("ts>=?"); params.append(since)
         if until: clauses.append("ts<=?"); params.append(until)
         if q: clauses.append("LOWER(payload) LIKE ?"); params.append("%" + q.lower() + "%")
+        for f in (filters or []):
+            if not isinstance(f, dict):
+                continue
+            field = str(f.get("field") or "")
+            op = str(f.get("op") or "contains").lower()
+            # Allow only dot-path identifiers; this is what prevents SQL injection
+            # through the JSON path (values are always bound parameters).
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", field):
+                continue
+            col = self._field_sql(field)
+            val = f.get("value")
+            if op == "exists":
+                clauses.append(f"{col} IS NOT NULL" if f.get("value", True) else f"{col} IS NULL")
+            elif op in ("eq", "equals", "="):
+                clauses.append(f"{col} = ?"); params.append(val)
+            elif op in ("ne", "!=", "not"):
+                clauses.append(f"({col} IS NULL OR {col} != ?)"); params.append(val)
+            elif op in ("contains", "like"):
+                clauses.append(f"LOWER(CAST({col} AS TEXT)) LIKE ?")
+                params.append("%" + str(val).lower() + "%")
+            elif op in ("startswith", "prefix"):
+                clauses.append(f"LOWER(CAST({col} AS TEXT)) LIKE ?")
+                params.append(str(val).lower() + "%")
+            elif op in ("endswith", "suffix"):
+                clauses.append(f"LOWER(CAST({col} AS TEXT)) LIKE ?")
+                params.append("%" + str(val).lower())
+            elif op in ("gt", ">", "gte", ">=", "lt", "<", "lte", "<="):
+                try:
+                    num = float(val)
+                except (TypeError, ValueError):
+                    continue
+                sqlop = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<="}.get(op, op)
+                clauses.append(f"CAST({col} AS REAL) {sqlop} ?")
+                params.append(num)
 
         def where(extra=None):
             cl = clauses + ([extra] if extra else [])
@@ -256,6 +291,21 @@ class Storage:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def alert_events(self, limit: int = 200000) -> list[dict]:
+        """Return recent alert payloads (used by the MITRE ATT&CK view)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT payload FROM events WHERE event_type='alert' ORDER BY ts DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                out.append(json.loads(r["payload"]))
+            except json.JSONDecodeError:
+                continue
+        return out
 
     # ---- case / incident grouping (group related alerts) ----
     @staticmethod

@@ -96,7 +96,37 @@ class Auth:
     def session(self, token: str | None) -> dict[str, Any] | None:
         if not token:
             return None
-        return self._sessions.get(token)
+        s = self._sessions.get(token)
+        if s:
+            return s
+        # Persistent API tokens (agent ships, long-lived integrations).
+        for u in self._users.values():
+            if token in (u.get("tokens") or []):
+                return {
+                    "username": u["username"],
+                    "role": u.get("role", "viewer"),
+                    "created": 0.0,
+                    "persistent": True,
+                }
+        return None
+
+    def issue_token(self, username: str) -> str:
+        """Create and persist a non-expiring API token for ``username``."""
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        token = secrets.token_urlsafe(32)
+        u.setdefault("tokens", []).append(token)
+        self.save_users()
+        return token
+
+    def set_password(self, username: str, password: str) -> None:
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        digest, salt = hash_password(password)
+        u["hash"], u["salt"] = digest, salt
+        self.save_users()
 
     def authorized(self, token: str | None, action: str) -> bool:
         """If auth isn't enforced, allow. Otherwise check session + role."""
@@ -107,6 +137,13 @@ class Auth:
             return False
         actions = ROLE_ACTIONS.get(s.get("role", "viewer"), set())
         return "*" in actions or action in actions
+
+    def list_users(self) -> list[dict[str, Any]]:
+        return [
+            {"username": u["username"], "role": u.get("role", "viewer"),
+             "tokens": len(u.get("tokens") or [])}
+            for u in self._users.values()
+        ]
 
     def add_user(self, username: str, password: str, role: str = "viewer") -> None:
         if role not in ROLES:

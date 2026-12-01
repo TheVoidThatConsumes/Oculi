@@ -53,6 +53,23 @@ the Ocelli envelope, and POSTs it over TLS to `/ingest`. The server stores it
 in SQLite and serves the query API + dashboard from the same origin.
 
 
+### Users and auth
+
+Auth is **on as soon as a user exists** (or `auth.rbac: true`). Browser sessions
+use an HttpOnly cookie; agents and integrations use persistent Bearer tokens:
+
+```bash
+ocelli user add  --username admin --role admin     # prompts for a password
+ocelli user token --username agent                 # persistent token (role agent)
+ocelli user list
+ocelli user passwd --username admin
+```
+
+Put the agent token in `agent.json` as `"auth_token": "…"`. The dashboard shows
+a sign-in panel on the first 401; `Ctrl-C`/restart invalidates browser sessions,
+not persistent tokens.
+
+
 ### TLS model
 
 - **Web/read endpoints** — plain server-TLS (browser trusts the local CA).

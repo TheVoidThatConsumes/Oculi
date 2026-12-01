@@ -34,6 +34,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 from . import config
+from . import mitre
 from .schema import validate_event, ValidationError
 from .storage import Storage
 from .auth import Auth
@@ -98,13 +99,16 @@ class _Handler(BaseHTTPRequestHandler):
     alerting_cfg: dict | None = None
     alerting_dir: Path | None = None
     sigma_rules: list | None = None
+    mitre_map: list | None = None
 
     # ---- output helpers ----
-    def _json(self, code: int, obj: dict) -> None:
+    def _json(self, code: int, obj: dict, headers: dict | None = None) -> None:
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self._cors()
         self.end_headers()
         self.wfile.write(body)
@@ -143,7 +147,15 @@ class _Handler(BaseHTTPRequestHandler):
         h = self.headers.get("Authorization", "")
         if h.lower().startswith("bearer "):
             return h[7:].strip()
-        return None
+        # Browser session cookie (lets EventSource and window.open work).
+        cookie = self.headers.get("Cookie", "")
+        for part in cookie.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == "ocelli_session" and value:
+                return value
+        # Explicit query token (tools that cannot set headers).
+        qs = parse_qs(urlparse(self.path).query)
+        return qs.get("token", [None])[0] or None
 
     def _ok(self, action: str) -> bool:
         return self.auth.authorized(self._token(), action)
@@ -176,6 +188,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"status": "ok", "counts": self.storage.counts(),
                              "auth_enforced": self.auth.enforced})
             return
+        if path == "/auth/me":
+            if not self.auth.enforced:
+                self._json(200, {"username": "local", "role": "admin", "enforced": False})
+                return
+            session = self.auth.session(self._token())
+            if not session:
+                self._json(401, {"error": "unauthorized"})
+                return
+            self._json(200, {"username": session["username"], "role": session["role"],
+                             "enforced": True})
+            return
 
         if not self._ok("read"):
             self._json(401, {"error": "unauthorized"})
@@ -203,6 +226,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._serve_report()
         elif path == "/api/cases":
             self._json(200, {"cases": self.storage.cases()})
+        elif path == "/api/mitre":
+            self._json(200, mitre.aggregate(self.storage.alert_events(), self.mitre_map))
         elif path == "/api/fields":
             self._json(200, {"fields": self.storage.discover_fields()})
         elif path == "/api/objects":
@@ -246,6 +271,7 @@ class _Handler(BaseHTTPRequestHandler):
                 size=int(body.get("size", 50)), offset=int(body.get("offset", 0)),
                 sort=body.get("sort", "ts"), order=body.get("order", "desc"),
                 aggs=body.get("aggs"), interval=int(body.get("interval", 60)),
+                filters=body.get("filters"),
             )
             self._json(200, res)
             return
@@ -255,7 +281,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/auth/logout":
             self.auth.logout(self._token() or "")
-            self._json(200, {"status": "ok"})
+            self._json(200, {"status": "ok"},
+                       {"Set-Cookie": "ocelli_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
             return
 
         if path == "/ingest":
@@ -349,7 +376,13 @@ class _Handler(BaseHTTPRequestHandler):
         if not token:
             self._json(401, {"error": "invalid credentials"})
             return
-        self._json(200, {"token": token})
+        session = self.auth.session(token) or {}
+        self._json(
+            200,
+            {"token": token, "username": session.get("username"),
+             "role": session.get("role")},
+            {"Set-Cookie": f"ocelli_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400"},
+        )
 
     def _ingest(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
@@ -603,6 +636,7 @@ def run(config_path: str) -> None:
 
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
                              alerting_cfg, alerting_dir, sigma_rules)
+    handler.mitre_map = corr_cfg.get("mitre_map") or []
     server = ThreadingHTTPServer((host, port), handler)
 
     tls = cfg.get("tls", {})

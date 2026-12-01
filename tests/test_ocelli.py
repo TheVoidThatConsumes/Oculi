@@ -99,3 +99,68 @@ def test_every_kept_suricata_type_is_a_valid_envelope():
             "host": "sensor",
             "data": {"flow_id": 1},
         })
+
+
+def _ev(event_type, ts, data, host="h", source="test"):
+    return {"event_type": event_type, "timestamp": ts, "source": source, "host": host, "data": data}
+
+
+def test_search_structured_filters():
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            s.insert(_ev("flow", "2026-11-30T12:00:00Z", {"src_ip": "1.2.3.4", "dest_port": 443}))
+            s.insert(_ev("flow", "2026-11-30T12:01:00Z", {"src_ip": "5.6.7.8", "dest_port": 22}))
+            assert s.search(filters=[{"field": "data.src_ip", "op": "eq", "value": "1.2.3.4"}])["total"] == 1
+            assert s.search(filters=[{"field": "data.dest_port", "op": "gte", "value": "100"}])["total"] == 1
+            assert s.search(filters=[{"field": "data.dest_port", "op": "exists", "value": True}])["total"] == 2
+            # SQL-injection shaped field names are ignored, not executed
+            assert s.search(filters=[{"field": "data.x'; DROP TABLE events;--", "op": "eq", "value": 1}])["total"] == 2
+
+
+def test_mitre_aggregate_metadata_and_heuristics():
+    from ocelli import mitre
+
+    alerts = [
+        _ev("alert", "2026-11-30T12:00:00Z", {
+            "alert": {"signature": "custom", "metadata": {"mitre_technique_id": ["T1110"]}}
+        }),
+        _ev("alert", "2026-11-30T12:01:00Z", {"alert": {"signature": "ET SCAN Potential SSH Scan"}}),
+        _ev("alert", "2026-11-30T12:02:00Z", {"alert": {"signature": "totally unmatched"}}),
+    ]
+    out = mitre.aggregate(alerts)
+    assert out["total_alerts"] == 3
+    assert out["unmapped_alerts"] == 1
+    assert out["mapped_alerts"] == 2
+    ids = {t["id"]: t["count"] for t in out["techniques"]}
+    assert ids["T1110"] == 1
+    assert ids["T1046"] == 1
+
+
+def test_sigma_alert_carries_mitre_tags():
+    from ocelli import sigma
+
+    rule = {
+        "id": "SIGMA-X", "title": "x", "level": "high",
+        "tags": ["attack.credential_access", "attack.t1110"],
+        "detection": {"selection": {"event_type": "syslog"}, "condition": "selection"},
+    }
+    ev = _ev("syslog", "2026-11-30T12:00:00Z", {"message": "x"})
+    alert = sigma.to_alert(rule, ev)
+    assert alert["data"]["alert"]["metadata"]["mitre_technique_id"] == ["T1110"]
+    assert "attack.t1110" in alert["data"]["sigma"]["tags"]
+
+
+def test_auth_persistent_tokens_survive_reload(tmp_path):
+    from ocelli.auth import Auth
+
+    users = tmp_path / "users.json"
+    a = Auth(users)
+    a.add_user("agent", "pw", "agent")
+    token = a.issue_token("agent")
+    a.save_users()
+
+    b = Auth(users)
+    sess = b.session(token)
+    assert sess and sess["username"] == "agent" and sess["role"] == "agent"
+    assert b.authorized(token, "ingest")
+    assert not b.authorized(token, "read")
