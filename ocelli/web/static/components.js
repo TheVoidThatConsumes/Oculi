@@ -72,25 +72,30 @@ export function histBars(buckets) {
 
 function shade(t) { t = Math.max(0.14, Math.min(1, t)); const a = [214, 191, 87], b = [231, 102, 76]; const m = a.map((v, i) => Math.round(v + (b[i] - v) * t)); return `rgb(${m[0]},${m[1]},${m[2]})`; }
 
-export function worldMap(geo, counts) {
+export function worldMap(geo, src, dst) {
   const W = 760, H = 360, P = (lon, lat) => [((lon + 180) / 360) * W, ((90 - lat) / 180) * H];
-  const max = Math.max(1, ...Object.values(counts));
+  src = src || {}; dst = dst || {};
+  const maxS = Math.max(1, ...Object.values(src)), maxD = Math.max(1, ...Object.values(dst));
   const rings = (c) => (typeof c.g[0][0][0] === 'number') ? c.g : c.g.flat();
   let land = '';
   geo.forEach((c) => {
     let d = '';
     rings(c).forEach((ring) => { ring.forEach((pt, i) => { const [x, y] = P(pt[0], pt[1]); d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }); d += 'Z'; });
-    const fill = counts[c.iso] ? shade(counts[c.iso] / max) : '#2a2d35';
-    land += `<path d="${d}" fill="${fill}" stroke="#3a3f4b" stroke-width="0.4"><title>${esc(c.name)}${counts[c.iso] ? ' — ' + counts[c.iso] : ''}</title></path>`;
+    land += `<path d="${d}" fill="#232a38" stroke="#3b464f" stroke-width="0.5"/>`;
   });
   const conts = [['NORTH AMERICA', -100, 45], ['SOUTH AMERICA', -60, -15], ['EUROPE', 18, 52], ['AFRICA', 20, 3], ['ASIA', 95, 45], ['OCEANIA', 140, -25]];
-  const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#6b7280" font-size="9" font-weight="700" letter-spacing="1" text-anchor="middle">${t}</text>`; }).join('');
-  let bubbles = '';
-  geo.forEach((c) => { const n = counts[c.iso]; if (!n) return; const [x, y] = P(c.c[0], c.c[1]); const r = (2.5 + (n / max) * 9).toFixed(1); const col = shade(n / max); bubbles += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${col}" fill-opacity="0.72" stroke="${col}"><title>${esc(c.name)}: ${n}</title></circle>`; });
-  const leg = `<div class="maplegend"><div style="opacity:.7;margin-bottom:2px">alerts</div>` + [0.2, 0.5, 0.8, 1].map((f) => `<div class="lg"><span class="sw" style="background:${shade(f)}"></span>${Math.max(1, Math.round(max * f))}${f === 1 ? '+' : ''}</div>`).join('') + `</div>`;
-  const tools = `<div class="maptools"><button class="mz" data-z="1" aria-label="zoom in">+</button><button class="mz" data-z="-1" aria-label="zoom out">−</button><button class="mz" data-z="0" aria-label="reset">⌂</button></div>`;
-  const overlay = Object.keys(counts).length ? '' : '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;pointer-events:none;text-align:center">GeoIP not configured — run <span class="mono" style="margin:0 4px">ocelli geoip fetch</span></div>';
-  return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">${land}${clabels}${bubbles}</svg>${leg}${overlay}</div>`;
+  const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#a7b6cc" font-size="9" font-weight="700" letter-spacing="1" text-anchor="middle" pointer-events="none">${t}</text>`; }).join('');
+  let dbs = '';
+  geo.forEach((c) => { const n = dst[c.iso]; if (!n) return; const [x, y] = P(c.c[0], c.c[1]); const r = (3 + (n / maxD) * 10).toFixed(1);
+    dbs += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="var(--info)" fill-opacity="0.22" stroke="var(--info)" stroke-width="1.4"><title>${esc(c.name)} — destination ×${n}</title></circle>`; });
+  let sbs = '';
+  geo.forEach((c) => { const n = src[c.iso]; if (!n) return; const [x, y] = P(c.c[0], c.c[1]); const r = (2.5 + (n / maxS) * 9).toFixed(1); const col = shade(n / maxS);
+    sbs += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${col}" fill-opacity="0.8" stroke="${col}"><title>${esc(c.name)} — source ×${n}</title></circle>`; });
+  const has = Object.keys(src).length || Object.keys(dst).length;
+  const legend = `<div class="maplegend"><div class="lg"><span class="sw" style="background:var(--v9)"></span>source</div><div class="lg"><span class="sw" style="border:1.4px solid var(--info);background:transparent"></span>destination</div></div>`;
+  const tools = `<div class="maptools"><button class="mz" data-z="1" title="Zoom in">+</button><button class="mz" data-z="-1" title="Zoom out">−</button><button class="mz" data-z="0" title="Reset">⌂</button></div>`;
+  const overlay = has ? '' : '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;pointer-events:none;text-align:center">GeoIP not configured — run <span class="mono" style="margin:0 4px">ocelli geoip fetch</span></div>';
+  return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="cursor:grab">${land}${clabels}${dbs}${sbs}</svg>${legend}${overlay}</div>`;
 }
 
 export function severityBadge(sev) { return `<span class="badge s-${esc(sev)}"><span class="d"></span>${esc(sev)}</span>`; }

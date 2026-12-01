@@ -6,7 +6,7 @@ import { renderSiem } from './views/siem.js';
 import { renderSupply } from './views/supply.js';
 
 const $ = (s) => document.querySelector(s);
-let mapScale = 1, reloadTimer = null;
+let mapView = { s: 1, cx: 380, cy: 180 }, reloadTimer = null;
 
 const s = () => store.state;
 const secFilter = (sec) => sec === 'alerts' ? ['alert'] : (sec === 'network' ? ['flow', 'dns', 'http', 'tls', 'ssh'] : null);
@@ -31,6 +31,7 @@ function query() {
     { name: 'src_card', type: 'cardinality', field: 'data.src_ip' },
     { name: 'hosts_card', type: 'cardinality', field: 'host' },
     { name: 'countries', type: 'terms', field: 'data.geoip.src_ip.iso', size: 60 },
+    { name: 'countries_dst', type: 'terms', field: 'data.geoip.dest_ip.iso', size: 60 },
   ];
   return q;
 }
@@ -48,9 +49,34 @@ function render() {
   $('#live').className = 'live' + (s().error ? ' bad' : '');
   const app = $('#app');
   app.innerHTML = s().view === 'siem' ? renderSiem(s(), s().data, s().geo) : renderSupply(s());
-  const sv = document.getElementById('mapsvg'); if (sv && mapScale !== 1) sv.style.transform = 'scale(' + mapScale + ')';
+  applyMap(); wireMap();
 }
 
+function applyMap() {
+  const svg = document.getElementById('mapsvg'); if (!svg) return;
+  const W = 760, H = 360, s = mapView.s, vw = W / s, vh = H / s;
+  mapView.cx = Math.max(vw / 2, Math.min(W - vw / 2, mapView.cx));
+  mapView.cy = Math.max(vh / 2, Math.min(H - vh / 2, mapView.cy));
+  svg.setAttribute('viewBox', `${(mapView.cx - vw / 2).toFixed(1)} ${(mapView.cy - vh / 2).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+}
+function wireMap() {
+  const svg = document.getElementById('mapsvg'); if (!svg || svg._wired) return; svg._wired = true;
+  svg.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = svg.getBoundingClientRect(), W = 760, H = 360;
+    const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+    const s0 = mapView.s, vw0 = W / s0, vh0 = H / s0;
+    const bx = (mapView.cx - vw0 / 2) + fx * vw0, by = (mapView.cy - vh0 / 2) + fy * vh0;
+    const ns = Math.max(1, Math.min(8, s0 * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+    const nvw = W / ns, nvh = H / ns;
+    mapView.s = ns; mapView.cx = bx - fx * nvw + nvw / 2; mapView.cy = by - fy * nvh + nvh / 2; applyMap();
+  }, { passive: false });
+  let drag = null;
+  svg.addEventListener('mousedown', (e) => { drag = { x: e.clientX, y: e.clientY, cx: mapView.cx, cy: mapView.cy }; svg.style.cursor = 'grabbing'; });
+  window.addEventListener('mousemove', (e) => { if (!drag) return; const r = svg.getBoundingClientRect(); const W = 760, H = 360, s = mapView.s;
+    mapView.cx = drag.cx - (e.clientX - drag.x) * (W / s) / r.width; mapView.cy = drag.cy - (e.clientY - drag.y) * (H / s) / r.height; applyMap(); });
+  window.addEventListener('mouseup', () => { drag = null; svg.style.cursor = 'grab'; });
+}
 function scheduleReload() { if (reloadTimer) return; reloadTimer = setTimeout(() => { reloadTimer = null; if (s().view === 'siem') load(); }, 800); }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
@@ -60,7 +86,7 @@ function onClick(e) {
   const pill = e.target.closest('.pill[data-type]'); if (pill) { store.set({ eventType: s().eventType === pill.dataset.type ? '' : pill.dataset.type, page: 0 }); load(); return; }
   const pg = e.target.closest('.pg[data-pg]'); if (pg) { store.set({ page: Math.max(0, s().page + parseInt(pg.dataset.pg)) }); load(); return; }
   const th = e.target.closest('th[data-k]'); if (th) { const k = th.dataset.k; store.set({ sort: s().sort.key === k ? { key: k, dir: -s().sort.dir } : { key: k, dir: 1 }, page: 0 }); load(); return; }
-  const mz = e.target.closest('.mz[data-z]'); if (mz) { const z = parseInt(mz.dataset.z); mapScale = z === 0 ? 1 : Math.min(4, Math.max(1, mapScale + z * 0.4)); const sv = document.getElementById('mapsvg'); if (sv) sv.style.transform = 'scale(' + mapScale + ')'; return; }
+  const mz = e.target.closest('.mz[data-z]'); if (mz) { const z = parseInt(mz.dataset.z); mapView.s = z === 0 ? 1 : Math.max(1, Math.min(8, mapView.s * (z > 0 ? 1.4 : 1 / 1.4))); if (z === 0) { mapView.cx = 380; mapView.cy = 180; } applyMap(); return; }
 }
 
 function norm(o) { return Array.isArray(o) ? { findings: o } : o; }
