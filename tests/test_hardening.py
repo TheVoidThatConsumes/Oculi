@@ -638,6 +638,22 @@ def test_browser_policy_installers_are_idempotent(tmp_path: Path):
     assert base64.b64decode(data["CACertificates"][0])
 
 
+def test_system_trust_layout_is_complete(tmp_path: Path, monkeypatch):
+    from ocelli import trust
+
+    cfg_dir = tmp_path / "cfg"
+    init.init("server", config_dir=cfg_dir, out=tmp_path / "server.json")
+    monkeypatch.setattr(trust.os, "geteuid", lambda: 0)
+    root = tmp_path / "root"
+    updated = trust.install_system(cfg_dir / "ca.crt", root=root,
+                                   update_store=False)
+    assert (root / "usr/local/share/ca-certificates/ocelli.crt").is_file()
+    ff = root / "etc/firefox/policies/policies.json"
+    chrome = root / "etc/opt/chrome/policies/managed/ocelli.json"
+    assert ff.is_file() and chrome.is_file()
+    assert str(root / "usr/local/share/ca-certificates/ocelli.crt") in updated
+
+
 def test_ca_pin_rejects_substitution(tmp_path: Path):
     from ocelli.trust import verify_pin
 
