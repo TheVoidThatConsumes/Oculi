@@ -71,6 +71,23 @@ export async function cases(windowSeconds = 86400) {
   } catch (_) { return []; }
 }
 
+export async function caseDetail(id) {
+  try {
+    const r = await req('/api/cases/' + encodeURIComponent(id));
+    return r.ok ? await r.json() : null;
+  } catch (_) { return null; }
+}
+
+export async function caseComment(id, body) {
+  try {
+    const r = await req('/api/cases/' + encodeURIComponent(id) + '/comments', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body }),
+    });
+    return r.ok ? await r.json() : null;
+  } catch (_) { return null; }
+}
+
 export async function reports() {
   try { const r = await req('/api/reports'); return r.ok ? (await r.json()).reports : []; }
   catch (_) { return []; }

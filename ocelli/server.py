@@ -459,6 +459,16 @@ class _Handler(BaseHTTPRequestHandler):
             window = max(0, min(window, 30 * 86400))
             self._json(200, {"window_seconds": window,
                              "cases": self.storage.cases(window_seconds=window)})
+        elif path.startswith("/api/cases/"):
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            case_id = path[len("/api/cases/"):][:64]
+            if not case_id or "/" in case_id:
+                self._json(404, {"error": "not found"}); return
+            self._json(200, {
+                "case": self.storage.get_case_state(case_id),
+                "comments": self.storage.case_comments(case_id),
+            })
         elif path == "/api/mitre":
             self._json(200, mitre.aggregate(self.storage.alert_events(), self.mitre_map))
         elif path == "/api/status":
@@ -586,6 +596,27 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._ingest()
             return
+
+        if path.startswith("/api/cases/") and path.endswith("/comments"):
+            if not self._ok("alert_ack"):
+                self._json(401, {"error": "unauthorized"}); return
+            case_id = path[len("/api/cases/"):-len("/comments")][:64]
+            if not case_id or "/" in case_id:
+                self._json(404, {"error": "not found"}); return
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            try:
+                comment = self.storage.add_case_comment(
+                    case_id, self._actor(), (body or {}).get("body", "")
+                )
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._audit("case_comment", target=case_id,
+                        detail={"comment_id": comment["id"]})
+            self._json(200, comment); return
 
         if path.startswith("/api/cases/"):
             if not self._ok("alert_ack"):

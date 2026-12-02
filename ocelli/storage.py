@@ -137,6 +137,21 @@ class Storage:
         )
         self._conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS case_comments (
+                id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                case_id TEXT NOT NULL,
+                ts      TEXT NOT NULL DEFAULT (datetime('now')),
+                actor   TEXT NOT NULL,
+                body    TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_case_comments_case "
+            "ON case_comments(case_id, id)"
+        )
+        self._conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS meta (
                 key   TEXT PRIMARY KEY,
                 value TEXT
@@ -1074,6 +1089,46 @@ class Storage:
             )
             self._conn.commit()
         return {"id": case_id, **cur}
+
+    def get_case_state(self, case_id: str) -> dict:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT status, assignee, note, updated FROM case_state WHERE id=?",
+                (case_id,),
+            ).fetchone()
+        return {
+            "id": case_id,
+            "status": row["status"] if row else "open",
+            "assignee": row["assignee"] if row else None,
+            "note": row["note"] if row else None,
+            "updated": row["updated"] if row else None,
+        }
+
+    def add_case_comment(self, case_id: str, actor: str, body: str) -> dict:
+        body = str(body or "").strip()
+        if not body:
+            raise ValueError("comment body must not be empty")
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO case_comments (case_id, actor, body) VALUES (?,?,?)",
+                (str(case_id)[:64], str(actor)[:200], body[:10_000]),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT id, case_id, ts, actor, body FROM case_comments WHERE id=?",
+                (cur.lastrowid,),
+            ).fetchone()
+        return dict(row)
+
+    def case_comments(self, case_id: str, limit: int = 200) -> list[dict]:
+        limit = max(1, min(int(limit), 500))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, case_id, ts, actor, body FROM case_comments "
+                "WHERE case_id=? ORDER BY id ASC LIMIT ?",
+                (str(case_id)[:64], limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     @staticmethod
     def _sev(a: dict) -> str:

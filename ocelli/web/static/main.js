@@ -426,8 +426,47 @@ function openCase(g) {
     <label class="cfnote">Note<textarea id="caseNote" class="search" rows="3">${esc(g.note || '')}</textarea></label>
     <div class="cfactions"><button class="btn pri" id="caseSave">Save</button><span id="caseMsg" class="loginerr"></span></div>
     <div class="cftl">${esc(members)}</div>
+    <div class="cfnote"><b>Comments</b><div id="caseComments">loading…</div></div>
+    <label class="cfnote">Comment<textarea id="caseComment" class="search" rows="2" placeholder="Investigation note"></textarea></label>
+    <div class="cfactions"><button class="btn" id="caseCommentAdd">Add comment</button><span id="caseCommentMsg" class="loginerr"></span></div>
   </div>`;
   f.hidden = false;
+  (async () => {
+    const detail = await api.caseDetail(g.id);
+    const box = document.getElementById('caseComments');
+    if (!box) return;
+    box.textContent = '';
+    const rows = (detail && detail.comments) || [];
+    if (!rows.length) { box.textContent = 'No comments yet.'; return; }
+    const list = document.createElement('div');
+    rows.forEach((c) => {
+      const row = document.createElement('div');
+      row.className = 'dim';
+      row.style.whiteSpace = 'pre-wrap';
+      row.textContent = `${c.ts || ''} ${c.actor || ''}: ${c.body || ''}`;
+      list.appendChild(row);
+    });
+    box.appendChild(list);
+  })();
+  document.getElementById('caseCommentAdd').addEventListener('click', async () => {
+    const input = document.getElementById('caseComment');
+    const msg = document.getElementById('caseCommentMsg');
+    const text = (input.value || '').trim();
+    if (!text) return;
+    const saved = await api.caseComment(g.id, text);
+    if (saved) {
+      input.value = '';
+      const box = document.getElementById('caseComments');
+      if (box) {
+        if (box.textContent === 'No comments yet.') box.textContent = '';
+        const row = document.createElement('div');
+        row.className = 'dim';
+        row.style.whiteSpace = 'pre-wrap';
+        row.textContent = `${saved.ts || ''} ${saved.actor || ''}: ${saved.body || ''}`;
+        box.appendChild(row);
+      }
+    } else if (msg) msg.textContent = 'Not permitted or failed';
+  });
   document.getElementById('caseSave').addEventListener('click', async () => {
     const payload = {
       status: document.getElementById('caseStatus').value,
