@@ -19,7 +19,7 @@ from ocelli import agent, collectors, config, init
 from ocelli.auth import Auth, TokenBucketLimiter
 from ocelli.contracts import validate_event_contract
 from ocelli.schema import ValidationError
-from ocelli.storage import Storage
+from ocelli.storage import MAX_ATTACHMENT_BYTES, Storage
 
 
 def _event(**overrides):
@@ -1105,6 +1105,28 @@ def test_merge_cases_moves_history_and_closes_source(tmp_path: Path):
     assert "Merged into target" in source["note"]
     with pytest.raises(ValueError):
         s.merge_cases("target", "target")
+
+
+def test_case_attachments_are_bounded_and_move_on_merge(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    attachment = s.add_case_attachment(
+        "case-a", "alice", "../evil.txt", b"hello", "sample")
+    assert attachment["filename"] == "evil.txt"
+    assert attachment["size"] == 5
+    assert attachment["sha256"]
+    assert s.case_attachments("case-a")[0]["filename"] == "evil.txt"
+    assert s.get_case_attachment("case-a", attachment["id"])["data"] == b"hello"
+    assert s.get_case_attachment("case-b", attachment["id"]) is None
+    with pytest.raises(ValueError):
+        s.add_case_attachment("case-a", "alice", "empty", b"")
+    with pytest.raises(ValueError):
+        s.add_case_attachment("case-a", "alice", "big",
+                              b"x" * (MAX_ATTACHMENT_BYTES + 1))
+
+    merged = s.merge_cases("case-b", "case-a")
+    assert merged["attachments"] == 1
+    assert s.case_attachments("case-b")[0]["id"] == attachment["id"]
+    assert s.case_attachments("case-a") == []
 
 
 def test_case_timeline_returns_host_events_in_order(tmp_path: Path):

@@ -88,6 +88,21 @@ export async function caseComment(id, body) {
   } catch (_) { return null; }
 }
 
+export function caseAttachmentUrl(id, attachmentId) {
+  return base + '/api/cases/' + encodeURIComponent(id) + '/attachments/' +
+    encodeURIComponent(attachmentId);
+}
+
+export async function caseAttachmentUpload(id, filename, contentB64, note) {
+  try {
+    const r = await req('/api/cases/' + encodeURIComponent(id) + '/attachments', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename, content_b64: contentB64, note }),
+    });
+    return r.ok ? await r.json() : null;
+  } catch (_) { return null; }
+}
+
 export async function caseTimeline(id, limit = 200) {
   try {
     const r = await req('/api/cases/' + encodeURIComponent(id) +

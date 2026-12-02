@@ -420,6 +420,26 @@ function openCase(g) {
   const opt = (v) => `<option value="${v}"${(g.status || 'open') === v ? ' selected' : ''}>${v}</option>`;
   const others = (s().cases || []).filter((c) => c.id !== g.id && c.status !== 'closed');
   const mergeOptions = others.map((c) => `<option value="${esc(c.id)}">${esc(c.title)} · ${esc(c.host)} (${esc(c.id)})</option>`).join('');
+  const renderAttachments = (rows) => {
+    const box = document.getElementById('caseAttachments');
+    if (!box) return;
+    box.textContent = '';
+    if (!rows.length) { box.textContent = 'No attachments yet.'; return; }
+    const list = document.createElement('div');
+    rows.forEach((a) => {
+      const row = document.createElement('div');
+      row.className = 'dim';
+      const link = document.createElement('a');
+      link.href = api.caseAttachmentUrl(g.id, a.id);
+      link.download = a.filename || 'attachment';
+      link.textContent = a.filename || 'attachment';
+      row.appendChild(link);
+      row.appendChild(document.createTextNode(
+        ` (${a.size || 0} bytes)${a.note ? ' — ' + a.note : ''}`));
+      list.appendChild(row);
+    });
+    box.appendChild(list);
+  };
   body.innerHTML = `<div class="caseform">
     <div class="cfrow">
       <label>Status<select id="caseStatus" class="sel">${opt('open')}${opt('ack')}${opt('closed')}</select></label>
@@ -438,6 +458,9 @@ function openCase(g) {
       <label>Value<input id="caseEvidenceValue" class="search" placeholder="URL, hash, path or note"></label>
     </div>
     <div class="cfactions"><button class="btn" id="caseEvidenceAdd">Add evidence</button><span id="caseEvidenceMsg" class="loginerr"></span></div>
+    <div class="cfnote"><b>Attachments</b><div id="caseAttachments">loading…</div></div>
+    <div class="cfrow"><label>File<input type="file" id="caseAttachmentFile" class="sel"></label></div>
+    <div class="cfactions"><button class="btn" id="caseAttachmentAdd">Upload attachment</button><span id="caseAttachmentMsg" class="loginerr"></span></div>
     <div class="cfnote"><b>Host timeline</b><div id="caseTimeline">loading…</div></div>
     ${others.length ? `<div class="cfrow"><label>Merge into<select id="caseMergeTarget" class="sel">${mergeOptions}</select></label></div>
     <div class="cfactions"><button class="btn" id="caseMerge">Merge this case</button><span id="caseMergeMsg" class="loginerr"></span></div>` : ''}
@@ -461,6 +484,7 @@ function openCase(g) {
       });
       box.appendChild(list);
     }
+    renderAttachments((detail && detail.attachments) || []);
     const evbox = document.getElementById('caseEvidence');
     if (!evbox) return;
     evbox.textContent = '';
@@ -546,6 +570,32 @@ function openCase(g) {
         box.appendChild(row);
       }
     } else if (msg) msg.textContent = 'Not permitted or failed';
+  });
+  const attachBtn = document.getElementById('caseAttachmentAdd');
+  if (attachBtn) attachBtn.addEventListener('click', () => {
+    const input = document.getElementById('caseAttachmentFile');
+    const msg = document.getElementById('caseAttachmentMsg');
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      if (msg) msg.textContent = 'Too large (8 MiB max)';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const b64 = String(reader.result || '').split(',', 2)[1] || '';
+      const saved = await api.caseAttachmentUpload(g.id, file.name, b64);
+      if (saved) {
+        input.value = '';
+        if (msg) msg.textContent = '';
+        const detail = await api.caseDetail(g.id);
+        renderAttachments((detail && detail.attachments) || []);
+      } else if (msg) {
+        msg.textContent = 'Upload failed or not permitted';
+      }
+    };
+    reader.onerror = () => { if (msg) msg.textContent = 'Could not read file'; };
+    reader.readAsDataURL(file);
   });
   const mergeBtn = document.getElementById('caseMerge');
   if (mergeBtn) mergeBtn.addEventListener('click', async () => {

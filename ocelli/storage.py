@@ -5,6 +5,7 @@ indexed by event_type, source, host, and timestamp for fast dashboard queries.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -20,6 +21,10 @@ from typing import Any, Iterator
 # identifiers are accepted.  Values are always bound parameters.
 _FIELD_RE = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
 _TOP_LEVEL_FIELDS = {"event_type", "source", "host", "ts"}
+
+# Case attachments are stored as SQLite BLOBs so `ocelli backup` includes
+# them.  Keep the cap low enough for the local single-node model.
+MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 
 # Some collectors are intentionally low-frequency.  A 15-minute heartbeat
 # threshold is right for Wyrm health but would make daily inventory look dead.
@@ -169,6 +174,25 @@ class Storage:
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_case_evidence_case "
             "ON case_evidence(case_id, id)"
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS case_attachments (
+                id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                case_id  TEXT NOT NULL,
+                ts       TEXT NOT NULL DEFAULT (datetime('now')),
+                actor    TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                sha256   TEXT NOT NULL,
+                size     INTEGER NOT NULL,
+                note     TEXT,
+                data     BLOB NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_case_attachments_case "
+            "ON case_attachments(case_id, id)"
         )
         for column in ("due", "title", "host"):
             try:
@@ -1212,6 +1236,60 @@ class Storage:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def add_case_attachment(self, case_id: str, actor: str, filename: str,
+                            data: bytes, note: str | None = None) -> dict:
+        case_id = str(case_id or "").strip()[:64]
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", case_id):
+            raise ValueError("invalid case id")
+        filename = str(filename or "").strip()
+        filename = "".join(
+            ch for ch in Path(filename).name
+            if ch >= " " and ch != "\x7f"
+        )[:200].strip()
+        if filename in ("", ".", ".."):
+            filename = "attachment"
+        if not isinstance(data, (bytes, bytearray)):
+            raise ValueError("attachment data must be bytes")
+        data = bytes(data)
+        if not data:
+            raise ValueError("attachment must not be empty")
+        if len(data) > MAX_ATTACHMENT_BYTES:
+            raise ValueError(f"attachment exceeds {MAX_ATTACHMENT_BYTES} bytes")
+        digest = hashlib.sha256(data).hexdigest()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO case_attachments "
+                "(case_id, actor, filename, sha256, size, note, data) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (case_id, str(actor)[:200], filename, digest, len(data),
+                 (str(note)[:5000] if note else None), data),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT id, case_id, ts, actor, filename, sha256, size, note "
+                "FROM case_attachments WHERE id=?", (cur.lastrowid,),
+            ).fetchone()
+        return dict(row)
+
+    def case_attachments(self, case_id: str, limit: int = 200) -> list[dict]:
+        limit = max(1, min(int(limit), 500))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, case_id, ts, actor, filename, sha256, size, note "
+                "FROM case_attachments WHERE case_id=? ORDER BY id ASC LIMIT ?",
+                (str(case_id)[:64], limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_case_attachment(self, case_id: str, attachment_id: int) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, case_id, ts, actor, filename, sha256, size, note, data "
+                "FROM case_attachments WHERE id=? AND case_id=?",
+                (int(attachment_id), str(case_id)[:64]),
+            ).fetchone()
+        return dict(row) if row else None
+
     def merge_cases(self, target: str, source: str) -> dict:
         """Move comments/evidence from source into target and close source."""
         target = str(target or "").strip()[:64]
@@ -1277,6 +1355,10 @@ class Storage:
                 "UPDATE case_evidence SET case_id=? WHERE case_id=?",
                 (target, source),
             ).rowcount
+            attachments = self._conn.execute(
+                "UPDATE case_attachments SET case_id=? WHERE case_id=?",
+                (target, source),
+            ).rowcount
             self._conn.commit()
         merged = self.get_case_state(target)
         return {
@@ -1284,6 +1366,7 @@ class Storage:
             "source": source,
             "comments": max(0, int(comments)),
             "evidence": max(0, int(evidence)),
+            "attachments": max(0, int(attachments)),
             "case": merged,
         }
 

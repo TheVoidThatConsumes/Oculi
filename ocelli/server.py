@@ -23,6 +23,8 @@ events. Offline GeoIP enrichment is applied when `geoip2` + a local MMDB exist.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import queue
@@ -32,7 +34,7 @@ import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote
 
 from . import config
 from . import mitre
@@ -40,7 +42,7 @@ from . import sbom
 from .init import secure_tls_permissions
 from .schema import validate_event, ValidationError
 from .contracts import validate_event_contract
-from .storage import Storage
+from .storage import Storage, MAX_ATTACHMENT_BYTES
 from .auth import Auth, RateLimiter, TokenBucketLimiter
 from .correlate import Correlator
 from .enrich import enrich
@@ -205,6 +207,19 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._security_headers()
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _bytes(self, code: int, body: bytes, content_type: str,
+               headers: dict | None = None) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self._security_headers()
@@ -475,6 +490,35 @@ class _Handler(BaseHTTPRequestHandler):
             if timeline is None:
                 self._json(404, {"error": "case host not found"}); return
             self._json(200, timeline)
+        elif path.startswith("/api/cases/") and "/attachments" in path:
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            rest = path[len("/api/cases/"):]
+            if rest.endswith("/attachments"):
+                case_id = rest[:-len("/attachments")][:64]
+                if not case_id or "/" in case_id:
+                    self._json(404, {"error": "not found"}); return
+                self._json(200, {"attachments":
+                                 self.storage.case_attachments(case_id)})
+            elif "/attachments/" in rest:
+                case_id, raw_id = rest.split("/attachments/", 1)
+                case_id = case_id[:64]
+                try:
+                    attachment_id = int(raw_id)
+                except ValueError:
+                    self._json(400, {"error": "bad attachment id"}); return
+                attachment = self.storage.get_case_attachment(
+                    case_id, attachment_id)
+                if attachment is None:
+                    self._json(404, {"error": "attachment not found"}); return
+                name = quote(str(attachment["filename"]), safe="")
+                self._bytes(
+                    200, attachment["data"], "application/octet-stream",
+                    {"Content-Disposition":
+                     f"attachment; filename=\"attachment\"; filename*=UTF-8''{name}"},
+                )
+            else:
+                self._json(404, {"error": "not found"})
         elif path.startswith("/api/cases/") and path.endswith("/export"):
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -486,6 +530,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "case": self.storage.get_case_state(case_id),
                 "comments": self.storage.case_comments(case_id),
                 "evidence": self.storage.case_evidence(case_id),
+                "attachments": self.storage.case_attachments(case_id),
             })
         elif path.startswith("/api/cases/"):
             if not self._ok("read"):
@@ -497,6 +542,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "case": self.storage.get_case_state(case_id),
                 "comments": self.storage.case_comments(case_id),
                 "evidence": self.storage.case_evidence(case_id),
+                "attachments": self.storage.case_attachments(case_id),
             })
         elif path == "/api/mitre":
             self._json(200, mitre.aggregate(self.storage.alert_events(), self.mitre_map))
@@ -626,6 +672,40 @@ class _Handler(BaseHTTPRequestHandler):
             self._ingest()
             return
 
+        if path.startswith("/api/cases/") and path.endswith("/attachments"):
+            if not self._ok("alert_ack"):
+                self._json(401, {"error": "unauthorized"}); return
+            case_id = path[len("/api/cases/"):-len("/attachments")][:64]
+            if not case_id or "/" in case_id:
+                self._json(404, {"error": "not found"}); return
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            if not isinstance(body, dict):
+                self._json(400, {"error": "invalid JSON"}); return
+            raw = body.get("content_b64")
+            if not isinstance(raw, str):
+                self._json(400, {"error": "content_b64 is required"}); return
+            try:
+                data = base64.b64decode(raw, validate=True)
+            except (binascii.Error, ValueError):
+                self._json(400, {"error": "invalid base64 content"}); return
+            if len(data) > MAX_ATTACHMENT_BYTES:
+                self._json(413, {"error": "attachment too large"}); return
+            try:
+                attachment = self.storage.add_case_attachment(
+                    case_id, self._actor(), body.get("filename", ""), data,
+                    body.get("note"))
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._audit("case_attachment", target=case_id,
+                        detail={"attachment_id": attachment["id"],
+                                "size": attachment["size"],
+                                "sha256": attachment["sha256"]})
+            self._json(200, attachment); return
+
         if path.startswith("/api/cases/") and path.endswith("/merge"):
             if not self._ok("alert_ack"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -645,7 +725,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._audit("case_merge", target=target,
                         detail={"source": merged["source"],
                                 "comments": merged["comments"],
-                                "evidence": merged["evidence"]})
+                                "evidence": merged["evidence"],
+                                "attachments": merged["attachments"]})
             self._json(200, merged); return
 
         if path.startswith("/api/cases/") and path.endswith("/evidence"):

@@ -1,6 +1,7 @@
 """Small HTTP integration tests for the security-sensitive routes."""
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import urllib.error
@@ -252,3 +253,24 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     timeline = json.loads(body)
     assert status == 200 and timeline["host"] == "h"
     assert timeline["events"] and timeline["events"][0]["host"] == "h"
+
+    payload = {"filename": "../evidence.txt",
+               "content_b64": base64.b64encode(b"hello evidence").decode()}
+    assert request(base, "/api/cases/case-2/attachments", "POST",
+                   payload, viewer)[0] == 401
+    status, body, _ = request(base, "/api/cases/case-2/attachments", "POST",
+                              payload, admin)
+    attachment = json.loads(body)
+    assert status == 200 and attachment["filename"] == "evidence.txt"
+    assert attachment["size"] == 14
+    status, body, _ = request(base, "/api/cases/case-2", token=viewer)
+    assert status == 200
+    assert json.loads(body)["attachments"][0]["id"] == attachment["id"]
+    status, body, headers = request(
+        base, f"/api/cases/case-2/attachments/{attachment['id']}", token=viewer)
+    assert status == 200 and body == "hello evidence"
+    assert headers.get("Content-Disposition", "").startswith("attachment;")
+    assert headers.get("X-Content-Type-Options") == "nosniff"
+    assert request(base, "/api/cases/case-2/attachments/1")[0] == 401
+    assert request(base, "/api/cases/case-2/attachments", "POST",
+                   {"filename": "x", "content_b64": "!!!"}, admin)[0] == 400
