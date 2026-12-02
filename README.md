@@ -279,6 +279,11 @@ Ocelli module.
 
 
 
+## Audit notes
+
+The 2026-12-02 audit, the fixed findings, the 69-product comparison set, and
+the honest remaining gaps are in [`docs/AUDIT.md`](docs/AUDIT.md).
+
 ## License
 
 GPL-3.0-or-later.
