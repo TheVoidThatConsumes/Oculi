@@ -316,6 +316,60 @@ def _cmd_doctor(args) -> int:
                         print("auth bind: FAILED — non-loopback listen without auth")
                         failed = True
 
+            # Browser trust is separate from the TLS files: after a CA
+            # rotation, NSS can still hold an older "Ocelli Local CA" and
+            # report SEC_ERROR_BAD_SIGNATURE. Warn without failing when no
+            # browser store is present.
+            ca = tls.get("ca")
+            if ca and Path(ca).exists():
+                try:
+                    from cryptography import x509 as _x509
+                    from cryptography.hazmat.primitives import hashes as _hashes
+                    import shutil as _shutil
+                    import subprocess as _subprocess
+                    _cert = _x509.load_pem_x509_certificate(Path(ca).read_bytes())
+                    _fp = _cert.fingerprint(_hashes.SHA256()).hex().upper()
+                except Exception:
+                    _fp = None
+                if _fp and _shutil.which("certutil"):
+                    db_dirs = []
+                    pki = Path.home() / ".pki" / "nssdb"
+                    if (pki / "cert9.db").exists():
+                        db_dirs.append(pki)
+                    db_dirs.extend(p.parent for p in
+                                   (Path.home() / ".mozilla" / "firefox").glob(
+                                       "*/cert9.db"))
+                    stale = []
+                    checked = 0
+                    for db_dir in db_dirs:
+                        try:
+                            out = _subprocess.run(
+                                ["certutil", "-L", "-d", f"sql:{db_dir}",
+                                 "-n", "Ocelli Local CA", "-a"],
+                                capture_output=True, text=True, timeout=5,
+                            )
+                        except (OSError, _subprocess.SubprocessError):
+                            continue
+                        checked += 1
+                        if out.returncode != 0:
+                            stale.append(str(db_dir))
+                            continue
+                        try:
+                            got = _x509.load_pem_x509_certificate(
+                                out.stdout.encode()
+                            ).fingerprint(_hashes.SHA256()).hex().upper()
+                        except Exception:
+                            stale.append(str(db_dir))
+                            continue
+                        if got != _fp:
+                            stale.append(str(db_dir))
+                    if stale:
+                        print("tls trust: WARNING — Firefox/NSS trusts a "
+                              "stale or different Ocelli CA in: "
+                              + ", ".join(stale))
+                    elif checked:
+                        print(f"tls trust: ok ({checked} NSS store(s))")
+
             web = resolve_web_dir(cfg)
             if (web / "dashboard.html").is_file():
                 print(f"web: ok ({web})")

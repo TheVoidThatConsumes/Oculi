@@ -155,12 +155,34 @@ loginctl enable-linger "$USER"        # already done on most desktops
 
 ### TLS trust
 
-TLS is on by default (`ca.crt` / `server.crt` / `server.key`). To avoid a
-browser warning, add the CA to your user trust store once:
+TLS is on by default (`ca.crt` / `server.crt` / `server.key`). The CA is
+private to this installation, so the browser must trust **the current CA**.
+Adding a CA under the same nickname does not replace an older one; delete the
+old entry first. Firefox must be fully quit and reopened to reload NSS trust.
 
 ```bash
-certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n "Ocelli Local CA" -i ~/.config/ocelli/ca.crt
+# Check the CA you are about to trust.
+openssl x509 -in ~/.config/ocelli/ca.crt -noout -subject -fingerprint -sha256
+
+# Update every NSS store used on this machine (repeat for each Firefox profile).
+for db in "$HOME/.pki/nssdb" "$HOME/.mozilla/firefox"/*; do
+  [ -f "$db/cert9.db" ] || continue
+  certutil -D -d "sql:$db" -n "Ocelli Local CA" 2>/dev/null || true
+  certutil -A -d "sql:$db" -n "Ocelli Local CA" -t "C,," -i ~/.config/ocelli/ca.crt || true
+done
 ```
+
+For command-line clients that use the system bundle, replace the installed
+copy instead of leaving a stale CA around:
+
+```bash
+sudo cp ~/.config/ocelli/ca.crt /usr/local/share/ca-certificates/ocelli.crt
+sudo update-ca-certificates --fresh
+```
+
+A `SEC_ERROR_BAD_SIGNATURE` warning means Firefox is checking the server
+certificate against a **different** Ocelli CA. Do not add a permanent
+exception; verify the fingerprint and replace the stale trust entry.
 
 
 ### TLS model
