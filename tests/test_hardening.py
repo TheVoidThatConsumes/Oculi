@@ -410,6 +410,26 @@ def test_require_auth_without_users_fails_closed(tmp_path: Path):
     assert a.startup_error
 
 
+def test_cli_user_changes_are_audited_without_secrets(tmp_path: Path):
+    from types import SimpleNamespace
+    from ocelli.cli import _cmd_user
+
+    users = tmp_path / "users.json"
+    base = dict(users_file=str(users), username="admin", password="pw",
+                role="admin", revoke_tokens=False, token=None,
+                all_tokens=False)
+    assert _cmd_user(SimpleNamespace(action="add", **base)) == 0
+    assert _cmd_user(SimpleNamespace(action="token", **base)) == 0
+    assert _cmd_user(SimpleNamespace(action="revoke-token",
+                                     **{**base, "all_tokens": True})) == 0
+    audit = tmp_path / "user-audit.jsonl"
+    assert stat.S_IMODE(audit.stat().st_mode) == 0o600
+    text = audit.read_text()
+    assert "user_add" in text and "user_token_issue" in text
+    assert "user_token_revoke" in text
+    assert "pw" not in text
+
+
 def test_auth_reloads_users_after_external_password_change(tmp_path: Path):
     users = tmp_path / "users.json"
     a = Auth(users)

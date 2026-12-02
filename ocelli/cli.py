@@ -134,6 +134,9 @@ def _cmd_geoip(args) -> int:
 def _cmd_user(args) -> int:
     """Manage dashboard users and persistent API tokens."""
     import getpass
+    import json
+    import os
+    import time
     from pathlib import Path
 
     from .auth import Auth
@@ -142,6 +145,26 @@ def _cmd_user(args) -> int:
     users_file = Path(args.users_file) if args.users_file else default_config_dir() / "users.json"
     auth = Auth(users_file)
 
+    def audit(action: str, target: str, detail: dict | None = None) -> None:
+        path = users_file.parent / "user-audit.jsonl"
+        record = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "actor": os.environ.get("USER") or "cli",
+            "action": action,
+            "target": target,
+            "detail": detail or {},
+        }
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, separators=(",", ":")) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(path, 0o600)
+        except OSError as exc:
+            print(f"warning: could not write user audit log: {exc}",
+                  file=sys.stderr)
+
     if args.action == "add":
         password = args.password or getpass.getpass("Password: ")
         if not password:
@@ -149,6 +172,7 @@ def _cmd_user(args) -> int:
             return 2
         auth.add_user(args.username, password, args.role)
         auth.save_users()
+        audit("user_add", args.username, {"role": args.role})
         print(f"user {args.username!r} ({args.role}) added to {users_file}")
         return 0
 
@@ -159,6 +183,8 @@ def _cmd_user(args) -> int:
             return 2
         auth.set_password(args.username, password,
                            revoke_tokens=getattr(args, "revoke_tokens", False))
+        audit("user_passwd", args.username,
+              {"revoke_tokens": bool(getattr(args, "revoke_tokens", False))})
         print(f"password updated for {args.username!r}"
               + ("; persistent tokens revoked"
                  if getattr(args, "revoke_tokens", False) else ""))
@@ -176,11 +202,13 @@ def _cmd_user(args) -> int:
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+        audit("user_token_revoke", args.username, {"removed": removed})
         print(f"revoked {removed} token(s) for {args.username!r}")
         return 0
 
     if args.action == "token":
         token = auth.issue_token(args.username)
+        audit("user_token_issue", args.username)
         print(token)
         return 0
 
