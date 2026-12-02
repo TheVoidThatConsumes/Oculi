@@ -77,9 +77,11 @@ ocelli user passwd --username admin
 ocelli user passwd --username admin --revoke-tokens  # password reset + token revoke
 ```
 
-Put the agent token in `agent.json` as `"auth_token": "…"`. The dashboard shows
-a sign-in panel on the first 401; `Ctrl-C`/restart invalidates browser sessions,
-not persistent tokens.
+Put the agent token in `agent.json` as `"auth_token": "…"`. Token values are
+shown once when issued and stored in `users.json` only as SHA-256 hashes.
+Legacy plaintext tokens are migrated on the next users-file save. The
+dashboard shows a sign-in panel on the first 401; `Ctrl-C`/restart invalidates
+browser sessions, not persistent tokens.
 
 The dashboard's canonical origin is `https://localhost:7777`; other loopback
 names redirect to it. The session cookie is Secure and host-only. For
