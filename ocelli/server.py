@@ -115,7 +115,7 @@ def _normalize_ts(ts):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server_version = "Ocelli/0.2"
+    server_version = "Ocelli/0.1"
     MAX_BODY = 16 * 1024 * 1024
     timeout = 15  # slow/idle request sockets are closed
 
@@ -1000,6 +1000,16 @@ def run(config_path: str) -> None:
     )
     if auth.startup_error:
         raise SystemExit(f"ocelli: refusing to start with unsafe auth state: {auth.startup_error}")
+    if host not in ("127.0.0.1", "::1", "localhost") and not auth.enforced:
+        raise SystemExit(
+            "ocelli: refusing a non-loopback bind without authentication; "
+            "add a user (`ocelli user add`) or set auth.require_auth=true"
+        )
+    if (host not in ("127.0.0.1", "::1", "localhost")
+            and not ((cfg.get("tls") or {}).get("cert")
+                     and (cfg.get("tls") or {}).get("key"))):
+        print("ocelli: WARNING: non-loopback bind without TLS; "
+              "credentials and events travel in plaintext")
 
     corr_cfg = cfg.get("correlation", {}) or {}
     bundled_sigma = Path(__file__).parent / "rules" / "sigma"

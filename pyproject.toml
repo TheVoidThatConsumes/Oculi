@@ -49,8 +49,7 @@ sagan    = []          # sagan is a system package, not pip
 sigma    = ["sigma-cli>=1.0"]
 yara     = ["yara-python>=4.5"]
 geoip    = ["geoip2>=4.8"]
-gossamer = ["gossamer-suite>=0.1.0"]  # supply-chain CLI (distinct from the bundled gossamer-web viewer)
-full     = ["ocelli[suricata,zeek,rsyslog,sagan,sigma,yara,geoip,gossamer]"]
+full     = ["ocelli[suricata,zeek,rsyslog,sagan,sigma,yara,geoip]"]
 dev      = ["pytest>=8.0"]
 
 [project.scripts]

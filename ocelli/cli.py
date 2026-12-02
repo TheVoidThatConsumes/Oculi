@@ -303,6 +303,12 @@ def _cmd_doctor(args) -> int:
                     failed = True
                 else:
                     print("auth: ok")
+                    listen = str(cfg.get("listen") or "127.0.0.1:8443")
+                    bind = listen.rsplit(":", 1)[0].strip("[]")
+                    if (bind not in ("127.0.0.1", "::1", "localhost")
+                            and not auth.enforced):
+                        print("auth bind: FAILED — non-loopback listen without auth")
+                        failed = True
 
             web = resolve_web_dir(cfg)
             if (web / "dashboard.html").is_file():
