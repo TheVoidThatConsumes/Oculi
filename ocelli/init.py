@@ -11,6 +11,7 @@ import datetime
 import ipaddress
 import json
 import os
+import secrets
 import socket
 import sys
 from pathlib import Path
@@ -77,7 +78,8 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
         "correlation": {"sagan": False, "sagan_config": "/etc/sagan/sagan.conf"},
         "alerting": {"enabled": True, "outputs": ["file"],
                      "max_bytes": 67108864},
-        "web": {"enabled": True, "bind": "127.0.0.1:6969"},
+        "web": {"enabled": True, "bind": "127.0.0.1:6969",
+                "canonical_host": "localhost"},
     }
 
 
@@ -382,6 +384,29 @@ def _issue_cert(ca_cert, ca_key, cn: str, config_dir: Path, name: str, is_server
     return cert_path, key_path
 
 
+def _ensure_admin(role: str, cfg: dict) -> None:
+    """Create a one-time admin on first server install, so auth is never open."""
+    if role != "server":
+        return
+    users_file = (cfg.get("auth") or {}).get("users_file")
+    if not users_file:
+        return
+    from .auth import Auth
+
+    auth = Auth(users_file)
+    if auth.startup_error:
+        raise RuntimeError(f"cannot prepare users file: {auth.startup_error}")
+    if auth.has_users:
+        return
+    password = secrets.token_urlsafe(18)
+    auth.add_user("admin", password, role="admin")
+    auth.save_users()
+    cfg.setdefault("auth", {})["rbac"] = True
+    print("generated first admin user (change this password):", file=sys.stderr)
+    print(f"  username: admin", file=sys.stderr)
+    print(f"  password: {password}", file=sys.stderr)
+
+
 def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> Path:
     """Scaffold a role config + TLS material. Returns the written config path."""
     config_dir = Path(config_dir) if config_dir else default_config_dir()
@@ -440,13 +465,16 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> 
         existing.setdefault("role", role)
         existing.setdefault("tls", {})
         existing["tls"].update(tls_update)
-        config.dump(out, existing)
+        final_cfg = existing
         print(f"kept existing config; updated TLS material in {out}",
               file=sys.stderr)
     else:
         example["tls"].update(tls_update)
-        config.dump(out, example)
+        final_cfg = example
         print(f"generated CA + {role} cert in {config_dir}", file=sys.stderr)
+
+    _ensure_admin(role, final_cfg)
+    config.dump(out, final_cfg)
 
     print(f"CA SHA-256: {tls_update['ca_sha256']}", file=sys.stderr)
     if role == "server":

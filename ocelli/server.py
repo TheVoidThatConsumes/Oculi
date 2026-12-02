@@ -126,6 +126,7 @@ class _Handler(BaseHTTPRequestHandler):
     cors: list[str] = []
     allowed_hosts: set[str] | None = None
     agent_only: bool = False
+    canonical_host: str | None = None
     alerting_cfg: dict | None = None
     alerting_dir: Path | None = None
     sigma_rules: list | None = None
@@ -239,6 +240,25 @@ class _Handler(BaseHTTPRequestHandler):
             return True  # non-browser HTTP/1.0 client
         return host in self.allowed_hosts
 
+    def _on_canonical_host(self) -> bool:
+        if not self.canonical_host:
+            return True
+        host = self.headers.get("Host", "").strip().lower()
+        if not host:
+            return True
+        name = host.split(":", 1)[0].strip("[]")
+        return name == self.canonical_host.lower()
+
+    def _canonical_location(self) -> str | None:
+        if self._on_canonical_host():
+            return None
+        port = self.server.server_address[1]
+        parsed = urlparse(self.path)
+        target = f"http://{self.canonical_host}:{port}{parsed.path}"
+        if parsed.query:
+            target += "?" + parsed.query
+        return target
+
     def _cors(self) -> None:
         # CORS is OFF by default: the dashboard is served same-origin. A
         # deliberate cross-origin deployment must list its exact origins;
@@ -255,6 +275,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):  # noqa: N802
         if not self._host_ok():
             self._json(403, {"error": "host not allowed"})
+            return
+        if not self._on_canonical_host():
+            self._json(421, {"error": "use the canonical dashboard hostname"})
             return
         if self.agent_only:
             self._json(404, {"error": "not found"})
@@ -352,6 +375,15 @@ class _Handler(BaseHTTPRequestHandler):
         if self.agent_only and path not in ("/health", "/auth/me"):
             self._json(404, {"error": "not found"})
             return
+        if path != "/health":
+            location = self._canonical_location()
+            if location:
+                self.send_response(301)
+                self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
         if not self._rate_ok(path):
             return
 
@@ -487,6 +519,9 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._host_ok():
             self._json(403, {"error": "host not allowed"})
+            return
+        if not self._on_canonical_host():
+            self._json(421, {"error": "use the canonical dashboard hostname"})
             return
         if self.agent_only and path != "/ingest":
             self._json(404, {"error": "not found"})
@@ -1025,12 +1060,14 @@ def _split_listen(value: str, default_port: int = 6969) -> tuple[str, int]:
 
 def _clone_handler(source, tls_enabled: bool,
                    allowed_hosts: set[str] | None = None,
-                   agent_only: bool = False):
+                   agent_only: bool = False,
+                   canonical_host: str | None = None):
     """Create a handler class sharing server state but with its own surface."""
     class Handler(_Handler):
         pass
     Handler.allowed_hosts = allowed_hosts
     Handler.agent_only = bool(agent_only)
+    Handler.canonical_host = canonical_host or None
     for name in (
         "storage", "auth", "correlator", "geoip_db", "cors",
         "alerting_cfg", "alerting_dir", "sigma_rules", "case_window_seconds",
@@ -1273,9 +1310,11 @@ def run(config_path: str) -> None:
             f"127.0.0.1:{http_port}", f"[::1]:{http_port}",
             "localhost", "localhost", "127.0.0.1", "[::1]",
         }
-        http_handler = _clone_handler(handler, tls_enabled=False,
-                                      allowed_hosts=allowed_hosts,
-                                      agent_only=False)
+        http_handler = _clone_handler(
+            handler, tls_enabled=False, allowed_hosts=allowed_hosts,
+            agent_only=False,
+            canonical_host=web_cfg.get("canonical_host", "localhost"),
+        )
         http_server = ThreadingHTTPServer((http_host, http_port), http_handler)
 
     stop = threading.Event()
@@ -1290,8 +1329,9 @@ def run(config_path: str) -> None:
           f"{'https' if has_tls else 'http'}://{listen}"
           + (" (agents/API)" if has_tls else ""))
     if http_server:
-        web_name = ("localhost" if http_host in ("127.0.0.1", "::1",
-                                                "localhost") else http_host)
+        web_name = web_cfg.get("canonical_host") or (
+            "localhost" if http_host in ("127.0.0.1", "::1", "localhost")
+            else http_host)
         print(f"  local Web: http://{web_name}:{http_port} (loopback HTTP, "
               f"no certificate warning)")
     print(f"  web: {WEB_DIR}")

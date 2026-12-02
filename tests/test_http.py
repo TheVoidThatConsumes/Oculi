@@ -63,9 +63,12 @@ def request(base: str, path: str, method: str = "GET", body=None, token=None,
 
 
 def login(base: str, username: str) -> str:
-    status, body, _ = request(base, "/auth/login", "POST",
-                             {"username": username, "password": "pw"})
+    status, body, headers = request(base, "/auth/login", "POST",
+                                    {"username": username, "password": "pw"})
     assert status == 200
+    cookie = headers.get("Set-Cookie", "")
+    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    assert "Domain=" not in cookie
     return json.loads(body)["token"]
 
 

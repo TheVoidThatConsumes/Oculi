@@ -56,11 +56,13 @@ in SQLite and serves the query API + dashboard from the same origin.
 
 ### Users and auth
 
-Auth is **on as soon as a user exists** (or `auth.rbac: true`). Browser sessions
-use an HttpOnly cookie; agents and integrations use persistent Bearer tokens:
+`ocelli init --role server` creates a first `admin` user and prints a generated
+password once, so a fresh install is never unauthenticated. Browser sessions
+use a host-only HttpOnly cookie; agents and integrations use persistent Bearer
+tokens:
 
 ```bash
-ocelli user add  --username admin --role admin     # prompts for a password
+ocelli user add  --username admin --role admin     # add another user
 ocelli user token --username agent                 # persistent token (role agent)
 ocelli user list
 ocelli user passwd --username admin
@@ -69,6 +71,13 @@ ocelli user passwd --username admin
 Put the agent token in `agent.json` as `"auth_token": "…"`. The dashboard shows
 a sign-in panel on the first 401; `Ctrl-C`/restart invalidates browser sessions,
 not persistent tokens.
+
+The dashboard's canonical origin is `http://localhost:7777`. The session
+cookie is host-only and is not sent to `localhost:<other-port>` or
+`127.0.0.1:<other-port>` services, which is the shared/multi-user default. Other
+loopback names redirect to the canonical host. Shared hosts therefore need no
+CA or TLS setup for the local dashboard; stronger transport is available with
+an SSH tunnel.
 
 ### Detection and correlation
 
@@ -213,7 +222,13 @@ exception; verify the fingerprint and replace the stale trust entry.
 ### TLS model
 
 - **Local Web** — loopback HTTP on `http_listen` (default
-  `127.0.0.1:7777`, opened as `localhost:7777`); no browser trust required.
+  `127.0.0.1:7777`, opened as `localhost:7777`); no browser trust
+  required. The canonical hostname matters: cookies are host-only, so another
+  service on `localhost:<other-port>` or `127.0.0.1:<other-port>` cannot
+  receive the Ocelli session cookie. Requests on other loopback names are
+  redirected to the canonical host. This is the default for both single-user
+  and shared/multi-user hosts; no TLS or CA setup is needed for the local
+  dashboard.
 - **Agent/API TLS listener** — server-TLS on `listen` (default
   `127.0.0.1:6969`); serves only `/ingest`, `/health`, and `/auth/me`. It does
   **not** serve the dashboard or analyst APIs.

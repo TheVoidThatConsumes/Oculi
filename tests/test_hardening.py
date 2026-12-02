@@ -591,6 +591,9 @@ def test_init_is_idempotent_and_preserves_existing_config(tmp_path: Path):
     cert_before = (cfg_dir / "server.crt").read_bytes()
     cfg = json.loads(out.read_text())
     assert cfg["tls"]["ca_sha256"]
+    assert cfg["auth"]["rbac"] is True
+    users = Path(cfg["auth"]["users_file"])
+    assert users.exists() and Auth(users).has_users
     cfg["listen"] = "127.0.0.1:9999"
     cfg["custom"] = "keep-me"
     config.dump(out, cfg)
