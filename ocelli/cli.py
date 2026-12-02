@@ -666,6 +666,7 @@ def _cmd_rules(args) -> int:
         except (TypeError, ValueError):
             return time.time()
 
+    sigma_engine_agg = sigma_engine.AggregationEngine()
     hits: dict[str, dict] = {}
 
     def note(rule_id: str, title: str, kind: str):
@@ -675,7 +676,7 @@ def _cmd_rules(args) -> int:
 
     for ev in events:
         for rule in sigma_rules:
-            if sigma_engine.evaluate(rule, ev):
+            if sigma_engine_agg.matches(rule, ev):
                 rid = rule.get("id") or rule.get("title") or "sigma"
                 note(str(rid), str(rule.get("title", rid)), "sigma")
         for alert in correlator.evaluate(ev, now=epoch(ev)):

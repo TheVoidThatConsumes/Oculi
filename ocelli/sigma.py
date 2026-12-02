@@ -7,12 +7,18 @@ rest of the pipeline treats them like any other alert).
 Supported subset: ``detection.selection`` maps with field modifiers
 ``contains|startswith|endswith|re|all``, and ``condition`` of the forms
 ``selection``, ``a and b``, ``a and not b``, ``any of prefix*``,
-``all of prefix*``. Unknown constructs skip the rule (graceful).
+``all of prefix*``. Stateful ``timeframe`` rules with
+``selection | count() > N`` (optionally ``by field``) are handled by
+``AggregationEngine``. Unknown constructs skip the rule (graceful).
 """
 from __future__ import annotations
 
 import json
 import re
+import threading
+import time
+from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 try:
@@ -276,3 +282,104 @@ def to_alert(rule: dict, event: dict) -> dict:
             "sigma": {"rule": rid, "level": level, "tags": tags},
         },
     }
+
+
+_AGG_RE = re.compile(
+    r"^\s*(?P<sel>[A-Za-z0-9_]+)\s*\|\s*count\(\s*(?P<field>[A-Za-z0-9_.]*)?\s*\)"
+    r"(?:\s+by\s+(?P<group>[A-Za-z0-9_.]+))?\s*"
+    r"(?P<op>>=|<=|==|=|>|<)\s*(?P<n>\d+)\s*$",
+    re.I,
+)
+_DURATION_RE = re.compile(r"^(\d+)([smhd])$", re.I)
+
+
+def _duration_seconds(value) -> int | None:
+    m = _DURATION_RE.match(str(value or "").strip())
+    if not m:
+        return None
+    n = int(m.group(1))
+    return n * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2).lower()]
+
+
+def _event_epoch(event: dict, fallback: float) -> float:
+    try:
+        text = str(event.get("timestamp", "")).replace("Z", "+00:00")
+        return datetime.fromisoformat(text).timestamp()
+    except (TypeError, ValueError):
+        return fallback
+
+
+class AggregationEngine:
+    """Stateful subset of Sigma ``timeframe``/``count()`` rules.
+
+    Supported condition shape::
+
+        selection | count() > 5
+        selection | count(field) by data.src_ip >= 10
+
+    The rule must have ``detection.timeframe`` such as ``5m``. Unsupported
+    conditions fall back to per-event evaluation (which correctly returns
+    ``False`` for timeframe rules).
+    """
+
+    def __init__(self):
+        self._buckets: dict[tuple, deque] = {}
+        self._last_fire: dict[tuple, float] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def parse(rule: dict):
+        det = rule.get("detection", {})
+        timeframe = _duration_seconds(det.get("timeframe"))
+        if not timeframe:
+            return None
+        m = _AGG_RE.match(str(det.get("condition", "")))
+        if not m:
+            return None
+        selection = det.get(m.group("sel"))
+        if not isinstance(selection, (dict, list)):
+            return None
+        return {
+            "selection": selection,
+            "group": (m.group("group") or "").lower() or None,
+            "op": m.group("op"),
+            "threshold": int(m.group("n")),
+            "timeframe": timeframe,
+        }
+
+    def matches(self, rule: dict, event: dict, now: float | None = None) -> bool:
+        agg = self.parse(rule)
+        if not agg:
+            return evaluate(rule, event)
+        flat = flatten(event)
+        sel = agg["selection"]
+        if isinstance(sel, list):
+            hit = any(_match_selection(x, flat) for x in sel
+                      if isinstance(x, dict))
+        else:
+            hit = _match_selection(sel, flat)
+        if not hit:
+            return False
+        now = _event_epoch(event, time.time() if now is None else now)
+        group = (str(flat.get(agg["group"], "")) if agg["group"] else "")
+        key = (rule.get("id") or rule.get("title") or "sigma", group)
+        with self._lock:
+            bucket = self._buckets.setdefault(key, deque())
+            bucket.append(now)
+            cutoff = now - agg["timeframe"]
+            while bucket and bucket[0] < cutoff:
+                bucket.popleft()
+            count = len(bucket)
+            op, n = agg["op"], agg["threshold"]
+            fired = {
+                ">": count > n, ">=": count >= n,
+                "<": count < n, "<=": count <= n,
+                "=": count == n, "==": count == n,
+            }[op]
+            if not fired:
+                return False
+            last = self._last_fire.get(key)
+            if last is not None and now - last < agg["timeframe"]:
+                return False
+            self._last_fire[key] = now
+            return True

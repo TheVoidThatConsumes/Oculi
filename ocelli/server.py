@@ -130,6 +130,7 @@ class _Handler(BaseHTTPRequestHandler):
     alerting_cfg: dict | None = None
     alerting_dir: Path | None = None
     sigma_rules: list | None = None
+    sigma_agg = None
     mitre_map: list | None = None
     tls: bool = False
     health_stale_after: int = 900
@@ -896,7 +897,7 @@ class _Handler(BaseHTTPRequestHandler):
             # Sigma detection rules -> generated alerts
             for rule in (self.sigma_rules or []):
                 try:
-                    if sigma_engine.evaluate(rule, ev):
+                    if self.sigma_agg.matches(rule, ev):
                         sa = sigma_engine.to_alert(rule, ev)
                         validate_event(sa)
                         if self.storage.insert(sa):
@@ -1127,7 +1128,8 @@ def _clone_handler(source, tls_enabled: bool,
     Handler.canonical_host = canonical_host or None
     for name in (
         "storage", "auth", "correlator", "geoip_db", "cors",
-        "alerting_cfg", "alerting_dir", "sigma_rules", "case_window_seconds",
+        "alerting_cfg", "alerting_dir", "sigma_rules", "sigma_agg",
+        "case_window_seconds",
         "request_limiter", "ingest_limiter", "health_stale_after", "mitre_map",
         "started_at", "ingest_stats", "recent_rejects", "login_limiter", "hsts",
     ):
@@ -1151,6 +1153,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.alerting_cfg = alerting_cfg
     Handler.alerting_dir = alerting_dir
     Handler.sigma_rules = sigma_rules or []
+    Handler.sigma_agg = sigma_engine.AggregationEngine()
     Handler.case_window_seconds = max(0, min(int(case_window_seconds), 30 * 86400))
     return Handler
 

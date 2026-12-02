@@ -113,8 +113,9 @@ other event. Three rule forms are supported in JSON under
 Plain `match` rules fire per event; stateful rules use each event's RFC3339
 timestamp (falling back to evaluation time), and throttle after firing. Sigma
 rules are loaded from `rules.sigma_dir` plus the bundled rules; the supported
-condition subset includes `and`, `or`, `not`, parentheses, and
-`N of prefix*`/`all of them`.
+condition subset includes `and`, `or`, `not`, parentheses,
+`N of prefix*`/`all of them`, and stateful `timeframe` rules using
+`selection | count() > N` (optionally grouped `by field`).
 
 Replay stored events through the bundled and configured rules without writing
 generated alerts:

@@ -131,6 +131,59 @@ def test_wyrm_contract_requires_id_and_shape():
         validate_event_contract(bad)
 
 
+def test_sigma_timeframe_count_aggregation():
+    from ocelli import sigma
+
+    rule = {
+        "id": "SIGMA-COUNT-TEST",
+        "detection": {
+            "selection": {
+                "event_type": "syslog",
+                "message|contains": "Failed password",
+            },
+            "timeframe": "60s",
+            "condition": "selection | count() > 2",
+        },
+    }
+    engine = sigma.AggregationEngine()
+    from datetime import datetime, timedelta, timezone
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+    def ev(second):
+        ts = (base + timedelta(seconds=second)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "event_type": "syslog",
+            "timestamp": ts,
+            "source": "rsyslog", "host": "h",
+            "data": {"message": "Failed password for root"},
+        }
+
+    assert engine.matches(rule, ev(0)) is False
+    assert engine.matches(rule, ev(10)) is False
+    assert engine.matches(rule, ev(20)) is True
+    # Already fired in this window.
+    assert engine.matches(rule, ev(30)) is False
+    assert engine.matches(rule, ev(120)) is False
+    assert engine.matches(rule, ev(130)) is False
+    assert engine.matches(rule, ev(140)) is True
+
+    grouped = {
+        **rule,
+        "detection": {
+            **rule["detection"],
+            "condition": "selection | count() by data.src_ip > 1",
+        },
+    }
+    engine2 = sigma.AggregationEngine()
+
+    def ge(src, second):
+        return {**ev(second), "data": {"message": "Failed password", "src_ip": src}}
+
+    assert engine2.matches(grouped, ge("a", 0)) is False
+    assert engine2.matches(grouped, ge("b", 1)) is False
+    assert engine2.matches(grouped, ge("a", 2)) is True
+
+
 def test_sigma_exists_and_numeric_modifiers():
     from ocelli import sigma
 
