@@ -212,7 +212,7 @@ def nss_dirs() -> list[Path]:
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(args, capture_output=True, text=True, timeout=10)
+    return subprocess.run(args, capture_output=True, text=True, timeout=60)
 
 
 def trust_nss(ca_path: str | Path) -> list[tuple[Path, str]]:
