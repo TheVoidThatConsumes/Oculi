@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import secrets
+import shutil
 import socket
 import sys
 from pathlib import Path
@@ -171,6 +172,53 @@ def ca_fingerprint(cert: x509.Certificate) -> str:
     return cert.fingerprint(hashes.SHA256()).hex().upper()
 
 
+def _generate_ca(config_dir: Path):
+    """Generate a fresh CA. Only used by init when no CA exists or by rotate."""
+    cert_path = config_dir / "ca.crt"
+    key_path = config_dir / "ca.key"
+    key = _new_key()
+    subject = issuer = x509.Name(
+        [x509.NameAttribute(NameOID.COMMON_NAME, "Ocelli Local CA")]
+    )
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=1))
+        .not_valid_after(now + datetime.timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                key_cert_sign=True,
+                crl_sign=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    _write_bytes(cert_path, _cert_pem(cert))
+    _write_bytes(key_path, _key_pem(key))
+    try:
+        os.chmod(cert_path, 0o644)
+    except OSError:
+        pass
+    return cert, key, cert_path, key_path
+
+
 def _load_or_create_ca(config_dir: Path):
     """Return the CA cert + key, creating a self-signed CA if absent.
 
@@ -215,46 +263,9 @@ def _load_or_create_ca(config_dir: Path):
             ) from exc
         return cert, key, cert_path, key_path
 
-    key = _new_key()
-    subject = issuer = x509.Name(
-        [x509.NameAttribute(NameOID.COMMON_NAME, "Ocelli Local CA")]
-    )
-    now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(subject)
-        .issuer_name(issuer)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(minutes=1))
-        .not_valid_after(now + datetime.timedelta(days=3650))
-        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-        .add_extension(
-            x509.KeyUsage(
-                digital_signature=True,
-                key_cert_sign=True,
-                crl_sign=True,
-                content_commitment=False,
-                key_encipherment=False,
-                data_encipherment=False,
-                key_agreement=False,
-                encipher_only=False,
-                decipher_only=False,
-            ),
-            critical=True,
-        )
-        .add_extension(
-            x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
-            critical=False,
-        )
-        .sign(key, hashes.SHA256())
-    )
-    _write_bytes(cert_path, _cert_pem(cert))
-    _write_bytes(key_path, _key_pem(key))
-    try:
-        os.chmod(cert_path, 0o644)
-    except OSError:
-        pass
+    return _generate_ca(config_dir)
+
+
     return cert, key, cert_path, key_path
 
 
@@ -362,6 +373,7 @@ def _issue_cert(ca_cert, ca_key, cn: str, config_dir: Path, name: str, is_server
             x509.SubjectAlternativeName(
                 [
                     x509.DNSName("localhost"),
+                    x509.DNSName("localhost"),
                     x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
                     x509.IPAddress(ipaddress.ip_address("::1")),
                 ]
@@ -405,6 +417,83 @@ def _ensure_admin(role: str, cfg: dict) -> None:
     print("generated first admin user (change this password):", file=sys.stderr)
     print(f"  username: admin", file=sys.stderr)
     print(f"  password: {password}", file=sys.stderr)
+
+
+def rotate(config_dir: Path, out: Path,
+           agent_config: Path | None = None,
+           system_trust: bool = False,
+           deploy_trust: bool = False) -> dict:
+    """Explicit CA rotation. Backs up public certs, replaces keys, updates pins."""
+    out = Path(out)
+    if not out.exists():
+        raise RuntimeError(f"server config not found: {out}")
+    try:
+        cfg = json.loads(out.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"cannot read server config {out}: {exc}") from exc
+    if cfg.get("role") not in (None, "server"):
+        raise RuntimeError(f"{out} is not a server config")
+    old_ca = config_dir / "ca.crt"
+    if not old_ca.exists():
+        raise RuntimeError(f"no CA to rotate in {config_dir}")
+    old_fp = ca_fingerprint(x509.load_pem_x509_certificate(old_ca.read_bytes()))
+
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    backup = config_dir / f"rotation-{stamp}"
+    n = 1
+    while backup.exists():
+        n += 1
+        backup = config_dir / f"rotation-{stamp}-{n}"
+    backup.mkdir(mode=0o700)
+    for name in ("ca.crt", "server.crt", "agent.crt"):
+        src = config_dir / name
+        if src.exists():
+            shutil.copy2(src, backup / name)
+            os.chmod(backup / name, 0o644)
+
+    ca_cert, ca_key, ca_path, _ = _generate_ca(config_dir)
+    cert_path, key_path = _issue_cert(
+        ca_cert, ca_key, cn="Ocelli server", config_dir=config_dir,
+        name="server", is_server=True,
+    )
+    agent_cert, agent_key = _issue_cert(
+        ca_cert, ca_key, cn="Ocelli agent", config_dir=config_dir,
+        name="agent", is_server=False,
+    )
+    new_fp = ca_fingerprint(ca_cert)
+    tls = cfg.setdefault("tls", {})
+    tls.update({
+        "ca": str(ca_path), "cert": str(cert_path), "key": str(key_path),
+        "ca_sha256": new_fp,
+    })
+    tls.setdefault("hsts", False)
+    config.dump(out, cfg)
+
+    if agent_config:
+        ap = Path(agent_config)
+        try:
+            acfg = json.loads(ap.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"cannot read agent config {ap}: {exc}") from exc
+        acfg.setdefault("tls", {})["ca_sha256"] = new_fp
+        config.dump(ap, acfg)
+
+    if system_trust:
+        if getattr(os, "geteuid", lambda: 1)() != 0:
+            raise RuntimeError("system trust refresh requires root")
+        from . import trust as trust_mod
+        trust_mod.install_system(ca_path)
+    if deploy_trust:
+        from . import trust as trust_mod
+        trust_mod.trust_nss(ca_path)
+
+    return {
+        "old_ca_sha256": old_fp,
+        "new_ca_sha256": new_fp,
+        "backup": str(backup),
+        "server_cert": str(cert_path),
+        "agent_cert": str(agent_cert),
+    }
 
 
 def init(role: str, config_dir: Path | None = None, out: Path | None = None,

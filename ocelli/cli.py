@@ -374,13 +374,8 @@ def _cmd_doctor(args) -> int:
                 except Exception:
                     _fp = None
                 if _fp and _shutil.which("certutil"):
-                    db_dirs = []
-                    pki = Path.home() / ".pki" / "nssdb"
-                    if (pki / "cert9.db").exists():
-                        db_dirs.append(pki)
-                    db_dirs.extend(p.parent for p in
-                                   (Path.home() / ".mozilla" / "firefox").glob(
-                                       "*/cert9.db"))
+                    from . import trust as _trust
+                    db_dirs = _trust.nss_dirs()
                     stale = []
                     checked = 0
                     for db_dir in db_dirs:
@@ -411,6 +406,9 @@ def _cmd_doctor(args) -> int:
                               + ", ".join(stale))
                     elif checked:
                         print(f"tls trust: ok ({checked} NSS store(s))")
+                    else:
+                        print("tls trust: WARNING — no user browser store "
+                              "found; import the CA manually or use --system-trust")
 
             web_cfg = cfg.get("web") or {}
             web_tls = bool(web_cfg.get("tls", True))
@@ -437,9 +435,13 @@ def _cmd_doctor(args) -> int:
                     print(f"web tls: FAILED — {exc}")
                     failed = True
                 import shutil as _shutil
-                if not _shutil.which("certutil"):
+                if os.name == "nt" or sys.platform not in ("linux", "darwin"):
+                    print("tls trust: FAILED — automated browser trust is not "
+                          "available on this platform")
+                    failed = True
+                elif not _shutil.which("certutil"):
                     print("tls trust: WARNING — certutil missing; install "
-                          "libnss3-tools for browser trust")
+                          "libnss3-tools / nss-tools / brew nss")
             else:
                 print("web tls: WARNING — plaintext dashboard explicitly enabled")
 
@@ -500,6 +502,32 @@ def _cmd_tls(args) -> int:
                 ))
             except Exception:
                 print("cert: unreadable")
+        return 0
+
+    if args.action == "rotate":
+        if not args.yes:
+            print("rotate: re-run with --yes (this replaces the CA and all "
+                  "Ocelli certificates)", file=sys.stderr)
+            return 2
+        from . import init as init_mod
+        try:
+            result = init_mod.rotate(
+                Path(ca_path).expanduser().parent,
+                Path(args.config),
+                agent_config=getattr(args, "agent_config", None),
+                system_trust=getattr(args, "system", False),
+                deploy_trust=not getattr(args, "no_browser_trust", False),
+            )
+        except Exception as exc:
+            print(f"rotate: {exc}", file=sys.stderr)
+            return 1
+        print(f"old CA SHA-256: {result['old_ca_sha256']}")
+        print(f"new CA SHA-256: {result['new_ca_sha256']}")
+        print(f"public cert backup: {result['backup']}")
+        print("local agent pin updated" if getattr(args, "agent_config", None)
+              else "update local agent config's tls.ca_sha256 before restart")
+        print("remote agents/Wyrm must receive the new ca.crt and pin; restart "
+              "the server and fully restart browsers")
         return 0
 
     if args.action == "pin":
@@ -772,10 +800,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_rtest.set_defaults(func=_cmd_rules)
 
     p_tls = sub.add_parser("tls", help="CA fingerprint, pin, and browser trust")
-    p_tls.add_argument("action", choices=["fingerprint", "trust", "pin"])
+    p_tls.add_argument("action", choices=["fingerprint", "trust", "pin", "rotate"])
     p_tls.add_argument("--config", default="server.json")
     p_tls.add_argument("--system", action="store_true",
-                       help="install CA/browser policies for all users (root)")
+                       help="install/refresh CA and browser policies for all users (root)")
+    p_tls.add_argument("--yes", action="store_true",
+                       help="confirm CA rotation")
+    p_tls.add_argument("--agent-config", default=None,
+                       help="update this agent config's CA pin during rotation")
+    p_tls.add_argument("--no-browser-trust", action="store_true",
+                       help="do not update browser trust during rotation")
     p_tls.set_defaults(func=_cmd_tls)
 
     p_backup = sub.add_parser("backup", help="write a consistent database backup")

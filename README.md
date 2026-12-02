@@ -198,6 +198,19 @@ The CA fingerprint is pinned in `tls.ca_sha256`; the server and agent refuse
 to start if the CA file changes unexpectedly. Incomplete CA material is also
 refused instead of silently creating a new CA.
 
+Browser-trust prerequisites:
+
+- **Linux:** `certutil` from `libnss3-tools` (Debian/Ubuntu), `nss-tools`
+  (Fedora/RHEL), or `nss` (Arch). `--shared` system policy deployment is
+  Linux-only.
+- **macOS:** `certutil` from `brew install nss` for per-user Firefox/NSS
+  trust. System-wide Firefox/Chrome policy deployment is not implemented yet.
+- **Windows:** automated NSS trust is not implemented; Ocelli fails closed
+  rather than serving a browser UI with an untrusted certificate. Use an
+  explicit system/browser policy import or an SSH tunnel until the native
+  deployment path lands.
+
+
 ```bash
 ocelli tls fingerprint --config server.json
 ocelli tls trust --config server.json
@@ -207,6 +220,22 @@ sudo ocelli tls trust --config server.json --system
 A `SEC_ERROR_BAD_SIGNATURE` warning means the browser is checking the server
 certificate against a different Ocelli CA. Do not add a permanent exception:
 replace the stale trust entry with the command above.
+
+Explicit CA rotation is a deliberate, pinned operation. It backs up the old
+public certificates (never the private keys), replaces the CA and all Ocelli
+certificates, updates the server/agent pins, and refreshes trust:
+
+```bash
+# single-user
+ocelli tls rotate --config server.json --agent-config agent.json --yes
+
+# shared host: one root rotation, which also refreshes system/browser policy
+sudo ocelli tls rotate --config server.json --agent-config agent.json \
+  --yes --system
+```
+
+Remote agents (including Wyrm) must receive the new `ca.crt` and pin before
+they can reconnect. Restart Ocelli and fully restart browsers afterwards.
 
 ### TLS model
 

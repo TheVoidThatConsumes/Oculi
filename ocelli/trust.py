@@ -14,6 +14,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from cryptography import x509
@@ -65,6 +66,14 @@ def nss_dirs() -> list[Path]:
         home / "snap" / "firefox" / "common" / ".mozilla" / "firefox",
         home / ".var" / "app" / "org.mozilla.firefox" / ".mozilla" / "firefox",
     ]
+    if sys.platform == "darwin":
+        roots.append(home / "Library" / "Application Support" / "Firefox"
+                     / "Profiles")
+    if os.name == "nt":
+        for env in ("APPDATA", "LOCALAPPDATA"):
+            base = os.environ.get(env)
+            if base:
+                roots.append(Path(base) / "Mozilla" / "Firefox" / "Profiles")
     for root in roots:
         if root.is_dir():
             candidates.extend(root.glob("*"))
@@ -92,11 +101,24 @@ def trust_nss(ca_path: str | Path) -> list[tuple[Path, str]]:
     Returns ``[(db_dir, fingerprint)]`` for stores that were updated.  The
     caller should tell the user to fully quit and reopen Firefox afterwards.
     """
+    if os.name == "nt":
+        raise RuntimeError(
+            "automated Firefox/NSS trust is not supported on Windows; use "
+            "the system certificate store/browser policy or import the CA "
+            "manually"
+        )
+    if sys.platform not in ("linux", "darwin"):
+        raise RuntimeError(
+            f"automated browser trust is not supported on {sys.platform}; "
+            "import the CA manually or use SSH"
+        )
     exe = shutil.which("certutil")
     if not exe:
+        package = ("libnss3-tools (Debian/Ubuntu), nss-tools (Fedora), or "
+                   "brew install nss (macOS)")
         raise RuntimeError(
-            "certutil is not installed; install libnss3-tools (Linux) or use "
-            "the browser's certificate import dialog"
+            f"certutil is not installed; install {package}, or use the "
+            "browser's certificate import dialog"
         )
     cert = load_ca(ca_path)
     wanted = fingerprint(cert)
@@ -238,6 +260,11 @@ def install_system(ca_path: str | Path,
     profile policy, Chrome/Chromium get a managed CACertificates policy, and
     CLI clients get the system CA bundle.
     """
+    if not sys.platform.startswith("linux"):
+        raise RuntimeError(
+            "system CA/browser policy deployment is currently Linux-only; "
+            "use per-user trust or import the CA through the OS/browser policy"
+        )
     if os.geteuid() != 0:
         raise PermissionError(
             "system-wide trust requires root; run `sudo ocelli tls trust "

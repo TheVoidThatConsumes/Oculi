@@ -732,6 +732,30 @@ def test_browser_policy_installers_are_idempotent(tmp_path: Path):
     assert base64.b64decode(data["CACertificates"][0])
 
 
+def test_explicit_rotation_replaces_ca_and_backs_up_public_certs(tmp_path: Path):
+    cfg_dir = tmp_path / "cfg"
+    server = tmp_path / "server.json"
+    agent = tmp_path / "agent.json"
+    init.init("server", config_dir=cfg_dir, out=server)
+    init.init("agent", config_dir=cfg_dir, out=agent)
+    old_ca = (cfg_dir / "ca.crt").read_bytes()
+    old_key = (cfg_dir / "ca.key").read_bytes()
+    old_pin = json.loads(server.read_text())["tls"]["ca_sha256"]
+
+    result = init.rotate(cfg_dir, server, agent_config=agent,
+                         deploy_trust=False)
+    assert result["old_ca_sha256"] == old_pin
+    assert result["new_ca_sha256"] != old_pin
+    assert (cfg_dir / "ca.key").read_bytes() != old_key
+    assert json.loads(server.read_text())["tls"]["ca_sha256"] == result["new_ca_sha256"]
+    assert json.loads(agent.read_text())["tls"]["ca_sha256"] == result["new_ca_sha256"]
+    backup = Path(result["backup"])
+    assert (backup / "ca.crt").read_bytes() == old_ca
+    assert not (backup / "ca.key").exists()
+    from ocelli.trust import verify_pin
+    verify_pin(cfg_dir / "ca.crt", result["new_ca_sha256"])
+
+
 def test_system_trust_layout_is_complete(tmp_path: Path, monkeypatch):
     from ocelli import trust
 
