@@ -479,13 +479,13 @@ def rotate(config_dir: Path, out: Path,
         config.dump(ap, acfg)
 
     if system_trust:
-        if getattr(os, "geteuid", lambda: 1)() != 0:
-            raise RuntimeError("system trust refresh requires root")
         from . import trust as trust_mod
+        if not trust_mod.is_admin():
+            raise RuntimeError("system trust refresh requires administrator/root")
         trust_mod.install_system(ca_path)
-    if deploy_trust:
+    elif deploy_trust:
         from . import trust as trust_mod
-        trust_mod.trust_nss(ca_path)
+        trust_mod.trust_user(ca_path)
 
     return {
         "old_ca_sha256": old_fp,
