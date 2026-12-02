@@ -510,6 +510,10 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None,
                           "browser is present with `ocelli tls trust`",
                           file=sys.stderr)
         except Exception as exc:
+            if shared or system_trust:
+                raise RuntimeError(
+                    f"required system browser trust deployment failed: {exc}"
+                ) from exc
             print(f"WARNING: CA trust deployment failed: {exc}", file=sys.stderr)
 
     print(f"CA SHA-256: {tls_update['ca_sha256']}", file=sys.stderr)

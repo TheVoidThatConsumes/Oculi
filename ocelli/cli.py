@@ -294,6 +294,8 @@ def _cmd_doctor(args) -> int:
                 failed = True
             else:
                 print(f"server: ok ({url})")
+                if url.startswith("http://"):
+                    print("server: WARNING — agent is shipping over plaintext HTTP")
             ca = tls.get("ca")
             if ca:
                 p = Path(ca).expanduser()
@@ -302,6 +304,14 @@ def _cmd_doctor(args) -> int:
                 else:
                     print(f"tls ca: FAILED — {p} is missing")
                     failed = True
+                if tls.get("ca_sha256"):
+                    from .trust import verify_pin
+                    try:
+                        verify_pin(ca, tls["ca_sha256"])
+                        print("tls pin: ok")
+                    except Exception as exc:
+                        print(f"tls pin: FAILED — {exc}")
+                        failed = True
             failed_file = cfg.get("failed_events_file")
             spool_dir = cfg.get("spool_dir")
             tail_dir = cfg.get("tail_state_dir")
@@ -396,6 +406,37 @@ def _cmd_doctor(args) -> int:
                               + ", ".join(stale))
                     elif checked:
                         print(f"tls trust: ok ({checked} NSS store(s))")
+
+            web_cfg = cfg.get("web") or {}
+            web_tls = bool(web_cfg.get("tls", True))
+            if web_tls:
+                cert_path = tls.get("cert")
+                try:
+                    from cryptography import x509 as _x509
+                    cert = _x509.load_pem_x509_certificate(
+                        Path(cert_path).expanduser().read_bytes()
+                    )
+                    san = cert.extensions.get_extension_for_class(
+                        _x509.SubjectAlternativeName
+                    ).value
+                    names = set(san.get_values_for_type(_x509.DNSName))
+                    names.update(str(ip) for ip in
+                                 san.get_values_for_type(_x509.IPAddress))
+                    canonical = str(web_cfg.get("canonical_host") or "localhost")
+                    if canonical not in names:
+                        print(f"web tls: FAILED — certificate has no SAN for {canonical}")
+                        failed = True
+                    else:
+                        print("web tls: ok (loopback HTTPS)")
+                except Exception as exc:
+                    print(f"web tls: FAILED — {exc}")
+                    failed = True
+                import shutil as _shutil
+                if not _shutil.which("certutil"):
+                    print("tls trust: WARNING — certutil missing; install "
+                          "libnss3-tools for browser trust")
+            else:
+                print("web tls: WARNING — plaintext dashboard explicitly enabled")
 
             web = resolve_web_dir(cfg)
             if (web / "dashboard.html").is_file():

@@ -247,6 +247,20 @@ def install_system(ca_path: str | Path,
     cert = load_ca(ca_path)
     ca_dest = root / "usr/local/share/ca-certificates/ocelli.crt"
     ca_dest.parent.mkdir(parents=True, exist_ok=True)
+    # Remove older Ocelli CA files under other names before rebuilding the
+    # system bundle; otherwise a previous anchor remains trusted forever.
+    for old in ca_dest.parent.glob("*.crt"):
+        if old == ca_dest:
+            continue
+        try:
+            old_cert = x509.load_pem_x509_certificate(old.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if "Ocelli Local CA" in old_cert.subject.rfc4514_string():
+            try:
+                old.unlink()
+            except OSError:
+                pass
     pem = cert.public_bytes(serialization.Encoding.PEM)
     fd = os.open(ca_dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     with os.fdopen(fd, "wb") as f:
