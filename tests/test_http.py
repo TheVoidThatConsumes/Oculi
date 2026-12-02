@@ -229,3 +229,19 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert result["accepted"] == 2
     assert result["duplicates"] == 1
     assert result["rejected"]
+
+    # Duplicate cases can be merged without losing investigation history.
+    assert request(base, "/api/cases/case-2/merge", "POST",
+                   {"source": "case-1"}, viewer)[0] == 401
+    status, body, _ = request(base, "/api/cases/case-2/merge", "POST",
+                              {"source": "case-1"}, admin)
+    merged = json.loads(body)
+    assert status == 200 and merged["comments"] == 1 and merged["evidence"] == 1
+    status, body, _ = request(base, "/api/cases/case-1", token=viewer)
+    assert json.loads(body)["case"]["status"] == "closed"
+    assert json.loads(body)["comments"] == []
+    status, body, _ = request(base, "/api/cases/case-2", token=viewer)
+    assert json.loads(body)["comments"][0]["body"] == "investigating"
+    assert json.loads(body)["evidence"][0]["value"] == "https://example.test/log"
+    assert request(base, "/api/cases/case-2/merge", "POST",
+                   {"source": "case-2"}, admin)[0] == 400

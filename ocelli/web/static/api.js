@@ -88,6 +88,16 @@ export async function caseComment(id, body) {
   } catch (_) { return null; }
 }
 
+export async function mergeCase(target, source) {
+  try {
+    const r = await req('/api/cases/' + encodeURIComponent(target) + '/merge', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source }),
+    });
+    return r.ok ? await r.json() : null;
+  } catch (_) { return null; }
+}
+
 export async function caseExport(id) {
   try {
     const r = await req('/api/cases/' + encodeURIComponent(id) + '/export');

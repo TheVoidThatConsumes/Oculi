@@ -611,6 +611,28 @@ class _Handler(BaseHTTPRequestHandler):
             self._ingest()
             return
 
+        if path.startswith("/api/cases/") and path.endswith("/merge"):
+            if not self._ok("alert_ack"):
+                self._json(401, {"error": "unauthorized"}); return
+            target = path[len("/api/cases/"):-len("/merge")][:64]
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            if not isinstance(body, dict):
+                self._json(400, {"error": "invalid JSON"}); return
+            try:
+                merged = self.storage.merge_cases(
+                    target, str(body.get("source", "")))
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._audit("case_merge", target=target,
+                        detail={"source": merged["source"],
+                                "comments": merged["comments"],
+                                "evidence": merged["evidence"]})
+            self._json(200, merged); return
+
         if path.startswith("/api/cases/") and path.endswith("/evidence"):
             if not self._ok("alert_ack"):
                 self._json(401, {"error": "unauthorized"}); return

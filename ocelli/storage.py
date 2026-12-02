@@ -1212,6 +1212,81 @@ class Storage:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def merge_cases(self, target: str, source: str) -> dict:
+        """Move comments/evidence from source into target and close source."""
+        target = str(target or "").strip()[:64]
+        source = str(source or "").strip()[:64]
+        if not target or not source:
+            raise ValueError("target and source case ids are required")
+        if target == source:
+            raise ValueError("cannot merge a case into itself")
+        for value in (target, source):
+            if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", value):
+                raise ValueError("invalid case id")
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._lock:
+            trow = self._conn.execute(
+                "SELECT status, assignee, note, due, title, host "
+                "FROM case_state WHERE id=?", (target,),
+            ).fetchone()
+            srow = self._conn.execute(
+                "SELECT status, assignee, note, due, title, host "
+                "FROM case_state WHERE id=?", (source,),
+            ).fetchone()
+            t = dict(trow) if trow else {}
+            s = dict(srow) if srow else {}
+            title = t.get("title") or s.get("title")
+            host = t.get("host") or s.get("host")
+            assignee = t.get("assignee") or s.get("assignee")
+            due = t.get("due") or s.get("due")
+            status = t.get("status") or "open"
+            note = t.get("note") or ""
+            if s.get("note"):
+                extra = f"Merged from {source}: {s['note']}"
+                note = f"{note}\n\n{extra}".strip() if note else extra
+            note = note[:10_000] or None
+            self._conn.execute(
+                """INSERT INTO case_state
+                     (id, status, assignee, note, due, title, host, updated)
+                   VALUES (?,?,?,?,?,?,?,datetime('now'))
+                   ON CONFLICT(id) DO UPDATE SET
+                     status=excluded.status, assignee=excluded.assignee,
+                     note=excluded.note, due=excluded.due,
+                     title=excluded.title, host=excluded.host,
+                     updated=datetime('now')""",
+                (target, status, assignee, note, due, title, host),
+            )
+            source_note = (s.get("note") or "").strip()
+            marker = f"Merged into {target} on {now}."
+            source_note = f"{source_note}\n\n{marker}".strip() if source_note else marker
+            self._conn.execute(
+                """INSERT INTO case_state
+                     (id, status, assignee, note, due, title, host, updated)
+                   VALUES (?, 'closed', ?, ?, NULL, ?, ?, datetime('now'))
+                   ON CONFLICT(id) DO UPDATE SET
+                     status='closed', note=excluded.note, due=NULL,
+                     updated=datetime('now')""",
+                (source, s.get("assignee"), source_note[:10_000],
+                 s.get("title"), s.get("host")),
+            )
+            comments = self._conn.execute(
+                "UPDATE case_comments SET case_id=? WHERE case_id=?",
+                (target, source),
+            ).rowcount
+            evidence = self._conn.execute(
+                "UPDATE case_evidence SET case_id=? WHERE case_id=?",
+                (target, source),
+            ).rowcount
+            self._conn.commit()
+        merged = self.get_case_state(target)
+        return {
+            "target": target,
+            "source": source,
+            "comments": max(0, int(comments)),
+            "evidence": max(0, int(evidence)),
+            "case": merged,
+        }
+
     def overdue_cases(self, now: str | None = None,
                       limit: int = 500) -> list[dict]:
         now = now or datetime.now(timezone.utc).strftime("%Y-%m-%d")

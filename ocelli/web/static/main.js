@@ -418,6 +418,8 @@ function openCase(g) {
   const body = document.getElementById('flyBody');
   const members = (g.members || []).map((m) => `${m.timestamp || ''}  ${m.signature}  ${m.src} -> ${m.dst} ${m.proto || ''}${m.rule ? '  [' + m.rule + ']' : ''}`).join('\n') || 'no members';
   const opt = (v) => `<option value="${v}"${(g.status || 'open') === v ? ' selected' : ''}>${v}</option>`;
+  const others = (s().cases || []).filter((c) => c.id !== g.id && c.status !== 'closed');
+  const mergeOptions = others.map((c) => `<option value="${esc(c.id)}">${esc(c.title)} · ${esc(c.host)} (${esc(c.id)})</option>`).join('');
   body.innerHTML = `<div class="caseform">
     <div class="cfrow">
       <label>Status<select id="caseStatus" class="sel">${opt('open')}${opt('ack')}${opt('closed')}</select></label>
@@ -436,6 +438,8 @@ function openCase(g) {
       <label>Value<input id="caseEvidenceValue" class="search" placeholder="URL, hash, path or note"></label>
     </div>
     <div class="cfactions"><button class="btn" id="caseEvidenceAdd">Add evidence</button><span id="caseEvidenceMsg" class="loginerr"></span></div>
+    ${others.length ? `<div class="cfrow"><label>Merge into<select id="caseMergeTarget" class="sel">${mergeOptions}</select></label></div>
+    <div class="cfactions"><button class="btn" id="caseMerge">Merge this case</button><span id="caseMergeMsg" class="loginerr"></span></div>` : ''}
   </div>`;
   f.hidden = false;
   (async () => {
@@ -522,6 +526,15 @@ function openCase(g) {
         box.appendChild(row);
       }
     } else if (msg) msg.textContent = 'Not permitted or failed';
+  });
+  const mergeBtn = document.getElementById('caseMerge');
+  if (mergeBtn) mergeBtn.addEventListener('click', async () => {
+    const target = document.getElementById('caseMergeTarget').value;
+    if (!target) return;
+    const msg = document.getElementById('caseMergeMsg');
+    const merged = await api.mergeCase(target, g.id);
+    if (merged) { f.hidden = true; load(); }
+    else if (msg) msg.textContent = 'Merge failed or not permitted';
   });
   document.getElementById('caseSave').addEventListener('click', async () => {
     const payload = {

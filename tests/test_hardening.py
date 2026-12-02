@@ -1013,6 +1013,29 @@ def test_prune_with_vacuum_interval_does_not_raise(tmp_path: Path):
     assert s.counts() == {}
 
 
+def test_merge_cases_moves_history_and_closes_source(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.set_case_state("source", due="2026-12-31", title="SSH brute",
+                     host="host-a", note="source note")
+    s.set_case_state("target", title="Brute force", host="host-b",
+                     assignee="analyst")
+    s.add_case_comment("source", "alice", "investigating")
+    s.add_case_evidence("source", "alice", "hash", "abc123")
+    merged = s.merge_cases("target", "source")
+    assert merged["comments"] == 1 and merged["evidence"] == 1
+    assert merged["case"]["id"] == "target"
+    assert merged["case"]["title"] == "Brute force"
+    assert merged["case"]["due"] == "2026-12-31"
+    assert s.case_comments("target")[0]["body"] == "investigating"
+    assert s.case_evidence("target")[0]["value"] == "abc123"
+    assert s.case_comments("source") == []
+    source = s.get_case_state("source")
+    assert source["status"] == "closed" and source["due"] is None
+    assert "Merged into target" in source["note"]
+    with pytest.raises(ValueError):
+        s.merge_cases("target", "target")
+
+
 def test_overdue_cases_expose_context_and_skip_closed(tmp_path: Path):
     s = Storage(tmp_path / "e.db")
     s.set_case_state("case-a", due="2020-01-01", title="SSH brute",
