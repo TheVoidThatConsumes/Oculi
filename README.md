@@ -228,7 +228,9 @@ exception; verify the fingerprint and replace the stale trust entry.
   receive the Ocelli session cookie. Requests on other loopback names are
   redirected to the canonical host. This is the default for both single-user
   and shared/multi-user hosts; no TLS or CA setup is needed for the local
-  dashboard.
+  dashboard. If a browser cannot resolve `*.localhost`, set
+  `web.canonical_host` to `localhost` (less cookie isolation) or `""`
+  (disable the redirect).
 - **Agent/API TLS listener** — server-TLS on `listen` (default
   `127.0.0.1:6969`); serves only `/ingest`, `/health`, and `/auth/me`. It does
   **not** serve the dashboard or analyst APIs.
