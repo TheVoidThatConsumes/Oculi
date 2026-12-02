@@ -432,6 +432,9 @@ def test_persistent_tokens_can_be_revoked(tmp_path: Path):
     a.add_user("wyrm", "pw", role="agent")
     one = a.issue_token("wyrm")
     two = a.issue_token("wyrm")
+    stored = (tmp_path / "users.json").read_text()
+    assert one not in stored and two not in stored
+    assert "sha256:" in stored
     assert a.session(one) and a.session(two)
     assert a.revoke_token("wyrm", one) == 1
     assert a.session(one) is None and a.session(two)

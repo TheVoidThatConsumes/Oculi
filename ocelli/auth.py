@@ -58,6 +58,16 @@ def verify_password(password: str, digest: str, salt: str,
     return hmac.compare_digest(computed, digest)
 
 
+def hash_token(token: str) -> str:
+    return "sha256:" + hashlib.sha256(token.encode()).hexdigest()
+
+
+def token_matches(stored: str, token: str) -> bool:
+    if stored.startswith("sha256:"):
+        return hmac.compare_digest(stored[7:], hashlib.sha256(token.encode()).hexdigest())
+    return hmac.compare_digest(stored, token)
+
+
 class Auth:
     def __init__(self, users_file: str | Path | None = None,
                  require_auth: bool = False, session_ttl: int = 86400):
@@ -196,7 +206,7 @@ class Auth:
             return s
         # Persistent API tokens (agent ships, long-lived integrations).
         for u in self._users.values():
-            if token in (u.get("tokens") or []):
+            if any(token_matches(stored, token) for stored in (u.get("tokens") or [])):
                 return {
                     "username": u["username"],
                     "role": u.get("role", "viewer"),
@@ -211,7 +221,7 @@ class Auth:
         if not u:
             raise ValueError(f"no such user: {username}")
         token = secrets.token_urlsafe(32)
-        u.setdefault("tokens", []).append(token)
+        u.setdefault("tokens", []).append(hash_token(token))
         self.save_users()
         return token
 
@@ -243,7 +253,7 @@ class Auth:
             removed = len(tokens)
             u["tokens"] = []
         else:
-            u["tokens"] = [t for t in tokens if t != token]
+            u["tokens"] = [t for t in tokens if not token_matches(t, token)]
             removed = len(tokens) - len(u["tokens"])
             if removed == 0:
                 raise ValueError("token not found for that user")
@@ -281,6 +291,14 @@ class Auth:
             return
         self.users_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.users_file.with_name(self.users_file.name + ".tmp")
+        # Never persist a newly issued token in plaintext.  Existing legacy
+        # tokens are converted on the next save and remain usable via the
+        # compatibility matcher until then.
+        for u in self._users.values():
+            u["tokens"] = [
+                t if str(t).startswith("sha256:") else hash_token(str(t))
+                for t in (u.get("tokens") or [])
+            ]
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
