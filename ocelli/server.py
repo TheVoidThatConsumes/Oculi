@@ -653,7 +653,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "invalid JSON"}); return
             try:
                 state = self.storage.set_case_state(
-                    case_id, body.get("status"), body.get("assignee"), body.get("note"))
+                    case_id, body.get("status"), body.get("assignee"),
+                    body.get("note"), body.get("due"))
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("case_state", target=case_id, detail=state)

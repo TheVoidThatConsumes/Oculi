@@ -422,6 +422,7 @@ function openCase(g) {
     <div class="cfrow">
       <label>Status<select id="caseStatus" class="sel">${opt('open')}${opt('ack')}${opt('closed')}</select></label>
       <label>Assignee<input id="caseAssignee" class="search" value="${esc(g.assignee || '')}" placeholder="analyst"></label>
+      <label>Due<input type="date" id="caseDue" class="sel" value="${esc((g.due || '').slice(0, 10))}"></label>
     </div>
     <label class="cfnote">Note<textarea id="caseNote" class="search" rows="3">${esc(g.note || '')}</textarea></label>
     <div class="cfactions"><button class="btn pri" id="caseSave">Save</button><span id="caseMsg" class="loginerr"></span></div>
@@ -515,9 +516,10 @@ function openCase(g) {
       status: document.getElementById('caseStatus').value,
       assignee: document.getElementById('caseAssignee').value.trim(),
       note: document.getElementById('caseNote').value,
+      due: document.getElementById('caseDue').value || null,
     };
     const r = await api.updateCase(g.id, payload);
-    if (r) { g.status = r.status; g.assignee = r.assignee; g.note = r.note; f.hidden = true; load(); }
+    if (r) { g.status = r.status; g.assignee = r.assignee; g.note = r.note; g.due = r.due; f.hidden = true; load(); }
     else { const m = document.getElementById('caseMsg'); if (m) m.textContent = 'Not permitted or failed'; }
   });
 }

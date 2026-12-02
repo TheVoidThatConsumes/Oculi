@@ -116,8 +116,14 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
                               {"kind": "link", "value": "https://example.test/log",
                                "note": "captured"}, admin)
     assert status == 200 and json.loads(body)["kind"] == "link"
+    status, body, _ = request(base, "/api/cases/case-1", "POST",
+                              {"due": "2026-12-31"}, admin)
+    assert status == 200 and json.loads(body)["due"] == "2026-12-31"
+    assert request(base, "/api/cases/case-1", "POST",
+                   {"due": "not-a-date"}, admin)[0] == 400
     status, body, _ = request(base, "/api/cases/case-1", token=viewer)
     assert status == 200
+    assert json.loads(body)["case"]["due"] == "2026-12-31"
     assert json.loads(body)["comments"][0]["body"] == "investigating"
     assert json.loads(body)["evidence"][0]["value"] == "https://example.test/log"
     # State-changing browser requests must be same-origin or explicitly
