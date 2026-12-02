@@ -983,6 +983,13 @@ def run(config_path: str) -> None:
     WEB_DIR = resolve_web_dir(cfg)
     STATIC_DIR = WEB_DIR / "static"
     DASHBOARD = WEB_DIR / "dashboard.html"
+    web_cfg = cfg.get("web") or {}
+    if web_cfg.get("enabled", True) and not DASHBOARD.is_file():
+        raise SystemExit(
+            "ocelli: Web assets are missing (dashboard.html); install the "
+            "vendored Web package or set web.enabled=false for an explicit "
+            "headless server"
+        )
 
     listen = cfg.get("listen", "127.0.0.1:8443")
     host, _, port = listen.partition(":")
