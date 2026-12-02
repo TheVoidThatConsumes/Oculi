@@ -71,8 +71,10 @@ def _cmd_up(args) -> int:
         config_mod.dump(server_cfg, s)
 
     local_http = s.get("http_listen") if not args.no_tls else ""
-    web_url = (f"http://{local_http}/" if local_http
-               else f"{scheme}://127.0.0.1:8443/")
+    web_url = f"{scheme}://127.0.0.1:8443/"
+    if local_http:
+        port = str(local_http).rsplit(":", 1)[-1]
+        web_url = f"http://localhost:{port}/"
 
     prefix = [sys.executable, "-m", "ocelli.cli"]
     server_proc = subprocess.Popen(prefix + ["server", "--config", str(server_cfg)])

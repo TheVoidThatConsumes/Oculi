@@ -1257,8 +1257,10 @@ def run(config_path: str) -> None:
           f"{'https' if has_tls else 'http'}://{listen}"
           + (" (agents/API)" if has_tls else ""))
     if http_server:
-        print(f"  local Web: http://{http_listen} (loopback HTTP, no "
-              f"certificate warning)")
+        web_name = ("localhost" if http_host in ("127.0.0.1", "::1",
+                                                "localhost") else http_host)
+        print(f"  local Web: http://{web_name}:{http_port} (loopback HTTP, "
+              f"no certificate warning)")
     print(f"  web: {WEB_DIR}")
     print(f"  auth enforced: {auth.enforced}; corr rules: {len(correlator.rules)}; sigma: {len(sigma_rules)}; "
           f"retention_days: {storage.retention_days}; geoip: {bool(geoip_db)}")

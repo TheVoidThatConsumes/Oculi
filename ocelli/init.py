@@ -450,7 +450,7 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> 
 
     print(f"CA SHA-256: {tls_update['ca_sha256']}", file=sys.stderr)
     if role == "server":
-        print("Local Web: http://127.0.0.1:8444/ (loopback HTTP, no CA trust)",
+        print("Local Web: http://localhost:8444/ (loopback HTTP, no CA trust)",
               file=sys.stderr)
         print("Optional for remote/HTTPS clients: "
               f"ocelli tls trust --config {out}", file=sys.stderr)

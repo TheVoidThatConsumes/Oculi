@@ -46,7 +46,7 @@ ocelli agent  --config agent.json &
 *(run agent on other client machines as well if you have more than one to monitor)*
 
 
-Then open the bundled dashboard: **`http://127.0.0.1:8444`** (loopback HTTP,
+Then open the bundled dashboard: **`http://localhost:8444`** (loopback HTTP,
 no certificate warning). The agent/API listener remains
 `https://127.0.0.1:8443` for local agents and remote clients. The agent tails
 `/var/log/suricata/eve.json` and `/var/log/syslog`, normalizes each event to
@@ -213,7 +213,7 @@ exception; verify the fingerprint and replace the stale trust entry.
 ### TLS model
 
 - **Local Web** — loopback HTTP on `http_listen` (default
-  `127.0.0.1:8444`); no browser trust required.
+  `127.0.0.1:8444`, opened as `localhost:8444`); no browser trust required.
 - **Remote Web / TLS listener** — server-TLS on `listen`; the browser must
   trust the current CA.
 - **Agent → `/ingest`** — server TLS; enable mTLS with `tls.client_auth: true`
