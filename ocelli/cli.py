@@ -59,10 +59,15 @@ def _cmd_up(args) -> int:
     server_cfg = Path(args.server_config) if args.server_config else Path.cwd() / "server.json"
     agent_cfg = Path(args.agent_config) if args.agent_config else Path.cwd() / "agent.json"
 
-    if not server_cfg.exists():
-        _init.init("server", config_dir=cfg_dir, out=server_cfg, deploy_trust=True)
-    if not agent_cfg.exists():
-        _init.init("agent", config_dir=cfg_dir, out=agent_cfg)
+    try:
+        if not server_cfg.exists():
+            _init.init("server", config_dir=cfg_dir, out=server_cfg,
+                       deploy_trust=True)
+        if not agent_cfg.exists():
+            _init.init("agent", config_dir=cfg_dir, out=agent_cfg)
+    except RuntimeError as exc:
+        print(f"ocelli up: {exc}", file=sys.stderr)
+        return 1
 
     scheme = "http" if args.no_tls else "https"
     s = json.loads(server_cfg.read_text())

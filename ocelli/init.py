@@ -502,19 +502,19 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None,
                     print(f"  {item}", file=sys.stderr)
             else:
                 stores = trust_mod.trust_nss(ca_path)
-                if stores:
-                    print("browser trust installed for this user; fully quit "
-                          "and reopen Firefox/Chromium", file=sys.stderr)
-                else:
-                    print("no user NSS store found; install trust when a "
-                          "browser is present with `ocelli tls trust`",
-                          file=sys.stderr)
+                if not stores:
+                    raise RuntimeError(
+                        "no user NSS browser store found; install the CA "
+                        "manually, use --no-browser-trust for a headless "
+                        "server, or use --system-trust with root"
+                    )
+                print("browser trust installed for this user; fully quit "
+                      "and reopen Firefox/Chromium", file=sys.stderr)
         except Exception as exc:
-            if shared or system_trust:
-                raise RuntimeError(
-                    f"required system browser trust deployment failed: {exc}"
-                ) from exc
-            print(f"WARNING: CA trust deployment failed: {exc}", file=sys.stderr)
+            raise RuntimeError(
+                f"CA trust deployment failed: {exc}. Use --no-browser-trust "
+                "only for a headless server, or install trust explicitly."
+            ) from exc
 
     print(f"CA SHA-256: {tls_update['ca_sha256']}", file=sys.stderr)
     if role == "server":
