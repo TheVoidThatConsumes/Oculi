@@ -74,10 +74,11 @@ def _save_checkpoint(path: str | Path | None, inode: int, offset: int) -> None:
     tmp = p.with_name(p.name + ".tmp")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(p.parent, 0o700)
-        except OSError:
-            pass
+        if p.parent != Path("."):
+            try:
+                os.chmod(p.parent, 0o700)
+            except OSError:
+                pass
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"inode": inode, "offset": offset}, f)
@@ -521,10 +522,11 @@ def zeek(log_dir: str | Path, host: str, start_at_end: bool = True,
             return
         payload = {str(p): [i, o] for p, (i, o) in watched.items()}
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(state_path.parent, 0o700)
-        except OSError:
-            pass
+        if state_path.parent != Path("."):
+            try:
+                os.chmod(state_path.parent, 0o700)
+            except OSError:
+                pass
         tmp = state_path.with_name(state_path.name + ".tmp")
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

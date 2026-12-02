@@ -40,6 +40,8 @@ _LEGACY_PBKDF2_ITERS = 200_000
 
 def hash_password(password: str, salt: str | None = None,
                   iterations: int = _PBKDF2_ITERS) -> tuple[str, str]:
+    if not isinstance(password, str) or len(password) > 1024:
+        raise ValueError("password must be a string of at most 1024 characters")
     salt = salt or secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac(
         "sha256", password.encode(), bytes.fromhex(salt), int(iterations)
@@ -290,8 +292,20 @@ class RateLimiter:
         self._failures: dict[str, list[float]] = {}
         self._blocked: dict[str, float] = {}
 
+    def _prune(self, now: float) -> None:
+        if len(self._failures) + len(self._blocked) <= 10_000:
+            return
+        self._failures = {
+            k: [t for t in v if now - t < self.window]
+            for k, v in self._failures.items()
+        }
+        self._failures = {k: v for k, v in self._failures.items() if v}
+        self._blocked = {k: v for k, v in self._blocked.items() if v > now}
+
     def allow(self, key: str, now: float | None = None) -> tuple[bool, int]:
         now = time.monotonic() if now is None else now
+        key = str(key)[:300]
+        self._prune(now)
         until = self._blocked.get(key, 0.0)
         if until > now:
             return False, int(until - now) + 1
@@ -299,6 +313,7 @@ class RateLimiter:
 
     def fail(self, key: str, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
+        key = str(key)[:300]
         stamps = [t for t in self._failures.get(key, []) if now - t < self.window]
         stamps.append(now)
         if len(stamps) >= self.max_failures:
@@ -306,6 +321,7 @@ class RateLimiter:
             self._failures.pop(key, None)
         else:
             self._failures[key] = stamps
+        self._prune(now)
 
     def reset(self, key: str) -> None:
         self._failures.pop(key, None)

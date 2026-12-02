@@ -643,7 +643,7 @@ class _Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._json(400, {"error": "invalid JSON"})
             return
-        username = str(body.get("username", ""))
+        username = str(body.get("username", ""))[:200]
         ip = self.client_address[0] if self.client_address else "?"
         keys = (f"ip:{ip}", f"user:{ip}|{username.lower()}")
         limiter = self.login_limiter or RateLimiter()

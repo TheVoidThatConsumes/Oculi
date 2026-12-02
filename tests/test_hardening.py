@@ -315,6 +315,14 @@ def test_require_auth_without_users_fails_closed(tmp_path: Path):
     assert a.startup_error
 
 
+def test_oversized_passwords_are_rejected_without_hashing(tmp_path: Path):
+    a = Auth(tmp_path / "users.json")
+    with pytest.raises(ValueError):
+        a.add_user("u", "x" * 2000, role="admin")
+    a.add_user("u", "pw", role="admin")
+    assert a.authenticate("u", "x" * 2000) is None
+
+
 def test_legacy_password_hash_is_upgraded_on_login(tmp_path: Path):
     from ocelli.auth import _LEGACY_PBKDF2_ITERS, _PBKDF2_ITERS, hash_password
 

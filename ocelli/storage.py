@@ -1017,8 +1017,8 @@ class Storage:
                 "note": row["note"] if row else None,
             }
             if status is not None: cur["status"] = status
-            if assignee is not None: cur["assignee"] = assignee
-            if note is not None: cur["note"] = note
+            if assignee is not None: cur["assignee"] = str(assignee)[:200]
+            if note is not None: cur["note"] = str(note)[:10_000]
             self._conn.execute(
                 """INSERT INTO alert_state (eid, status, assignee, note, updated)
                    VALUES (?,?,?,?,datetime('now'))
@@ -1044,8 +1044,8 @@ class Storage:
                 "note": row["note"] if row else None,
             }
             if status is not None: cur["status"] = status
-            if assignee is not None: cur["assignee"] = assignee
-            if note is not None: cur["note"] = note
+            if assignee is not None: cur["assignee"] = str(assignee)[:200]
+            if note is not None: cur["note"] = str(note)[:10_000]
             self._conn.execute(
                 """INSERT INTO case_state (id, status, assignee, note, updated)
                    VALUES (?,?,?,?,datetime('now'))
