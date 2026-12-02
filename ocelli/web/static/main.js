@@ -425,7 +425,7 @@ function openCase(g) {
       <label>Due<input type="date" id="caseDue" class="sel" value="${esc((g.due || '').slice(0, 10))}"></label>
     </div>
     <label class="cfnote">Note<textarea id="caseNote" class="search" rows="3">${esc(g.note || '')}</textarea></label>
-    <div class="cfactions"><button class="btn pri" id="caseSave">Save</button><span id="caseMsg" class="loginerr"></span></div>
+    <div class="cfactions"><button class="btn pri" id="caseSave">Save</button><button class="btn" id="caseExport">Export JSON</button><span id="caseMsg" class="loginerr"></span></div>
     <div class="cftl">${esc(members)}</div>
     <div class="cfnote"><b>Comments</b><div id="caseComments">loading…</div></div>
     <label class="cfnote">Comment<textarea id="caseComment" class="search" rows="2" placeholder="Investigation note"></textarea></label>
@@ -489,6 +489,18 @@ function openCase(g) {
         box.appendChild(row);
       }
     } else if (msg) msg.textContent = 'Not permitted or failed';
+  });
+  document.getElementById('caseExport').addEventListener('click', async () => {
+    const data = await api.caseExport(g.id);
+    if (!data) return;
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'case-' + g.id + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(a.href);
   });
   document.getElementById('caseEvidenceAdd').addEventListener('click', async () => {
     const value = (document.getElementById('caseEvidenceValue').value || '').trim();

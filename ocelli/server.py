@@ -460,6 +460,18 @@ class _Handler(BaseHTTPRequestHandler):
             window = max(0, min(window, 30 * 86400))
             self._json(200, {"window_seconds": window,
                              "cases": self.storage.cases(window_seconds=window)})
+        elif path.startswith("/api/cases/") and path.endswith("/export"):
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            case_id = path[len("/api/cases/"):-len("/export")][:64]
+            if not case_id or "/" in case_id:
+                self._json(404, {"error": "not found"}); return
+            self._json(200, {
+                "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "case": self.storage.get_case_state(case_id),
+                "comments": self.storage.case_comments(case_id),
+                "evidence": self.storage.case_evidence(case_id),
+            })
         elif path.startswith("/api/cases/"):
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return

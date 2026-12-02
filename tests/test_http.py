@@ -126,6 +126,11 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert json.loads(body)["case"]["due"] == "2026-12-31"
     assert json.loads(body)["comments"][0]["body"] == "investigating"
     assert json.loads(body)["evidence"][0]["value"] == "https://example.test/log"
+    status, body, _ = request(base, "/api/cases/case-1/export", token=viewer)
+    assert status == 200
+    exported = json.loads(body)
+    assert exported["case"]["due"] == "2026-12-31"
+    assert exported["evidence"][0]["kind"] == "link"
     # State-changing browser requests must be same-origin or explicitly
     # allowlisted; a hostile page cannot submit a POST with the session cookie.
     assert request(base, "/api/search", "POST", {"size": 1}, admin,
