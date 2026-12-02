@@ -529,6 +529,8 @@ function openCase(g) {
       assignee: document.getElementById('caseAssignee').value.trim(),
       note: document.getElementById('caseNote').value,
       due: document.getElementById('caseDue').value || null,
+      title: g.title,
+      host: g.host,
     };
     const r = await api.updateCase(g.id, payload);
     if (r) { g.status = r.status; g.assignee = r.assignee; g.note = r.note; g.due = r.due; f.hidden = true; load(); }

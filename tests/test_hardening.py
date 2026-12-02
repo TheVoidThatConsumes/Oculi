@@ -958,6 +958,17 @@ def test_prune_with_vacuum_interval_does_not_raise(tmp_path: Path):
     assert s.counts() == {}
 
 
+def test_overdue_cases_expose_context_and_skip_closed(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.set_case_state("case-a", due="2020-01-01", title="SSH brute",
+                     host="host-a")
+    s.set_case_state("case-b", due="2020-01-01", status="closed",
+                     title="closed", host="host-b")
+    rows = s.overdue_cases(now="2026-12-02")
+    assert [r["id"] for r in rows] == ["case-a"]
+    assert rows[0]["title"] == "SSH brute" and rows[0]["host"] == "host-a"
+
+
 def test_rules_replay_reports_matches_without_writing(tmp_path: Path, capsys):
     from types import SimpleNamespace
     from ocelli.cli import _cmd_rules

@@ -132,6 +132,8 @@ class Storage:
                 assignee TEXT,
                 note     TEXT,
                 due      TEXT,
+                title    TEXT,
+                host     TEXT,
                 updated  TEXT NOT NULL DEFAULT (datetime('now'))
             )
             """
@@ -168,10 +170,11 @@ class Storage:
             "CREATE INDEX IF NOT EXISTS idx_case_evidence_case "
             "ON case_evidence(case_id, id)"
         )
-        try:
-            self._conn.execute("ALTER TABLE case_state ADD COLUMN due TEXT")
-        except sqlite3.OperationalError:
-            pass  # already present
+        for column in ("due", "title", "host"):
+            try:
+                self._conn.execute(f"ALTER TABLE case_state ADD COLUMN {column} TEXT")
+            except sqlite3.OperationalError:
+                pass  # already present
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS meta (
@@ -1087,7 +1090,8 @@ class Storage:
 
     def set_case_state(self, case_id: str, status: str | None = None,
                        assignee: str | None = None, note: str | None = None,
-                       due: str | None = None) -> dict:
+                       due: str | None = None, title: str | None = None,
+                       host: str | None = None) -> dict:
         if status is not None and status not in ("open", "ack", "closed"):
             raise ValueError("status must be open, ack or closed")
         if due is not None:
@@ -1099,27 +1103,34 @@ class Storage:
                     raise ValueError("due must be an ISO date/datetime") from exc
         with self._lock:
             row = self._conn.execute(
-                "SELECT status, assignee, note, due FROM case_state WHERE id=?", (case_id,)
+                "SELECT status, assignee, note, due, title, host "
+                "FROM case_state WHERE id=?", (case_id,)
             ).fetchone()
             cur = {
                 "status": row["status"] if row else "open",
                 "assignee": row["assignee"] if row else None,
                 "note": row["note"] if row else None,
                 "due": row["due"] if row else None,
+                "title": row["title"] if row else None,
+                "host": row["host"] if row else None,
             }
             if status is not None: cur["status"] = status
             if assignee is not None: cur["assignee"] = str(assignee)[:200]
             if note is not None: cur["note"] = str(note)[:10_000]
             if due is not None: cur["due"] = due
+            if title is not None: cur["title"] = str(title)[:500]
+            if host is not None: cur["host"] = str(host)[:200]
             self._conn.execute(
-                """INSERT INTO case_state (id, status, assignee, note, due, updated)
-                   VALUES (?,?,?,?,?,datetime('now'))
+                """INSERT INTO case_state
+                     (id, status, assignee, note, due, title, host, updated)
+                   VALUES (?,?,?,?,?,?,?,datetime('now'))
                    ON CONFLICT(id) DO UPDATE SET
                      status=excluded.status, assignee=excluded.assignee,
                      note=excluded.note, due=excluded.due,
+                     title=excluded.title, host=excluded.host,
                      updated=datetime('now')""",
                 (case_id, cur["status"], cur["assignee"], cur["note"],
-                 cur["due"]),
+                 cur["due"], cur["title"], cur["host"]),
             )
             self._conn.commit()
         return {"id": case_id, **cur}
@@ -1127,7 +1138,8 @@ class Storage:
     def get_case_state(self, case_id: str) -> dict:
         with self._lock:
             row = self._conn.execute(
-                "SELECT status, assignee, note, due, updated FROM case_state WHERE id=?",
+                "SELECT status, assignee, note, due, title, host, updated "
+                "FROM case_state WHERE id=?",
                 (case_id,),
             ).fetchone()
         return {
@@ -1136,6 +1148,8 @@ class Storage:
             "assignee": row["assignee"] if row else None,
             "note": row["note"] if row else None,
             "due": row["due"] if row else None,
+            "title": row["title"] if row else None,
+            "host": row["host"] if row else None,
             "updated": row["updated"] if row else None,
         }
 
@@ -1195,6 +1209,19 @@ class Storage:
                 "SELECT id, case_id, ts, actor, kind, value, note "
                 "FROM case_evidence WHERE case_id=? ORDER BY id ASC LIMIT ?",
                 (str(case_id)[:64], limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def overdue_cases(self, now: str | None = None,
+                      limit: int = 500) -> list[dict]:
+        now = now or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        limit = max(1, min(int(limit), 5000))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, status, assignee, note, due, title, host "
+                "FROM case_state WHERE due IS NOT NULL AND due != '' "
+                "AND due < ? AND status != 'closed' ORDER BY due ASC LIMIT ?",
+                (now, limit),
             ).fetchall()
         return [dict(r) for r in rows]
 

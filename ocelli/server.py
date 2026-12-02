@@ -667,7 +667,8 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 state = self.storage.set_case_state(
                     case_id, body.get("status"), body.get("assignee"),
-                    body.get("note"), body.get("due"))
+                    body.get("note"), body.get("due"), body.get("title"),
+                    body.get("host"))
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("case_state", target=case_id, detail=state)
@@ -1179,6 +1180,46 @@ def _retention_loop(storage: Storage, stop: threading.Event) -> None:
         stop.wait(300)  # re-run every 5 minutes
 
 
+def _case_sla_loop(storage: Storage, alerting_cfg: dict | None,
+                   alerting_dir: Path | None, stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            today = time.strftime("%Y-%m-%d", time.gmtime())
+            for case in storage.overdue_cases(now=today):
+                rid = f"ocelli-case-overdue:{case['id']}:{case['due']}"
+                alert = {
+                    "event_type": "alert",
+                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "source": "ocelli-case",
+                    "host": case.get("host") or "ocelli",
+                    "id": rid,
+                    "data": {
+                        "alert": {
+                            "signature_id": "CASE-SLA",
+                            "signature": "Case overdue",
+                            "category": "case",
+                            "severity": 3,
+                            "severity_label": "MEDIUM",
+                            "metadata": {
+                                "signature_severity": ["Medium"],
+                                "ocelli_rule": ["CASE-SLA"],
+                            },
+                        },
+                        "case": {
+                            "id": case["id"],
+                            "title": case.get("title") or "Case overdue",
+                            "due": case["due"],
+                            "assignee": case.get("assignee"),
+                        },
+                    },
+                }
+                if storage.insert(alert):
+                    emit_alert(alert, alerting_cfg or {}, alerting_dir)
+        except Exception:
+            pass
+        stop.wait(60)
+
+
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
     storage_cfg = cfg.get("storage", {})
@@ -1402,6 +1443,11 @@ def run(config_path: str) -> None:
     stop = threading.Event()
     t = threading.Thread(target=_retention_loop, args=(storage, stop), daemon=True)
     t.start()
+    threading.Thread(
+        target=_case_sla_loop,
+        args=(storage, alerting_cfg, alerting_dir, stop),
+        name="ocelli-case-sla", daemon=True,
+    ).start()
     if http_server:
         threading.Thread(
             target=http_server.serve_forever, name="ocelli-local-web", daemon=True
