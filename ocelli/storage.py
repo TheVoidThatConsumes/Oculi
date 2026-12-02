@@ -152,6 +152,23 @@ class Storage:
         )
         self._conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS case_evidence (
+                id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                case_id TEXT NOT NULL,
+                ts      TEXT NOT NULL DEFAULT (datetime('now')),
+                actor   TEXT NOT NULL,
+                kind    TEXT NOT NULL,
+                value   TEXT NOT NULL,
+                note    TEXT
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_case_evidence_case "
+            "ON case_evidence(case_id, id)"
+        )
+        self._conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS meta (
                 key   TEXT PRIMARY KEY,
                 value TEXT
@@ -1126,6 +1143,39 @@ class Storage:
             rows = self._conn.execute(
                 "SELECT id, case_id, ts, actor, body FROM case_comments "
                 "WHERE case_id=? ORDER BY id ASC LIMIT ?",
+                (str(case_id)[:64], limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_case_evidence(self, case_id: str, actor: str, kind: str,
+                          value: str, note: str | None = None) -> dict:
+        kind = str(kind or "").strip().lower()
+        if kind not in ("link", "hash", "path", "text"):
+            raise ValueError("evidence kind must be link, hash, path or text")
+        value = str(value or "").strip()
+        if not value:
+            raise ValueError("evidence value must not be empty")
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO case_evidence (case_id, actor, kind, value, note) "
+                "VALUES (?,?,?,?,?)",
+                (str(case_id)[:64], str(actor)[:200], kind,
+                 value[:2000], (str(note)[:5000] if note else None)),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT id, case_id, ts, actor, kind, value, note "
+                "FROM case_evidence WHERE id=?",
+                (cur.lastrowid,),
+            ).fetchone()
+        return dict(row)
+
+    def case_evidence(self, case_id: str, limit: int = 200) -> list[dict]:
+        limit = max(1, min(int(limit), 500))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, case_id, ts, actor, kind, value, note "
+                "FROM case_evidence WHERE case_id=? ORDER BY id ASC LIMIT ?",
                 (str(case_id)[:64], limit),
             ).fetchall()
         return [dict(r) for r in rows]

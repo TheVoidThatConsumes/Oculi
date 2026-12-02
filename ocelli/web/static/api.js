@@ -88,6 +88,16 @@ export async function caseComment(id, body) {
   } catch (_) { return null; }
 }
 
+export async function caseEvidence(id, payload) {
+  try {
+    const r = await req('/api/cases/' + encodeURIComponent(id) + '/evidence', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return r.ok ? await r.json() : null;
+  } catch (_) { return null; }
+}
+
 export async function reports() {
   try { const r = await req('/api/reports'); return r.ok ? (await r.json()).reports : []; }
   catch (_) { return []; }

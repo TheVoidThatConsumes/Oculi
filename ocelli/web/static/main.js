@@ -429,6 +429,12 @@ function openCase(g) {
     <div class="cfnote"><b>Comments</b><div id="caseComments">loading…</div></div>
     <label class="cfnote">Comment<textarea id="caseComment" class="search" rows="2" placeholder="Investigation note"></textarea></label>
     <div class="cfactions"><button class="btn" id="caseCommentAdd">Add comment</button><span id="caseCommentMsg" class="loginerr"></span></div>
+    <div class="cfnote"><b>Evidence</b><div id="caseEvidence">loading…</div></div>
+    <div class="cfrow">
+      <label>Kind<select id="caseEvidenceKind" class="sel"><option>link</option><option>hash</option><option>path</option><option>text</option></select></label>
+      <label>Value<input id="caseEvidenceValue" class="search" placeholder="URL, hash, path or note"></label>
+    </div>
+    <div class="cfactions"><button class="btn" id="caseEvidenceAdd">Add evidence</button><span id="caseEvidenceMsg" class="loginerr"></span></div>
   </div>`;
   f.hidden = false;
   (async () => {
@@ -437,16 +443,32 @@ function openCase(g) {
     if (!box) return;
     box.textContent = '';
     const rows = (detail && detail.comments) || [];
-    if (!rows.length) { box.textContent = 'No comments yet.'; return; }
-    const list = document.createElement('div');
-    rows.forEach((c) => {
+    if (!rows.length) { box.textContent = 'No comments yet.'; }
+    else {
+      const list = document.createElement('div');
+      rows.forEach((c) => {
+        const row = document.createElement('div');
+        row.className = 'dim';
+        row.style.whiteSpace = 'pre-wrap';
+        row.textContent = `${c.ts || ''} ${c.actor || ''}: ${c.body || ''}`;
+        list.appendChild(row);
+      });
+      box.appendChild(list);
+    }
+    const evbox = document.getElementById('caseEvidence');
+    if (!evbox) return;
+    evbox.textContent = '';
+    const evrows = (detail && detail.evidence) || [];
+    if (!evrows.length) { evbox.textContent = 'No evidence yet.'; return; }
+    const evlist = document.createElement('div');
+    evrows.forEach((e) => {
       const row = document.createElement('div');
       row.className = 'dim';
       row.style.whiteSpace = 'pre-wrap';
-      row.textContent = `${c.ts || ''} ${c.actor || ''}: ${c.body || ''}`;
-      list.appendChild(row);
+      row.textContent = `${e.ts || ''} ${e.actor || ''} [${e.kind || ''}] ${e.value || ''}${e.note ? ' — ' + e.note : ''}`;
+      evlist.appendChild(row);
     });
-    box.appendChild(list);
+    evbox.appendChild(evlist);
   })();
   document.getElementById('caseCommentAdd').addEventListener('click', async () => {
     const input = document.getElementById('caseComment');
@@ -463,6 +485,27 @@ function openCase(g) {
         row.className = 'dim';
         row.style.whiteSpace = 'pre-wrap';
         row.textContent = `${saved.ts || ''} ${saved.actor || ''}: ${saved.body || ''}`;
+        box.appendChild(row);
+      }
+    } else if (msg) msg.textContent = 'Not permitted or failed';
+  });
+  document.getElementById('caseEvidenceAdd').addEventListener('click', async () => {
+    const value = (document.getElementById('caseEvidenceValue').value || '').trim();
+    const msg = document.getElementById('caseEvidenceMsg');
+    if (!value) return;
+    const saved = await api.caseEvidence(g.id, {
+      kind: document.getElementById('caseEvidenceKind').value,
+      value,
+    });
+    if (saved) {
+      document.getElementById('caseEvidenceValue').value = '';
+      const box = document.getElementById('caseEvidence');
+      if (box) {
+        if (box.textContent === 'No evidence yet.') box.textContent = '';
+        const row = document.createElement('div');
+        row.className = 'dim';
+        row.style.whiteSpace = 'pre-wrap';
+        row.textContent = `${saved.ts || ''} ${saved.actor || ''} [${saved.kind || ''}] ${saved.value || ''}`;
         box.appendChild(row);
       }
     } else if (msg) msg.textContent = 'Not permitted or failed';
