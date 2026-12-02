@@ -224,6 +224,25 @@ def test_bundled_sigma_content_matches_common_events():
         "syslog", {"message": "Failed password", "src_ip": "5.6.7.8"}, 6)) is False
 
 
+def test_disabled_user_loses_login_sessions_and_tokens(tmp_path: Path):
+    from ocelli.auth import Auth
+
+    a = Auth(tmp_path / "users.json")
+    a.add_user("alice", "pw", role="admin")
+    token = a.issue_token("alice")
+    session = a.authenticate("alice", "pw")
+    assert session and a.session(token) and a.session(session)
+    a.set_disabled("alice")
+    assert a.authenticate("alice", "pw") is None
+    assert a.session(token) is None and a.session(session) is None
+    assert a.list_users()[0]["disabled"] is True
+    a.set_disabled("alice", False)
+    assert a.authenticate("alice", "pw")
+    # Disabling revokes persistent tokens permanently; re-enabling does not
+    # restore a credential that may have been stolen.
+    assert a.session(token) is None
+
+
 def test_sigma_timeframe_count_aggregation():
     from ocelli import sigma
 
@@ -571,12 +590,15 @@ def test_cli_user_changes_are_audited_without_secrets(tmp_path: Path):
     assert _cmd_user(SimpleNamespace(action="mfa", **base)) == 0
     assert _cmd_user(SimpleNamespace(
         action="mfa", **{**base, "disable_mfa": True})) == 0
+    assert _cmd_user(SimpleNamespace(action="disable", **base)) == 0
+    assert _cmd_user(SimpleNamespace(action="enable", **base)) == 0
     audit = tmp_path / "user-audit.jsonl"
     assert stat.S_IMODE(audit.stat().st_mode) == 0o600
     text = audit.read_text()
     assert "user_add" in text and "user_token_issue" in text
     assert "user_token_revoke" in text
     assert "user_mfa_enable" in text and "user_mfa_disable" in text
+    assert "user_disable" in text and "user_enable" in text
     assert "pw" not in text
 
 

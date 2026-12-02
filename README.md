@@ -78,6 +78,8 @@ ocelli user passwd --username admin --revoke-tokens  # password reset + token re
 ocelli user mfa --username admin                    # enroll TOTP, print secret + recovery codes once
 ocelli user mfa --username admin --new-recovery     # replace recovery codes
 ocelli user mfa --username admin --disable          # local recovery if the device is lost
+ocelli user disable --username analyst              # block login, clear sessions, revoke tokens
+ocelli user enable  --username analyst              # re-enable (tokens must be reissued)
 ```
 
 Put the agent token in `agent.json` as `"auth_token": "…"`. Token values are
@@ -94,7 +96,9 @@ recovery codes are stored as SHA-256 hashes and removed when used. MFA applies
 to interactive dashboard logins, not persistent API/agent tokens. A local
 `ocelli user mfa --disable` remains available if the authenticator is lost.
 The TOTP secret is kept in the mode-0600 `users.json`, so protect that file
-like any other credential store.
+like any other credential store. Disabling a user clears that user's browser
+sessions, blocks login, and revokes persistent tokens; re-enabling does not
+restore revoked tokens.
 
 The dashboard's canonical origin is `https://localhost:7777`; other loopback
 names redirect to it. The session cookie is Secure and host-only. For
@@ -128,7 +132,8 @@ timestamp (falling back to evaluation time), and throttle after firing. Sigma
 rules are loaded from `rules.sigma_dir` plus the bundled rules; the supported
 condition subset includes `and`, `or`, `not`, parentheses,
 `N of prefix*`/`all of them`, and stateful `timeframe` rules using
-`selection | count() > N` (optionally grouped `by field`).
+`selection | count() > N` (optionally grouped `by field`). Aggregation windows
+are process-local and reset when the server restarts.
 
 Replay stored events through the bundled and configured rules without writing
 generated alerts:

@@ -153,6 +153,7 @@ class Auth:
                 str(u["username"]): (
                     u.get("hash"), u.get("salt"), u.get("iterations"),
                     u.get("role", "viewer"),
+                    bool(u.get("disabled")),
                     bool((u.get("mfa") or {}).get("enabled")),
                 )
                 for u in self._users.values()
@@ -203,7 +204,7 @@ class Auth:
         """
         self.reload_if_changed()
         u = self._users.get(username)
-        if not u:
+        if not u or u.get("disabled"):
             return "invalid_credentials", None
         current_iterations = int(u.get("iterations", _LEGACY_PBKDF2_ITERS))
         if not verify_password(
@@ -318,6 +319,8 @@ class Auth:
             return s
         # Persistent API tokens (agent ships, long-lived integrations).
         for u in self._users.values():
+            if u.get("disabled"):
+                continue
             if any(token_matches(stored, token) for stored in (u.get("tokens") or [])):
                 return {
                     "username": u["username"],
@@ -358,6 +361,16 @@ class Auth:
             if session.get("username") == username:
                 self._sessions.pop(token, None)
 
+    def set_disabled(self, username: str, disabled: bool = True) -> None:
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        u["disabled"] = bool(disabled)
+        if disabled:
+            self._clear_sessions(username)
+            u["tokens"] = []
+        self.save_users()
+
     def revoke_token(self, username: str, token: str | None = None) -> int:
         """Remove one token, or all tokens when token is None."""
         u = self._users.get(username)
@@ -389,7 +402,8 @@ class Auth:
         return [
             {"username": u["username"], "role": u.get("role", "viewer"),
              "tokens": len(u.get("tokens") or []),
-             "mfa": bool((u.get("mfa") or {}).get("enabled"))}
+             "mfa": bool((u.get("mfa") or {}).get("enabled")),
+             "disabled": bool(u.get("disabled"))}
             for u in self._users.values()
         ]
 

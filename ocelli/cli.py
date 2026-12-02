@@ -212,6 +212,17 @@ def _cmd_user(args) -> int:
         print(token)
         return 0
 
+    if args.action in ("disable", "enable"):
+        disabled = args.action == "disable"
+        try:
+            auth.set_disabled(args.username, disabled)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        audit("user_disable" if disabled else "user_enable", args.username)
+        print(f"user {args.username!r} {'disabled' if disabled else 'enabled'}")
+        return 0
+
     if args.action == "mfa":
         try:
             if getattr(args, "disable_mfa", False):
@@ -249,7 +260,8 @@ def _cmd_user(args) -> int:
             return 0
         for u in users:
             print(f"{u['username']}\t{u['role']}\t{u['tokens']} token(s)"
-                  f"\tmfa={'yes' if u['mfa'] else 'no'}")
+                  f"\tmfa={'yes' if u['mfa'] else 'no'}"
+                  f"\t{'disabled' if u['disabled'] else 'active'}")
         return 0
 
     print(f"unknown user action: {args.action}", file=sys.stderr)
@@ -850,6 +862,8 @@ def build_parser() -> argparse.ArgumentParser:
                               ("token", "issue a persistent API token"),
                               ("revoke-token", "revoke persistent API tokens"),
                               ("mfa", "enroll or manage TOTP MFA"),
+                              ("disable", "disable a user and revoke its tokens"),
+                              ("enable", "re-enable a disabled user"),
                               ("list", "list users")):
         p = usub.add_parser(action, help=help_text)
         p.add_argument("--users-file", default=None)
