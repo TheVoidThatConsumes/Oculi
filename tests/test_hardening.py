@@ -573,6 +573,58 @@ def test_alert_file_is_private_and_rotates(tmp_path: Path):
     assert (tmp_path / "alerts.jsonl.1").exists()
 
 
+def test_split_listen_handles_ipv4_ipv6_and_bare_port():
+    from ocelli.server import _split_listen
+
+    assert _split_listen("127.0.0.1:8443") == ("127.0.0.1", 8443)
+    assert _split_listen("[::1]:8443") == ("::1", 8443)
+    assert _split_listen("8443") == ("127.0.0.1", 8443)
+
+
+# ---- TLS CA lifecycle ----
+
+def test_init_is_idempotent_and_preserves_existing_config(tmp_path: Path):
+    cfg_dir = tmp_path / "cfg"
+    out = tmp_path / "server.json"
+    init.init("server", config_dir=cfg_dir, out=out)
+    ca_before = (cfg_dir / "ca.crt").read_bytes()
+    cert_before = (cfg_dir / "server.crt").read_bytes()
+    cfg = json.loads(out.read_text())
+    assert cfg["tls"]["ca_sha256"]
+    cfg["listen"] = "127.0.0.1:9999"
+    cfg["custom"] = "keep-me"
+    config.dump(out, cfg)
+
+    init.init("server", config_dir=cfg_dir, out=out)
+    assert (cfg_dir / "ca.crt").read_bytes() == ca_before
+    assert (cfg_dir / "server.crt").read_bytes() == cert_before
+    again = json.loads(out.read_text())
+    assert again["listen"] == "127.0.0.1:9999"
+    assert again["custom"] == "keep-me"
+    assert again["tls"]["ca_sha256"] == cfg["tls"]["ca_sha256"]
+
+
+def test_init_refuses_incomplete_ca_material(tmp_path: Path):
+    cfg_dir = tmp_path / "cfg"
+    out = tmp_path / "server.json"
+    init.init("server", config_dir=cfg_dir, out=out)
+    (cfg_dir / "ca.key").unlink()
+    with pytest.raises(RuntimeError, match="incomplete"):
+        init.init("server", config_dir=cfg_dir, out=out)
+
+
+def test_ca_pin_rejects_substitution(tmp_path: Path):
+    from ocelli.trust import verify_pin
+
+    cfg_dir = tmp_path / "cfg"
+    init.init("server", config_dir=cfg_dir, out=tmp_path / "server.json")
+    ca = cfg_dir / "ca.crt"
+    good = verify_pin(ca, None)
+    assert verify_pin(ca, good) == good
+    with pytest.raises(ValueError, match="mismatch"):
+        verify_pin(ca, "00" * 32)
+
+
 # ---- backup / retention ----
 
 def test_storage_backup_is_consistent_and_verifiable(tmp_path: Path):

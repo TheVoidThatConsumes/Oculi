@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import ipaddress
+import json
 import os
 import socket
 import sys
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import NameOID
 
 from . import config
@@ -44,11 +45,16 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
     return {
         "role": "server",
         "listen": "127.0.0.1:8443",
+        # Local Web is served over loopback HTTP, so browsers never need to
+        # trust a private CA. Agents and remote clients still use `listen`
+        # over HTTPS. Set to false to disable the local HTTP listener.
+        "http_listen": "127.0.0.1:8444",
         "data_dir": str(data_dir),
         "tls": {
             "ca": str(config_dir / "ca.crt"),
             "cert": str(config_dir / "server.crt"),
             "key": str(config_dir / "server.key"),
+            "ca_sha256": "",
             "client_auth": False,
         },
         "storage": {
@@ -83,6 +89,7 @@ def _agent_example(config_dir: Path) -> dict:
             "ca": str(config_dir / "ca.crt"),
             "cert": str(config_dir / "agent.crt"),
             "key": str(config_dir / "agent.key"),
+            "ca_sha256": "",
         },
         # Batches are spooled here while the server is unreachable, then
         # replayed oldest-first.  Keep this on a partition with headroom.
@@ -154,23 +161,53 @@ def _cert_pem(cert) -> bytes:
     return cert.public_bytes(serialization.Encoding.PEM)
 
 
+def ca_fingerprint(cert: x509.Certificate) -> str:
+    """Uppercase SHA-256 fingerprint of a certificate's DER bytes."""
+    return cert.fingerprint(hashes.SHA256()).hex().upper()
+
+
 def _load_or_create_ca(config_dir: Path):
     """Return the CA cert + key, creating a self-signed CA if absent.
 
     A CA is generated once and reused across server/agent ``init`` runs so both
-    roles trust the same issuer.
+    roles trust the same issuer.  Incomplete CA material is a hard error: the
+    old behaviour silently generated a replacement CA when only the private key
+    was missing, which invalidated every browser/system trust anchor.
     """
     cert_path = config_dir / "ca.crt"
     key_path = config_dir / "ca.key"
-    if cert_path.exists() and key_path.exists():
+    has_cert, has_key = cert_path.exists(), key_path.exists()
+    if has_cert != has_key:
+        missing = key_path if has_cert else cert_path
+        raise RuntimeError(
+            "refusing to generate a new Ocelli CA: CA material is incomplete "
+            f"({missing} is missing). Restore the missing file or perform an "
+            "explicit rotation; existing browser/server trust must not be "
+            "replaced implicitly."
+        )
+    if has_cert and has_key:
         # Repair permissions on installs created before the hardening pass.
         for p, mode in ((cert_path, 0o644), (key_path, 0o600)):
             try:
                 os.chmod(p, mode)
             except OSError:
                 pass
-        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
-        key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+        try:
+            cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+            key = serialization.load_pem_private_key(
+                key_path.read_bytes(), password=None
+            )
+            if key.public_key().public_numbers() != cert.public_key().public_numbers():
+                raise ValueError("CA certificate and private key do not match")
+            expiry = getattr(cert, "not_valid_after_utc", None)
+            if expiry is None:
+                expiry = cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+            if expiry <= datetime.datetime.now(datetime.timezone.utc):
+                raise ValueError("CA certificate has expired; rotate explicitly")
+        except Exception as exc:
+            raise RuntimeError(
+                f"cannot use Ocelli CA in {config_dir}: {exc}"
+            ) from exc
         return cert, key, cert_path, key_path
 
     key = _new_key()
@@ -214,6 +251,59 @@ def _load_or_create_ca(config_dir: Path):
     except OSError:
         pass
     return cert, key, cert_path, key_path
+
+
+def _role_cert_usable(cert_path: Path, key_path: Path, ca_cert,
+                      is_server: bool) -> bool:
+    """True when an existing role cert/key is valid under the current CA.
+
+    Re-running ``ocelli init`` must not rotate the server/agent certificate
+    unnecessarily; doing so churns browser exceptions and pinned client
+    configurations even though the CA is unchanged.
+    """
+    if not (cert_path.exists() and key_path.exists()):
+        return False
+    try:
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        key = serialization.load_pem_private_key(
+            key_path.read_bytes(), password=None
+        )
+        if key.public_key().public_numbers() != cert.public_key().public_numbers():
+            return False
+        if cert.issuer != ca_cert.subject:
+            return False
+        ca_cert.public_key().verify(
+            cert.signature,
+            cert.tbs_certificate_bytes,
+            padding.PKCS1v15(),
+            cert.signature_hash_algorithm,
+        )
+        now = datetime.datetime.now(datetime.timezone.utc)
+        expiry = getattr(cert, "not_valid_after_utc", None)
+        if expiry is None:
+            expiry = cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+        if expiry <= now + datetime.timedelta(days=7):
+            return False
+        eku = cert.extensions.get_extension_for_class(
+            x509.ExtendedKeyUsage
+        ).value
+        want = (x509.oid.ExtendedKeyUsageOID.SERVER_AUTH if is_server
+                else x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH)
+        if want not in eku:
+            return False
+        if is_server:
+            san = cert.extensions.get_extension_for_class(
+                x509.SubjectAlternativeName
+            ).value
+            dns = set(san.get_values_for_type(x509.DNSName))
+            ips = set(san.get_values_for_type(x509.IPAddress))
+            if ("localhost" not in dns
+                    or ipaddress.ip_address("127.0.0.1") not in ips
+                    or ipaddress.ip_address("::1") not in ips):
+                return False
+        return True
+    except Exception:
+        return False
 
 
 def _issue_cert(ca_cert, ca_key, cn: str, config_dir: Path, name: str, is_server: bool):
@@ -308,19 +398,57 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> 
     is_server = role == "server"
 
     ca_cert, ca_key, ca_path, _ = _load_or_create_ca(config_dir)
-    cert_path, key_path = _issue_cert(
-        ca_cert, ca_key,
-        cn=f"Ocelli {role}",
-        config_dir=config_dir,
-        name=role,
-        is_server=is_server,
-    )
+    cert_path = config_dir / f"{role}.crt"
+    key_path = config_dir / f"{role}.key"
+    if not _role_cert_usable(cert_path, key_path, ca_cert, is_server):
+        cert_path, key_path = _issue_cert(
+            ca_cert, ca_key,
+            cn=f"Ocelli {role}",
+            config_dir=config_dir,
+            name=role,
+            is_server=is_server,
+        )
 
-    example["tls"]["ca"] = str(ca_path)
-    example["tls"]["cert"] = str(cert_path)
-    example["tls"]["key"] = str(key_path)
+    tls_update = {
+        "ca": str(ca_path),
+        "cert": str(cert_path),
+        "key": str(key_path),
+        "ca_sha256": ca_fingerprint(ca_cert),
+    }
 
     out = Path(out) if out else Path.cwd() / f"{role}.json"
-    config.dump(out, example)
-    print(f"generated CA + {role} cert in {config_dir}", file=sys.stderr)
+    if out.exists():
+        # Re-running init must not wipe auth, storage, rules, or other
+        # operator settings. Preserve the config and update TLS material only.
+        try:
+            existing = json.loads(out.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"refusing to overwrite unreadable config {out}: {exc}"
+            ) from exc
+        if not isinstance(existing, dict):
+            raise RuntimeError(f"refusing to overwrite non-object config {out}")
+        old_role = existing.get("role")
+        if old_role and old_role != role:
+            raise RuntimeError(
+                f"refusing to overwrite {out}: it is a {old_role} config, "
+                f"not {role}"
+            )
+        existing.setdefault("role", role)
+        existing.setdefault("tls", {})
+        existing["tls"].update(tls_update)
+        config.dump(out, existing)
+        print(f"kept existing config; updated TLS material in {out}",
+              file=sys.stderr)
+    else:
+        example["tls"].update(tls_update)
+        config.dump(out, example)
+        print(f"generated CA + {role} cert in {config_dir}", file=sys.stderr)
+
+    print(f"CA SHA-256: {tls_update['ca_sha256']}", file=sys.stderr)
+    if role == "server":
+        print("Local Web: http://127.0.0.1:8444/ (loopback HTTP, no CA trust)",
+              file=sys.stderr)
+        print("Optional for remote/HTTPS clients: "
+              f"ocelli tls trust --config {out}", file=sys.stderr)
     return out

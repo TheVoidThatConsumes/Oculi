@@ -124,6 +124,7 @@ class _Handler(BaseHTTPRequestHandler):
     correlator: Correlator
     geoip_db: str | None = None
     cors: list[str] = []
+    allowed_hosts: set[str] | None = None
     alerting_cfg: dict | None = None
     alerting_dir: Path | None = None
     sigma_rules: list | None = None
@@ -205,6 +206,33 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _origin_ok(self) -> bool:
+        """Reject cross-site state-changing requests from browsers.
+
+        Agents/CLI clients send no Origin. Same-origin browser POSTs send the
+        exact scheme+host. Configured CORS origins are allowed explicitly.
+        """
+        origin = self.headers.get("Origin")
+        if origin in (self.cors or []):
+            return True
+        fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
+        if fetch_site in ("cross-site", "same-site"):
+            return False
+        if not origin:
+            return True
+        host = self.headers.get("Host", "")
+        scheme = "https" if self.tls else "http"
+        return origin.rstrip("/") == f"{scheme}://{host}"
+
+    def _host_ok(self) -> bool:
+        """Host allowlist for the loopback Web listener (DNS rebinding)."""
+        if self.allowed_hosts is None:
+            return True
+        host = self.headers.get("Host", "").strip().lower()
+        if not host:
+            return True  # non-browser HTTP/1.0 client
+        return host in self.allowed_hosts
+
     def _cors(self) -> None:
         # CORS is OFF by default: the dashboard is served same-origin. A
         # deliberate cross-origin deployment must list its exact origins;
@@ -219,6 +247,9 @@ class _Handler(BaseHTTPRequestHandler):
                              "Authorization, Content-Type")
 
     def do_OPTIONS(self):  # noqa: N802
+        if not self._host_ok():
+            self._json(403, {"error": "host not allowed"})
+            return
         origin = self.headers.get("Origin")
         if not origin or origin not in (self.cors or []):
             self._json(403, {"error": "origin not allowed"})
@@ -306,6 +337,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         path = urlparse(self.path).path
+        if not self._host_ok():
+            self._json(403, {"error": "host not allowed"})
+            return
         if not self._rate_ok(path):
             return
 
@@ -438,6 +472,15 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
+        if not self._host_ok():
+            self._json(403, {"error": "host not allowed"})
+            return
+        if not self.tls and path == "/ingest":
+            self._json(426, {"error": "event ingest requires the TLS listener"})
+            return
+        if not self._origin_ok():
+            self._json(403, {"error": "cross-origin request rejected"})
+            return
         if not self._rate_ok(path) or not self._body_ok():
             return
 
@@ -943,6 +986,40 @@ th{{color:#6b7280;font-weight:600;}}
         pass
 
 
+def _split_listen(value: str, default_port: int = 8443) -> tuple[str, int]:
+    """Split ``host:port`` including bracketed IPv6 forms."""
+    value = str(value)
+    if value.startswith("["):
+        host, _, rest = value[1:].partition("]")
+        port = rest.lstrip(":")
+    else:
+        host, sep, port = value.partition(":")
+        if not sep:
+            host, port = "127.0.0.1", value
+    try:
+        return host, int(port or default_port)
+    except ValueError as exc:
+        raise SystemExit(f"ocelli: invalid listen address: {value!r}") from exc
+
+
+def _clone_handler(source, tls_enabled: bool,
+                   allowed_hosts: set[str] | None = None):
+    """Create a handler class sharing server state but with its own TLS flag."""
+    class Handler(_Handler):
+        pass
+    Handler.allowed_hosts = allowed_hosts
+    for name in (
+        "storage", "auth", "correlator", "geoip_db", "cors",
+        "alerting_cfg", "alerting_dir", "sigma_rules", "case_window_seconds",
+        "request_limiter", "ingest_limiter", "health_stale_after", "mitre_map",
+        "started_at", "ingest_stats", "recent_rejects", "login_limiter",
+    ):
+        if hasattr(source, name):
+            setattr(Handler, name, getattr(source, name))
+    Handler.tls = bool(tls_enabled)
+    return Handler
+
+
 def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    geoip_db: str | None, cors: list[str] | None,
                    alerting_cfg: dict | None = None, alerting_dir=None,
@@ -992,14 +1069,11 @@ def run(config_path: str) -> None:
         )
 
     listen = str(cfg.get("listen", "127.0.0.1:8443"))
-    if listen.startswith("["):
-        host, _, rest = listen[1:].partition("]")
-        port = rest.lstrip(":")
-    else:
-        host, sep, port = listen.partition(":")
-        if not sep:
-            host, port = "127.0.0.1", listen
-    port = int(port or 8443)
+    host, port = _split_listen(listen)
+    http_listen = cfg.get("http_listen", "127.0.0.1:8444")
+    if http_listen is False or not web_cfg.get("enabled", True):
+        http_listen = ""
+    http_listen = str(http_listen or "").strip()
 
     auth_cfg = cfg.get("auth", {})
     try:
@@ -1107,6 +1181,16 @@ def run(config_path: str) -> None:
     handler.login_limiter = RateLimiter()
     tls = cfg.get("tls", {}) or {}
     secure_tls_permissions(tls)
+    if tls.get("ca") and tls.get("ca_sha256"):
+        from .trust import verify_pin
+        try:
+            verify_pin(tls["ca"], tls["ca_sha256"])
+        except Exception as exc:
+            raise SystemExit(
+                f"ocelli: refusing to start with a changed CA: {exc}. "
+                "Restore the CA or run `ocelli tls pin` after an explicit "
+                "rotation."
+            )
     if tls.get("client_auth"):
         if not tls.get("ca"):
             raise SystemExit(
@@ -1117,11 +1201,12 @@ def run(config_path: str) -> None:
                 "ocelli: tls.client_auth is enabled but auth is not enforced; "
                 "configure users/API tokens (or disable client_auth)"
             )
-    handler.tls = bool(tls.get("cert") and tls.get("key"))
+    tls = cfg.get("tls", {})
+    has_tls = bool(tls.get("cert") and tls.get("key"))
+    handler.tls = has_tls
     server = ThreadingHTTPServer((host, port), handler)
 
-    tls = cfg.get("tls", {})
-    if tls.get("cert") and tls.get("key"):
+    if has_tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(tls["cert"], tls["key"])
         if tls.get("client_auth") and tls.get("ca"):
@@ -1129,11 +1214,39 @@ def run(config_path: str) -> None:
             ctx.verify_mode = ssl.CERT_REQUIRED
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
 
+    http_server = None
+    if has_tls and http_listen:
+        http_host, http_port = _split_listen(http_listen, 8444)
+        if http_host not in ("127.0.0.1", "::1", "localhost"):
+            raise SystemExit(
+                "ocelli: http_listen must stay on loopback; use the TLS "
+                "listener for remote access"
+            )
+        if http_port == port and http_host == host:
+            raise SystemExit("ocelli: http_listen must differ from listen")
+        allowed_hosts = {
+            f"localhost:{http_port}", f"localhost:{http_port}",
+            f"127.0.0.1:{http_port}", f"[::1]:{http_port}",
+            "localhost", "localhost", "127.0.0.1", "[::1]",
+        }
+        http_handler = _clone_handler(handler, tls_enabled=False,
+                                      allowed_hosts=allowed_hosts)
+        http_server = ThreadingHTTPServer((http_host, http_port), http_handler)
+
     stop = threading.Event()
     t = threading.Thread(target=_retention_loop, args=(storage, stop), daemon=True)
     t.start()
+    if http_server:
+        threading.Thread(
+            target=http_server.serve_forever, name="ocelli-local-web", daemon=True
+        ).start()
 
-    print(f"ocelli server listening on {'https' if tls.get('cert') else 'http'}://{listen}")
+    print(f"ocelli server listening on "
+          f"{'https' if has_tls else 'http'}://{listen}"
+          + (" (agents/API)" if has_tls else ""))
+    if http_server:
+        print(f"  local Web: http://{http_listen} (loopback HTTP, no "
+              f"certificate warning)")
     print(f"  web: {WEB_DIR}")
     print(f"  auth enforced: {auth.enforced}; corr rules: {len(correlator.rules)}; sigma: {len(sigma_rules)}; "
           f"retention_days: {storage.retention_days}; geoip: {bool(geoip_db)}")
@@ -1143,5 +1256,8 @@ def run(config_path: str) -> None:
         pass
     finally:
         stop.set()
+        if http_server:
+            http_server.shutdown()
+            http_server.server_close()
         server.server_close()
         storage.close()

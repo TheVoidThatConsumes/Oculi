@@ -46,8 +46,9 @@ ocelli agent  --config agent.json &
 *(run agent on other client machines as well if you have more than one to monitor)*
 
 
-Then open the bundled dashboard: **`https://127.0.0.1:8443`** (server-TLS,
-same-origin). The agent tails
+Then open the bundled dashboard: **`http://127.0.0.1:8444`** (loopback HTTP,
+no certificate warning). The agent/API listener remains
+`https://127.0.0.1:8443` for local agents and remote clients. The agent tails
 `/var/log/suricata/eve.json` and `/var/log/syslog`, normalizes each event to
 the Ocelli envelope, and POSTs it over TLS to `/ingest`. The server stores it
 in SQLite and serves the query API + dashboard from the same origin.
@@ -155,10 +156,29 @@ loginctl enable-linger "$USER"        # already done on most desktops
 
 ### TLS trust
 
-TLS is on by default (`ca.crt` / `server.crt` / `server.key`). The CA is
-private to this installation, so the browser must trust **the current CA**.
-Adding a CA under the same nickname does not replace an older one; delete the
-old entry first. Firefox must be fully quit and reopened to reload NSS trust.
+The local Web listener is loopback HTTP specifically so a browser never has to
+trust a private CA. This is the same default model used by Kibana and Grafana;
+browsers treat loopback as a secure context for Web APIs
+(https://web.dev/articles/when-to-use-local-https). The trade-off is that HTTP
+cookies are not isolated by port (RFC 6265), so use this default on a
+single-user/trusted host. Shared or multi-user hosts should use HTTPS. The
+loopback handler validates `Host`, `Origin`, and `Sec-Fetch-Site`, and rejects
+event ingest; those are the DNS-rebinding and CSRF controls recommended for
+localhost services (https://github.blog/security/application-security/localhost-dangers-cors-and-dns-rebinding/).
+
+The agent/API listener is TLS by default (`ca.crt` / `server.crt` /
+`server.key`). If you expose the Web UI remotely, or use a browser against the
+TLS listener, trust **the current CA**:
+
+```bash
+ocelli tls fingerprint --config server.json
+ocelli tls trust --config server.json
+```
+
+The `trust` command replaces any older `Ocelli Local CA` entry in the user NSS
+stores and verifies the fingerprint after import. Firefox must be fully quit
+and reopened to reload NSS. Adding a CA under the same nickname does not
+replace an older one; the command deletes the old entries first.
 
 ```bash
 # Check the CA you are about to trust.
@@ -187,7 +207,10 @@ exception; verify the fingerprint and replace the stale trust entry.
 
 ### TLS model
 
-- **Web/read endpoints** — plain server-TLS (browser trusts the local CA).
+- **Local Web** — loopback HTTP on `http_listen` (default
+  `127.0.0.1:8444`); no browser trust required.
+- **Remote Web / TLS listener** — server-TLS on `listen`; the browser must
+  trust the current CA.
 - **Agent → `/ingest`** — server TLS; enable mTLS with `tls.client_auth: true`
   (the agent already presents its client cert when configured).
 - CORS is off by default because the dashboard is served same-origin. A

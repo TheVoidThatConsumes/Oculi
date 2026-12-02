@@ -28,7 +28,9 @@ def http_server(tmp_path: Path):
     handler = _build_handler(storage, auth, Correlator(), None,
                              ["http://allowed.example"], {}, tmp_path, [])
     handler.login_limiter = RateLimiter()
-    handler.tls = False
+    # Treat the test transport as the TLS/API listener so ingest is allowed;
+    # the loopback HTTP listener deliberately rejects /ingest.
+    handler.tls = True
     handler.health_stale_after = 900
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -44,13 +46,14 @@ def http_server(tmp_path: Path):
 
 
 def request(base: str, path: str, method: str = "GET", body=None, token=None,
-            origin=None):
+            origin=None, extra=None):
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if origin:
         headers["Origin"] = origin
+    headers.update(extra or {})
     req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -95,6 +98,17 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert request(base, "/api/alerts/1", "POST", {"status": "ack"}, viewer)[0] == 401
 
     admin = login(base, "admin")
+    # State-changing browser requests must be same-origin or explicitly
+    # allowlisted; a hostile page cannot submit a POST with the session cookie.
+    assert request(base, "/api/search", "POST", {"size": 1}, admin,
+                   origin="http://evil.example")[0] == 403
+    assert request(base, "/api/search", "POST", {"size": 1}, admin,
+                   origin="http://allowed.example")[0] == 200
+    assert request(base, "/api/search", "POST", {"size": 1}, admin,
+                   extra={"Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert request(base, "/api/search", "POST", {"size": 1}, admin,
+                   extra={"Sec-Fetch-Site": "same-origin"})[0] == 200
+
     injection = {
         "size": 1,
         "aggs": [{

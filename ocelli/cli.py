@@ -57,6 +57,7 @@ def _cmd_up(args) -> int:
         _init.init("agent", config_dir=cfg_dir, out=agent_cfg)
 
     scheme = "http" if args.no_tls else "https"
+    s = json.loads(server_cfg.read_text())
 
     # make sure the agent ships to the local server
     a = json.loads(agent_cfg.read_text())
@@ -66,9 +67,12 @@ def _cmd_up(args) -> int:
     config_mod.dump(agent_cfg, a)
 
     if args.no_tls:
-        s = json.loads(server_cfg.read_text())
         s["tls"] = {}
         config_mod.dump(server_cfg, s)
+
+    local_http = s.get("http_listen") if not args.no_tls else ""
+    web_url = (f"http://{local_http}/" if local_http
+               else f"{scheme}://127.0.0.1:8443/")
 
     prefix = [sys.executable, "-m", "ocelli.cli"]
     server_proc = subprocess.Popen(prefix + ["server", "--config", str(server_cfg)])
@@ -76,11 +80,11 @@ def _cmd_up(args) -> int:
     agent_proc = subprocess.Popen(prefix + ["agent", "--config", str(agent_cfg)])
 
     print("\nocelli up")
-    print(f"  server : {scheme}://127.0.0.1:8443")
-    print(f"  Web    : {scheme}://127.0.0.1:8443/   (dual-theme: SIEM + Supply Chain)")
-    print(f"  config : {server_cfg}  ,  {agent_cfg}")
+    print(f"  Web    : {web_url}   (local; no certificate warning)")
     if not args.no_tls:
-        print(f"  CA     : {cfg_dir / 'ca.crt'}  (trust for browser, or `ocelli up --no-tls`)")
+        print(f"  agents : https://127.0.0.1:8443/")
+        print(f"  CA     : {cfg_dir / 'ca.crt'}  (only needed for remote clients)")
+    print(f"  config : {server_cfg}  ,  {agent_cfg}")
     print("  Ctrl-C to stop.\n")
 
     try:
@@ -316,11 +320,23 @@ def _cmd_doctor(args) -> int:
                         print("auth bind: FAILED — non-loopback listen without auth")
                         failed = True
 
+            ca = tls.get("ca")
+            if ca and tls.get("ca_sha256"):
+                from .trust import verify_pin
+                try:
+                    verify_pin(ca, tls["ca_sha256"])
+                    print("tls pin: ok")
+                except Exception as exc:
+                    print(f"tls pin: FAILED — {exc}")
+                    failed = True
+            elif ca:
+                print("tls pin: warning — no tls.ca_sha256; run "
+                      "`ocelli tls pin` after verifying the fingerprint")
+
             # Browser trust is separate from the TLS files: after a CA
             # rotation, NSS can still hold an older "Ocelli Local CA" and
             # report SEC_ERROR_BAD_SIGNATURE. Warn without failing when no
             # browser store is present.
-            ca = tls.get("ca")
             if ca and Path(ca).exists():
                 try:
                     from cryptography import x509 as _x509
@@ -387,6 +403,72 @@ def _cmd_doctor(args) -> int:
                     failed = True
 
     return 1 if failed else 0
+
+
+def _cmd_tls(args) -> int:
+    from pathlib import Path
+    from cryptography import x509 as _x509
+    from . import config as config_mod
+    from . import trust as trust_mod
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    ca_path = (cfg.get("tls") or {}).get("ca")
+    if not ca_path:
+        print("config has no tls.ca", file=sys.stderr)
+        return 1
+    try:
+        cert = trust_mod.load_ca(ca_path)
+    except Exception as exc:
+        print(f"CA: {exc}", file=sys.stderr)
+        return 1
+    fp = trust_mod.fingerprint(cert)
+    human = trust_mod.format_fingerprint(fp)
+
+    if args.action == "fingerprint":
+        print(f"CA: {Path(ca_path).expanduser()}")
+        print(f"CA SHA-256: {human}")
+        print(f"subject: {cert.subject.rfc4514_string()}")
+        expiry = getattr(cert, "not_valid_after_utc", None)
+        print(f"expires: {expiry.isoformat() if expiry else cert.not_valid_after}")
+        value = (cfg.get("tls") or {}).get("cert")
+        if value:
+            try:
+                leaf = _x509.load_pem_x509_certificate(Path(value).read_bytes())
+                print("cert SHA-256: " + trust_mod.format_fingerprint(
+                    trust_mod.fingerprint(leaf)
+                ))
+            except Exception:
+                print("cert: unreadable")
+        return 0
+
+    if args.action == "pin":
+        cfg.setdefault("tls", {})["ca_sha256"] = fp
+        config_mod.dump(args.config, cfg)
+        print(f"pinned CA SHA-256: {human}")
+        return 0
+
+    if args.action == "trust":
+        try:
+            updated = trust_mod.trust_nss(ca_path)
+        except Exception as exc:
+            print(f"trust: {exc}", file=sys.stderr)
+            return 1
+        if not updated:
+            print("trust: no user NSS database found (no browser profile?)")
+        for db, value in updated:
+            print(f"trusted {trust_mod.format_fingerprint(value)} in {db}")
+        print("Fully quit Firefox, then reopen it; running Firefox keeps the "
+              "old trust database cached.")
+        if sys.platform.startswith("linux"):
+            print("For command-line/system clients:")
+            print("  " + trust_mod.system_trust_command(ca_path))
+        return 0
+
+    return 2
 
 
 def _cmd_backup(args) -> int:
@@ -528,6 +610,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--config", default=None,
                           help="also check config, TLS key mode, auth, Web, storage")
     p_doctor.set_defaults(func=_cmd_doctor)
+
+    p_tls = sub.add_parser("tls", help="CA fingerprint, pin, and browser trust")
+    p_tls.add_argument("action", choices=["fingerprint", "trust", "pin"])
+    p_tls.add_argument("--config", default="server.json")
+    p_tls.set_defaults(func=_cmd_tls)
 
     p_backup = sub.add_parser("backup", help="write a consistent database backup")
     p_backup.add_argument("--config", default="server.json")

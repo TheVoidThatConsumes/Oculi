@@ -357,6 +357,15 @@ def run(config_path: str) -> None:
     spool = Spool(spool_dir, cfg.get("spool_max_bytes", 256 * 1024 * 1024))
     agent_tls = cfg.get("tls") or {}
     secure_tls_permissions(agent_tls)
+    if agent_tls.get("ca") and agent_tls.get("ca_sha256"):
+        from .trust import verify_pin
+        try:
+            verify_pin(agent_tls["ca"], agent_tls["ca_sha256"])
+        except Exception as exc:
+            raise SystemExit(
+                f"ocelli agent: refusing to start with a changed CA: {exc}. "
+                "Restore the CA or update the pin after an explicit rotation."
+            )
     shipper = Shipper(cfg.get("server_url", "https://127.0.0.1:8443"),
                       agent_tls, cfg.get("auth_token"),
                       dead_letter_path=failed_file)
