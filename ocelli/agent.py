@@ -325,7 +325,9 @@ def _build_streams(c: dict, host: str,
                         collectors.syslog_stream(path, host, include, exclude, cp)))
     if c.get("zeek"):
         path = c["zeek"]
-        streams.append(("zeek", lambda path=path: collectors.zeek(path, host)))
+        cp = _tail_state(state_dir, "zeek", path)
+        streams.append(("zeek", lambda path=path, cp=cp:
+                        collectors.zeek(path, host, state_file=cp)))
     if c.get("journald"):
         include = c.get("journald_include")
         exclude = c.get("journald_exclude")

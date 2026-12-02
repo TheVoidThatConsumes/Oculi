@@ -494,6 +494,27 @@ def test_syslog_timestamp_is_not_in_the_future():
     assert ts <= datetime.now(timezone.utc)
 
 
+def test_zeek_resumes_from_durable_checkpoint(tmp_path: Path):
+    log = tmp_path / "conn.log"
+    log.write_text(
+        "#separator \\x09\n"
+        "#fields\tts\tuid\tid.orig_h\tid.resp_h\tid.resp_p\n"
+        "#types\ttime\tstring\taddr\taddr\tport\n"
+        "1700000000\tC1\t1.2.3.4\t5.6.7.8\t443\n"
+        "1700000001\tC2\t1.2.3.5\t5.6.7.9\t80\n"
+    )
+    state = tmp_path / "zeek-state.json"
+    first = collectors.zeek(tmp_path, "h", start_at_end=False, state_file=state)
+    assert next(first)["data"]["uid"] == "C1"
+    first.close()
+    saved = json.loads(state.read_text())
+    assert saved[str(log)][1] > 0
+
+    second = collectors.zeek(tmp_path, "h", start_at_end=True, state_file=state)
+    assert next(second)["data"]["uid"] == "C2"
+    second.close()
+
+
 def test_sca_accepts_json_octal_forms(tmp_path: Path):
     p = tmp_path / "f"
     p.write_text("x")

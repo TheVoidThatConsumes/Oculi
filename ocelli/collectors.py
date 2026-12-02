@@ -480,12 +480,14 @@ def _zeek_normalize(et: str, data: dict) -> dict:
     return out
 
 
-def zeek(log_dir: str | Path, host: str, start_at_end: bool = True) -> Iterator[dict]:
+def zeek(log_dir: str | Path, host: str, start_at_end: bool = True,
+         state_file: str | Path | None = None) -> Iterator[dict]:
     """Tail a Zeek log directory and normalize new TSV rows.
 
     Maps conn/dns/http/ssl/ssh logs to flow/dns/http/tls/ssh event types.
     Offsets are tracked per inode so rotation/truncation does not replay or
-    stall a log.  ``start_at_end=False`` is useful for replay/tests.
+    stall a log.  ``start_at_end=False`` is useful for replay/tests.  When
+    ``state_file`` is supplied, offsets survive an agent restart.
     """
     log_dir = Path(log_dir)
     if not log_dir.is_dir():
@@ -499,50 +501,103 @@ def zeek(log_dir: str | Path, host: str, start_at_end: bool = True) -> Iterator[
 
     # path -> (inode, byte offset)
     watched: dict[Path, tuple[int, int]] = {}
+    state_path = Path(state_file) if state_file else None
+    if state_path and state_path.exists():
+        try:
+            saved = json.loads(state_path.read_text())
+            for name, pos in saved.items():
+                watched[Path(name)] = (int(pos[0]), int(pos[1]))
+        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+            watched = {}
 
-    while True:
-        produced = False
-        for p in candidates:
-            if not p.is_file():
-                continue
+    last_save = 0.0
+
+    def save_state(force: bool = False) -> None:
+        nonlocal last_save
+        if not state_path:
+            return
+        now = time.monotonic()
+        if not force and now - last_save < 2.0:
+            return
+        payload = {str(p): [i, o] for p, (i, o) in watched.items()}
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(state_path.parent, 0o700)
+        except OSError:
+            pass
+        tmp = state_path.with_name(state_path.name + ".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, state_path)
+            os.chmod(state_path, 0o600)
+            last_save = now
+        except OSError:
             try:
-                st = p.stat()
+                tmp.unlink()
             except OSError:
-                continue
+                pass
 
-            if p not in watched:
-                watched[p] = (st.st_ino, st.st_size if start_at_end else 0)
-            inode, offset = watched[p]
-            if st.st_ino != inode or st.st_size < offset:
-                # Rotated or truncated: read the replacement from the start.
-                offset = 0
+    try:
+        while True:
+            produced = False
+            for p in candidates:
+                if not p.is_file():
+                    continue
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
 
-            fields = _parse_zeek_fields(p)
-            if not fields:
-                continue
+                if p not in watched:
+                    watched[p] = (st.st_ino, st.st_size if start_at_end else 0)
+                inode, offset = watched[p]
+                if st.st_ino != inode or st.st_size < offset:
+                    # Rotated or truncated: read the replacement from the start.
+                    offset = 0
 
-            et = ZEK_LOG_TYPES.get(p.stem) or ZEK_LOG_TYPES.get(
-                p.name.split(".", 1)[0], "flow"
-            )
-            with p.open(errors="replace") as f:
-                f.seek(offset)
-                for line in f:
-                    if line.startswith("#"):
-                        continue
-                    row = line.rstrip("\n").split("\t")
-                    if not row:
-                        continue
-                    data = {name: row[i] for name, i in fields.items() if i < len(row)}
-                    ev = _envelope(et, "zeek", host, _zeek_normalize(et, data))
-                    source_ts = _iso_from_epoch(data.get("ts"))
-                    if source_ts:
-                        ev["timestamp"] = source_ts
-                    yield ev
-                watched[p] = (st.st_ino, f.tell())
-            produced = True
-        if not produced:
-            time.sleep(0.5)
-        time.sleep(0.2)
+                fields = _parse_zeek_fields(p)
+                if not fields:
+                    continue
+
+                et = ZEK_LOG_TYPES.get(p.stem) or ZEK_LOG_TYPES.get(
+                    p.name.split(".", 1)[0], "flow"
+                )
+                with p.open(errors="replace") as f:
+                    f.seek(offset)
+                    # readline() rather than iteration: text-file iteration
+                    # uses read-ahead and disables tell(), which we need for
+                    # durable per-record checkpoints.
+                    while True:
+                        line = f.readline()
+                        if not line:
+                            break
+                        if line.startswith("#"):
+                            continue
+                        row = line.rstrip("\n").split("\t")
+                        if not row:
+                            continue
+                        data = {name: row[i] for name, i in fields.items() if i < len(row)}
+                        ev = _envelope(et, "zeek", host, _zeek_normalize(et, data))
+                        source_ts = _iso_from_epoch(data.get("ts"))
+                        if source_ts:
+                            ev["timestamp"] = source_ts
+                        # Persist progress per record, not only at EOF: a
+                        # shutdown while the generator is paused at `yield`
+                        # must not replay the record.
+                        watched[p] = (st.st_ino, f.tell())
+                        yield ev
+                produced = True
+            if produced:
+                save_state()
+            else:
+                time.sleep(0.5)
+            time.sleep(0.2)
+    finally:
+        save_state(force=True)
 
 
 def journald(host: str, include: str | None = None,
