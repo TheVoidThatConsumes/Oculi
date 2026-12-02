@@ -189,7 +189,7 @@ def test_bundled_sigma_content_matches_common_events():
     by_id = {r.get("id"): r for r in rules}
     for rule_id in ("SIGMA-SSH-BRUTE-WINDOW", "SIGMA-SSH-ROOT-LOGIN",
                     "SIGMA-AUDIT-USER-ADD", "SIGMA-HTTP-SENSITIVE-PROBE",
-                    "SIGMA-YARA-MATCH"):
+                    "SIGMA-YARA-MATCH", "SIGMA-TLS-NO-SNI"):
         assert rule_id in by_id
 
     def ev(event_type, data, second=0):
@@ -211,6 +211,13 @@ def test_bundled_sigma_content_matches_common_events():
                               ev("http", {"http": {"url": "/index.html"}}))
     assert sigma.evaluate(by_id["SIGMA-YARA-MATCH"],
                           ev("malware", {"path": "/tmp/x", "rules": ["test"]}))
+    assert sigma.evaluate(by_id["SIGMA-TLS-NO-SNI"],
+                          ev("tls", {"tls": {"ja4": "other"}}))
+    assert not sigma.evaluate(by_id["SIGMA-TLS-NO-SNI"],
+                              ev("tls", {"tls": {"sni": "example.com"}}))
+    assert not sigma.evaluate(
+        by_id["SIGMA-TLS-NO-SNI"],
+        ev("tls", {"tls": {"ja4": "t13i090900_f91f431d341e_d4929ced8316"}}))
 
     engine = sigma.AggregationEngine()
     window = by_id["SIGMA-SSH-BRUTE-WINDOW"]
@@ -1098,6 +1105,23 @@ def test_merge_cases_moves_history_and_closes_source(tmp_path: Path):
     assert "Merged into target" in source["note"]
     with pytest.raises(ValueError):
         s.merge_cases("target", "target")
+
+
+def test_case_timeline_returns_host_events_in_order(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.set_case_state("case-a", title="SSH brute", host="host-a")
+    for second, host in ((1, "host-a"), (2, "host-b"), (3, "host-a")):
+        s.insert({
+            "event_type": "syslog",
+            "timestamp": f"2026-12-01T00:00:0{second}Z",
+            "source": "rsyslog", "host": host,
+            "data": {"message": f"event {second}"},
+        })
+    timeline = s.case_timeline("case-a")
+    assert timeline["host"] == "host-a"
+    assert [e["timestamp"] for e in timeline["events"]] == [
+        "2026-12-01T00:00:01Z", "2026-12-01T00:00:03Z"]
+    assert s.case_timeline("missing") is None
 
 
 def test_overdue_cases_expose_context_and_skip_closed(tmp_path: Path):

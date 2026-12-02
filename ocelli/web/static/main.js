@@ -438,6 +438,7 @@ function openCase(g) {
       <label>Value<input id="caseEvidenceValue" class="search" placeholder="URL, hash, path or note"></label>
     </div>
     <div class="cfactions"><button class="btn" id="caseEvidenceAdd">Add evidence</button><span id="caseEvidenceMsg" class="loginerr"></span></div>
+    <div class="cfnote"><b>Host timeline</b><div id="caseTimeline">loading…</div></div>
     ${others.length ? `<div class="cfrow"><label>Merge into<select id="caseMergeTarget" class="sel">${mergeOptions}</select></label></div>
     <div class="cfactions"><button class="btn" id="caseMerge">Merge this case</button><span id="caseMergeMsg" class="loginerr"></span></div>` : ''}
   </div>`;
@@ -474,6 +475,25 @@ function openCase(g) {
       evlist.appendChild(row);
     });
     evbox.appendChild(evlist);
+  })();
+  (async () => {
+    const box = document.getElementById('caseTimeline');
+    if (!box) return;
+    const data = await api.caseTimeline(g.id, 100);
+    box.textContent = '';
+    const rows = (data && data.events) || [];
+    if (!rows.length) { box.textContent = 'No host events.'; return; }
+    const list = document.createElement('div');
+    rows.forEach((e) => {
+      const d = e.data || {};
+      const msg = d.message || (d.alert && d.alert.signature) || '';
+      const row = document.createElement('div');
+      row.className = 'dim';
+      row.style.whiteSpace = 'pre-wrap';
+      row.textContent = `${e.timestamp || ''} [${e.event_type || ''}/${e.source || ''}] ${msg}`;
+      list.appendChild(row);
+    });
+    box.appendChild(list);
   })();
   document.getElementById('caseCommentAdd').addEventListener('click', async () => {
     const input = document.getElementById('caseComment');

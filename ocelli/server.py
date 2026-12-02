@@ -460,6 +460,21 @@ class _Handler(BaseHTTPRequestHandler):
             window = max(0, min(window, 30 * 86400))
             self._json(200, {"window_seconds": window,
                              "cases": self.storage.cases(window_seconds=window)})
+        elif path.startswith("/api/cases/") and path.endswith("/timeline"):
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            case_id = path[len("/api/cases/"):-len("/timeline")][:64]
+            if not case_id or "/" in case_id:
+                self._json(404, {"error": "not found"}); return
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                limit = int(qs.get("limit", ["200"])[0])
+            except (TypeError, ValueError):
+                self._json(400, {"error": "limit must be an integer"}); return
+            timeline = self.storage.case_timeline(case_id, limit=limit)
+            if timeline is None:
+                self._json(404, {"error": "case host not found"}); return
+            self._json(200, timeline)
         elif path.startswith("/api/cases/") and path.endswith("/export"):
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return

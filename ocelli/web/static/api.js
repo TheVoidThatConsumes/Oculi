@@ -88,6 +88,14 @@ export async function caseComment(id, body) {
   } catch (_) { return null; }
 }
 
+export async function caseTimeline(id, limit = 200) {
+  try {
+    const r = await req('/api/cases/' + encodeURIComponent(id) +
+      '/timeline?limit=' + encodeURIComponent(limit));
+    return r.ok ? await r.json() : null;
+  } catch (_) { return null; }
+}
+
 export async function mergeCase(target, source) {
   try {
     const r = await req('/api/cases/' + encodeURIComponent(target) + '/merge', {

@@ -162,7 +162,8 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
                                "note": "captured"}, admin)
     assert status == 200 and json.loads(body)["kind"] == "link"
     status, body, _ = request(base, "/api/cases/case-1", "POST",
-                              {"due": "2026-12-31"}, admin)
+                              {"due": "2026-12-31", "title": "Case one",
+                               "host": "h"}, admin)
     assert status == 200 and json.loads(body)["due"] == "2026-12-31"
     assert request(base, "/api/cases/case-1", "POST",
                    {"due": "not-a-date"}, admin)[0] == 400
@@ -245,3 +246,9 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert json.loads(body)["evidence"][0]["value"] == "https://example.test/log"
     assert request(base, "/api/cases/case-2/merge", "POST",
                    {"source": "case-2"}, admin)[0] == 400
+    assert request(base, "/api/cases/case-2/timeline")[0] == 401
+    status, body, _ = request(base, "/api/cases/case-2/timeline?limit=10",
+                              token=viewer)
+    timeline = json.loads(body)
+    assert status == 200 and timeline["host"] == "h"
+    assert timeline["events"] and timeline["events"][0]["host"] == "h"

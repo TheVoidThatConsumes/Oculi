@@ -1287,6 +1287,36 @@ class Storage:
             "case": merged,
         }
 
+    def case_timeline(self, case_id: str, limit: int = 200,
+                      window_seconds: int = 86400) -> dict | None:
+        """Return recent host events related to a case (an entity timeline).
+
+        The case title/host is persisted when an analyst saves the case.  For
+        untouched cases, resolve the group from the current case list so the
+        endpoint still works.
+        """
+        case_id = str(case_id or "").strip()[:64]
+        limit = max(1, min(int(limit), 500))
+        state = self.get_case_state(case_id)
+        title = state.get("title")
+        host = state.get("host")
+        if not host:
+            for group in self.cases(limit=500, window_seconds=window_seconds):
+                if group.get("id") == case_id:
+                    title = group.get("title")
+                    host = group.get("host")
+                    break
+        if not host:
+            return None
+        events = self.query(host=host, limit=limit)
+        events.reverse()
+        return {
+            "case_id": case_id,
+            "title": title or "case",
+            "host": host,
+            "events": events,
+        }
+
     def overdue_cases(self, now: str | None = None,
                       limit: int = 500) -> list[dict]:
         now = now or datetime.now(timezone.utc).strftime("%Y-%m-%d")
