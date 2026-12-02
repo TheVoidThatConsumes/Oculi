@@ -1129,6 +1129,16 @@ def test_case_attachments_are_bounded_and_move_on_merge(tmp_path: Path):
     assert s.case_attachments("case-a") == []
 
 
+def test_retention_prunes_case_attachments(tmp_path: Path):
+    s = Storage(tmp_path / "e.db", retention_days=1)
+    s.add_case_attachment("case-a", "alice", "old.txt", b"old")
+    s._conn.execute(
+        "UPDATE case_attachments SET ts=datetime('now','-2 days')")
+    s._conn.commit()
+    s.prune()
+    assert s.case_attachments("case-a") == []
+
+
 def test_case_timeline_returns_host_events_in_order(tmp_path: Path):
     s = Storage(tmp_path / "e.db")
     s.set_case_state("case-a", title="SSH brute", host="host-a")

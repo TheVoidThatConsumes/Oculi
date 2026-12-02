@@ -468,6 +468,13 @@ class Storage:
         )
         with self._lock:
             cur = self._conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
+            # Attachments are larger than event rows; keep them under the same
+            # retention window so evidence storage cannot grow forever.
+            self._conn.execute(
+                "DELETE FROM case_attachments "
+                "WHERE ts < datetime('now', ?)",
+                (f"-{max(0, int(self.retention_days))} days",),
+            )
             self._conn.commit()
             try:
                 # Keep the WAL from retaining deleted pages indefinitely.

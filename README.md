@@ -157,8 +157,9 @@ ocelli rules test --config server.json --limit 20000 --json
   consistent online SQLite backup (`0600`). Stop the server, then
   `ocelli restore --config server.json --from backup.db --yes`.
 - **Retention** — `storage.retention_days` is enforced every five minutes with
-  a WAL checkpoint; `storage.vacuum_interval_days` reclaims deleted pages
-  periodically (`0` disables VACUUM).
+  a WAL checkpoint; case attachments follow the same window.
+  `storage.vacuum_interval_days` reclaims deleted pages periodically (`0`
+  disables VACUUM).
 - **Cases** — alerts are grouped by signature + host inside
   `cases.window_seconds` (default 86400, `0` = all retained alerts). Cases
   carry status, assignee, note, and an ISO due date; comments and structured

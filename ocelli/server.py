@@ -511,6 +511,8 @@ class _Handler(BaseHTTPRequestHandler):
                     case_id, attachment_id)
                 if attachment is None:
                     self._json(404, {"error": "attachment not found"}); return
+                self._audit("case_attachment_download", target=case_id,
+                            detail={"attachment_id": attachment_id})
                 name = quote(str(attachment["filename"]), safe="")
                 self._bytes(
                     200, attachment["data"], "application/octet-stream",
