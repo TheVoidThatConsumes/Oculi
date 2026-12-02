@@ -370,6 +370,24 @@ class Storage:
             ).fetchall()
         return [json.loads(r["payload"]) for r in rows]
 
+    def iter_events(self, limit: int = 20_000) -> list[dict[str, Any]]:
+        """Return stored events oldest-first for rule replay/backtests."""
+        limit = max(1, min(int(limit), 200_000))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT payload FROM events ORDER BY ts ASC, id ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                ev = json.loads(r["payload"])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(ev, dict):
+                out.append(ev)
+        return out
+
     def counts(self) -> dict[str, int]:
         with self._lock:
             rows = self._conn.execute(

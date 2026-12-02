@@ -112,6 +112,14 @@ rules are loaded from `rules.sigma_dir` plus the bundled rules; the supported
 condition subset includes `and`, `or`, `not`, parentheses, and
 `N of prefix*`/`all of them`.
 
+Replay stored events through the bundled and configured rules without writing
+generated alerts:
+
+```bash
+ocelli rules test --config server.json --limit 20000
+ocelli rules test --config server.json --limit 20000 --json
+```
+
 ### Durability and operations
 
 - **Agent spool** — batches that cannot reach the server are written to

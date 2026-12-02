@@ -528,6 +528,90 @@ def _cmd_tls(args) -> int:
     return 2
 
 
+def _cmd_rules(args) -> int:
+    """Replay stored events through the detection rules without writing."""
+    import json
+    import time
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from . import config as config_mod
+    from . import sigma as sigma_engine
+    from .correlate import Correlator
+    from .storage import Storage
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    db = (cfg.get("storage") or {}).get("path")
+    if not db or not Path(db).exists():
+        print(f"storage database not found: {db}", file=sys.stderr)
+        return 1
+
+    bundled = Path(__file__).resolve().parent / "rules"
+    configured_sigma = ((cfg.get("correlation") or {}).get("sigma_dir")
+                        or (cfg.get("rules") or {}).get("sigma_dir"))
+    sigma_rules = sigma_engine.load_rules(bundled / "sigma")
+    if configured_sigma and Path(configured_sigma).resolve() != (bundled / "sigma").resolve():
+        sigma_rules += sigma_engine.load_rules(configured_sigma)
+    unique = {}
+    for rule in sigma_rules:
+        unique[rule.get("id") or rule.get("title") or id(rule)] = rule
+    sigma_rules = list(unique.values())
+
+    correlator = Correlator.from_dir((cfg.get("correlation") or {}).get("rules_dir"))
+    seen = {r.get("id") or r.get("title") for r in correlator.rules}
+    for rule in Correlator._load_rules_dir(bundled / "correlate"):
+        key = rule.get("id") or rule.get("title")
+        if key not in seen:
+            correlator.rules.append(rule)
+            seen.add(key)
+
+    storage = Storage(db)
+    try:
+        events = storage.iter_events(args.limit)
+    finally:
+        storage.close()
+
+    def epoch(ev):
+        try:
+            text = str(ev.get("timestamp", "")).replace("Z", "+00:00")
+            return datetime.fromisoformat(text).timestamp()
+        except (TypeError, ValueError):
+            return time.time()
+
+    hits: dict[str, dict] = {}
+
+    def note(rule_id: str, title: str, kind: str):
+        row = hits.setdefault(rule_id, {"rule": rule_id, "title": title,
+                                        "kind": kind, "hits": 0})
+        row["hits"] += 1
+
+    for ev in events:
+        for rule in sigma_rules:
+            if sigma_engine.evaluate(rule, ev):
+                rid = rule.get("id") or rule.get("title") or "sigma"
+                note(str(rid), str(rule.get("title", rid)), "sigma")
+        for alert in correlator.evaluate(ev, now=epoch(ev)):
+            meta = (alert.get("data") or {}).get("ocelli") or {}
+            rid = meta.get("rule_id") or "correlation"
+            note(str(rid), str((alert.get("data") or {}).get(
+                "alert", {}).get("signature", rid)), "correlation")
+
+    rows = sorted(hits.values(), key=lambda r: (-r["hits"], r["rule"]))
+    if args.json:
+        print(json.dumps({"events": len(events), "rules": rows}, indent=2))
+        return 0
+    print(f"replayed {len(events)} event(s)")
+    if not rows:
+        print("no rule matches")
+        return 0
+    for row in rows:
+        print(f"{row['hits']:6d}  {row['kind']:<12} {row['rule']}  {row['title']}")
+    return 0
+
+
 def _cmd_backup(args) -> int:
     import time
     from pathlib import Path
@@ -673,6 +757,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--config", default=None,
                           help="also check config, TLS key mode, auth, Web, storage")
     p_doctor.set_defaults(func=_cmd_doctor)
+
+    p_rules = sub.add_parser("rules", help="detection rule tools")
+    rsub = p_rules.add_subparsers(dest="rules_action", required=True)
+    p_rtest = rsub.add_parser("test", help="replay stored events (no writes)")
+    p_rtest.add_argument("--config", default="server.json")
+    p_rtest.add_argument("--limit", type=int, default=20000)
+    p_rtest.add_argument("--json", action="store_true")
+    p_rtest.set_defaults(func=_cmd_rules)
 
     p_tls = sub.add_parser("tls", help="CA fingerprint, pin, and browser trust")
     p_tls.add_argument("action", choices=["fingerprint", "trust", "pin"])

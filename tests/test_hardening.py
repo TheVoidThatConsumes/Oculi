@@ -691,6 +691,27 @@ def test_prune_with_vacuum_interval_does_not_raise(tmp_path: Path):
     assert s.counts() == {}
 
 
+def test_rules_replay_reports_matches_without_writing(tmp_path: Path, capsys):
+    from types import SimpleNamespace
+    from ocelli.cli import _cmd_rules
+
+    db = tmp_path / "events.db"
+    s = Storage(db)
+    s.insert({
+        "event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z",
+        "source": "rsyslog", "host": "h",
+        "data": {"message": "Failed password for root from 203.0.113.5"},
+    })
+    s.close()
+    cfg = tmp_path / "server.json"
+    cfg.write_text(json.dumps({"storage": {"path": str(db)}}))
+    rc = _cmd_rules(SimpleNamespace(config=str(cfg), limit=100, json=True))
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["events"] == 1
+    assert any(r["rule"] == "SIGMA-SSH-BRUTE" for r in out["rules"])
+
+
 # ---- stateful correlation ----
 
 def test_correlator_threshold_counts_within_window_and_group():
