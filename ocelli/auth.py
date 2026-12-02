@@ -420,7 +420,11 @@ class Auth:
         if not self.users_file:
             return
         self.users_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.users_file.with_name(self.users_file.name + ".tmp")
+        # Unique temp name: the server may persist an MFA step while a CLI
+        # process is changing a password in the same directory.
+        tmp = self.users_file.with_name(
+            f".{self.users_file.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+        )
         # Never persist a newly issued token in plaintext.  Existing legacy
         # tokens are converted on the next save and remain usable via the
         # compatibility matcher until then.
