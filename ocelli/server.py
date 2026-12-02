@@ -991,8 +991,14 @@ def run(config_path: str) -> None:
             "headless server"
         )
 
-    listen = cfg.get("listen", "127.0.0.1:8443")
-    host, _, port = listen.partition(":")
+    listen = str(cfg.get("listen", "127.0.0.1:8443"))
+    if listen.startswith("["):
+        host, _, rest = listen[1:].partition("]")
+        port = rest.lstrip(":")
+    else:
+        host, sep, port = listen.partition(":")
+        if not sep:
+            host, port = "127.0.0.1", listen
     port = int(port or 8443)
 
     auth_cfg = cfg.get("auth", {})
@@ -1007,12 +1013,13 @@ def run(config_path: str) -> None:
     )
     if auth.startup_error:
         raise SystemExit(f"ocelli: refusing to start with unsafe auth state: {auth.startup_error}")
-    if host not in ("127.0.0.1", "::1", "localhost") and not auth.enforced:
+    bind_host = host.strip("[]")
+    if bind_host not in ("127.0.0.1", "::1", "localhost") and not auth.enforced:
         raise SystemExit(
             "ocelli: refusing a non-loopback bind without authentication; "
             "add a user (`ocelli user add`) or set auth.require_auth=true"
         )
-    if (host not in ("127.0.0.1", "::1", "localhost")
+    if (bind_host not in ("127.0.0.1", "::1", "localhost")
             and not ((cfg.get("tls") or {}).get("cert")
                      and (cfg.get("tls") or {}).get("key"))):
         print("ocelli: WARNING: non-loopback bind without TLS; "
