@@ -203,6 +203,10 @@ def test_sigma_condition_parser():
     assert sigma.evaluate({"detection": {**det, "condition": "1 of selection*"}}, event) is True
     assert sigma.evaluate({"detection": {**det, "condition": "all of them"}}, event) is False
     assert sigma.evaluate({"detection": {**det, "condition": "selection | count() > 1"}}, event) is False
+    # Timeframe/aggregation rules are stateful; never match them per event.
+    assert sigma.evaluate({"detection": {
+        **det, "condition": "selection", "timeframe": "5m",
+    }}, event) is False
 
 
 def test_vpn_contract():

@@ -217,6 +217,11 @@ class _ConditionParser:
 
 def evaluate(rule: dict, event: dict) -> bool:
     det = rule.get("detection", {})
+    # Sigma aggregation/timeframe rules need a stateful window. Evaluating
+    # them per event would be wrong, so leave them to the threshold/sequence
+    # correlator instead of emitting a false single-event match.
+    if det.get("timeframe"):
+        return False
     cond = str(det.get("condition", "")).strip()
     flat = flatten(event)
 
