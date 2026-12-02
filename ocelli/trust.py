@@ -8,12 +8,16 @@ nickname (which causes Firefox ``SEC_ERROR_BAD_SIGNATURE`` after a rotation).
 """
 from __future__ import annotations
 
+import base64
+import json
+import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
 
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 
 NICKNAME = "Ocelli Local CA"
 
@@ -101,12 +105,31 @@ def trust_nss(ca_path: str | Path) -> list[tuple[Path, str]]:
         return []
     updated = []
     for db in dbs:
-        # Delete every entry with this nickname, not just one: an old and a
-        # current CA can coexist under the same display name.
-        for _ in range(10):
-            removed = _run([exe, "-D", "-d", f"sql:{db}", "-n", NICKNAME])
-            if removed.returncode != 0:
-                break
+        # Remove every Ocelli CA, not just entries with our current nickname:
+        # older installs/rotations may have used a different display name.
+        listed = _run([exe, "-L", "-d", f"sql:{db}"])
+        for line in listed.stdout.splitlines():
+            line = line.strip()
+            if not line or line.lower().startswith("certificate nickname"):
+                continue
+            # certutil columns are separated by two or more spaces; trust
+            # flags follow the nickname.
+            nickname = line.split("  ", 1)[0].strip()
+            if not nickname:
+                continue
+            exported_old = _run(
+                [exe, "-L", "-d", f"sql:{db}", "-n", nickname, "-a"]
+            )
+            if exported_old.returncode != 0:
+                continue
+            try:
+                old = x509.load_pem_x509_certificate(
+                    exported_old.stdout.encode()
+                )
+            except ValueError:
+                continue
+            if "Ocelli Local CA" in old.subject.rfc4514_string():
+                _run([exe, "-D", "-d", f"sql:{db}", "-n", nickname])
         added = _run([
             exe, "-A", "-d", f"sql:{db}", "-n", NICKNAME, "-t", "C,,",
             "-i", str(ca_path),
@@ -134,6 +157,136 @@ def trust_nss(ca_path: str | Path) -> list[tuple[Path, str]]:
 def system_trust_command(ca_path: str | Path) -> str:
     """Return the root-required command for the Debian/Ubuntu system bundle."""
     return (
-        f"sudo cp {Path(ca_path)} /usr/local/share/ca-certificates/ocelli.crt "
+        f"sudo cp {shlex.quote(str(Path(ca_path)))} "
+        "/usr/local/share/ca-certificates/ocelli.crt "
         "&& sudo update-ca-certificates --fresh"
     )
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    os.chmod(path, 0o644)
+
+
+def install_firefox_policy(ca_path: str | Path,
+                           policy_path: str | Path) -> str:
+    """Merge ``Certificates.Install`` into a Firefox policies.json."""
+    policy = Path(policy_path)
+    data = {}
+    if policy.exists():
+        try:
+            data = json.loads(policy.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"refusing to overwrite unrecognized Firefox policy {policy}: {exc}"
+            ) from exc
+        if not isinstance(data, dict):
+            raise RuntimeError(f"refusing to overwrite non-object policy {policy}")
+    policies = data.setdefault("policies", {})
+    certs = policies.setdefault("Certificates", {})
+    install = certs.setdefault("Install", [])
+    if not isinstance(install, list):
+        raise RuntimeError(f"Firefox policy {policy} has a non-list Certificates.Install")
+    target = str(Path(ca_path).resolve())
+    if target not in install:
+        install.append(target)
+    _write_json(policy, data)
+    return target
+
+
+def install_chrome_policy(ca_path: str | Path,
+                          policy_path: str | Path) -> str:
+    """Merge base64 DER into a Chrome/Chromium CACertificates policy."""
+    cert = load_ca(ca_path)
+    encoded = base64.b64encode(
+        cert.public_bytes(serialization.Encoding.DER)
+    ).decode("ascii")
+    policy = Path(policy_path)
+    data = {}
+    if policy.exists():
+        try:
+            data = json.loads(policy.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"refusing to overwrite unrecognized browser policy {policy}: {exc}"
+            ) from exc
+        if not isinstance(data, dict):
+            raise RuntimeError(f"refusing to overwrite non-object policy {policy}")
+    certs = data.setdefault("CACertificates", [])
+    if not isinstance(certs, list):
+        raise RuntimeError(f"Chrome policy {policy} has a non-list CACertificates")
+    if encoded not in certs:
+        certs.append(encoded)
+    _write_json(policy, data)
+    return encoded
+
+
+def install_system(ca_path: str | Path,
+                   root: str | Path = "/",
+                   update_store: bool = True) -> list[str]:
+    """Install the CA and browser policies for every local user.
+
+    Must run as root.  This is the shared/multi-user path: Firefox gets a
+    profile policy, Chrome/Chromium get a managed CACertificates policy, and
+    CLI clients get the system CA bundle.
+    """
+    if os.geteuid() != 0:
+        raise PermissionError(
+            "system-wide trust requires root; run `sudo ocelli tls trust "
+            "--system --config ...`"
+        )
+    root = Path(root)
+    cert = load_ca(ca_path)
+    ca_dest = root / "usr/local/share/ca-certificates/ocelli.crt"
+    ca_dest.parent.mkdir(parents=True, exist_ok=True)
+    pem = cert.public_bytes(serialization.Encoding.PEM)
+    fd = os.open(ca_dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    with os.fdopen(fd, "wb") as f:
+        f.write(pem)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(ca_dest, 0o644)
+
+    updated = [str(ca_dest)]
+    if update_store:
+        tool = None
+        if shutil.which("update-ca-certificates"):
+            tool = ["update-ca-certificates", "--fresh"]
+        elif shutil.which("update-ca-trust"):
+            tool = ["update-ca-trust", "extract"]
+        if not tool:
+            raise RuntimeError(
+                "no system CA update tool found (update-ca-certificates or "
+                "update-ca-trust)"
+            )
+        result = _run(tool)
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"{tool[0]} failed: {(result.stderr or result.stdout).strip()}"
+            )
+
+    firefox_paths = [
+        root / "etc/firefox/policies/policies.json",
+        root / "etc/firefox-esr/policies/policies.json",
+    ]
+    for path in firefox_paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        install_firefox_policy(ca_dest, path)
+        updated.append(str(path))
+
+    for path in (
+        root / "etc/opt/chrome/policies/managed/ocelli.json",
+        root / "etc/chromium/policies/managed/ocelli.json",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        install_chrome_policy(ca_dest, path)
+        updated.append(str(path))
+    return updated

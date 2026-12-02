@@ -9,7 +9,15 @@ from . import __version__
 
 def _cmd_init(args) -> int:
     from . import init
-    path = init.init(args.role, args.config_dir, args.out)
+    try:
+        path = init.init(
+            args.role, args.config_dir, args.out,
+            shared=args.shared, system_trust=args.system_trust,
+            deploy_trust=not args.no_browser_trust,
+        )
+    except RuntimeError as exc:
+        print(f"init: {exc}", file=sys.stderr)
+        return 1
     print(f"wrote config to {path}")
     return 0
 
@@ -52,7 +60,7 @@ def _cmd_up(args) -> int:
     agent_cfg = Path(args.agent_config) if args.agent_config else Path.cwd() / "agent.json"
 
     if not server_cfg.exists():
-        _init.init("server", config_dir=cfg_dir, out=server_cfg)
+        _init.init("server", config_dir=cfg_dir, out=server_cfg, deploy_trust=True)
     if not agent_cfg.exists():
         _init.init("agent", config_dir=cfg_dir, out=agent_cfg)
 
@@ -68,13 +76,14 @@ def _cmd_up(args) -> int:
 
     if args.no_tls:
         s["tls"] = {}
+        s.setdefault("web", {})["tls"] = False
         config_mod.dump(server_cfg, s)
 
-    local_http = s.get("http_listen") if not args.no_tls else ""
+    local_web = s.get("http_listen") if not args.no_tls else ""
     web_url = f"{scheme}://127.0.0.1:6969/"
-    if local_http:
-        port = str(local_http).rsplit(":", 1)[-1]
-        web_url = f"http://localhost:{port}/"
+    if local_web:
+        port = str(local_web).rsplit(":", 1)[-1]
+        web_url = f"{'http' if args.no_tls else 'https'}://localhost:{port}/"
 
     prefix = [sys.executable, "-m", "ocelli.cli"]
     server_proc = subprocess.Popen(prefix + ["server", "--config", str(server_cfg)])
@@ -82,10 +91,10 @@ def _cmd_up(args) -> int:
     agent_proc = subprocess.Popen(prefix + ["agent", "--config", str(agent_cfg)])
 
     print("\nocelli up")
-    print(f"  Web    : {web_url}   (local; no certificate warning)")
+    print(f"  Web    : {web_url}")
     if not args.no_tls:
         print(f"  agents : https://127.0.0.1:6969/")
-        print(f"  CA     : {cfg_dir / 'ca.crt'}  (only needed for remote clients)")
+        print(f"  CA     : {cfg_dir / 'ca.crt'}  (auto-imported; restart browser if needed)")
     print(f"  config : {server_cfg}  ,  {agent_cfg}")
     print("  Ctrl-C to stop.\n")
 
@@ -455,10 +464,15 @@ def _cmd_tls(args) -> int:
 
     if args.action == "trust":
         try:
-            updated = trust_mod.trust_nss(ca_path)
+            if getattr(args, "system", False):
+                updated = [(Path(p), fp) for p in trust_mod.install_system(ca_path)]
+            else:
+                updated = trust_mod.trust_nss(ca_path)
         except Exception as exc:
             print(f"trust: {exc}", file=sys.stderr)
             return 1
+        if getattr(args, "system", False):
+            print("system CA and browser policies installed")
         if not updated:
             print("trust: no user NSS database found (no browser profile?)")
         for db, value in updated:
@@ -558,6 +572,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--role", choices=["server", "agent"], required=True)
     p_init.add_argument("--config-dir", default=None)
     p_init.add_argument("--out", default=None, type=str)
+    p_init.add_argument("--shared", action="store_true",
+                        help="multi-user host: TLS Web + system browser trust (root)")
+    p_init.add_argument("--system-trust", action="store_true",
+                        help="install CA/browser policies system-wide (root)")
+    p_init.add_argument("--no-browser-trust", action="store_true",
+                        help="do not install CA trust into local browser stores")
     p_init.set_defaults(func=_cmd_init)
 
     p_server = sub.add_parser("server", help="run the server role")
@@ -578,7 +598,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_up.add_argument("--config-dir", default=None)
     p_up.add_argument("--server-config", default=None)
     p_up.add_argument("--agent-config", default=None)
-    p_up.add_argument("--no-tls", action="store_true", help="plain HTTP localhost (no CA trust needed)")
+    p_up.add_argument("--no-tls", action="store_true", help="INSECURE: plain HTTP on loopback (explicit opt-in)")
     p_up.set_defaults(func=_cmd_up)
 
     p_user = sub.add_parser("user", help="manage users and API tokens")
@@ -616,6 +636,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_tls = sub.add_parser("tls", help="CA fingerprint, pin, and browser trust")
     p_tls.add_argument("action", choices=["fingerprint", "trust", "pin"])
     p_tls.add_argument("--config", default="server.json")
+    p_tls.add_argument("--system", action="store_true",
+                       help="install CA/browser policies for all users (root)")
     p_tls.set_defaults(func=_cmd_tls)
 
     p_backup = sub.add_parser("backup", help="write a consistent database backup")

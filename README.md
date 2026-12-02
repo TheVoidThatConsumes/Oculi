@@ -25,9 +25,16 @@ there is no platform-specific toolchain.
 
 ```bash
 pip install ocelli            # includes the vendored Web dashboard snapshot
-ocelli init --role server      # scaffolds server.json + CA + server cert
+ocelli init --role server      # CA + certs + first admin; imports user browser trust
 ocelli init --role agent       # scaffolds agent.json + agent cert (reuses the CA)
 ocelli doctor                  # verify schema + runtime
+```
+
+For a shared/multi-user host, deploy trust for every user in one root command:
+
+```bash
+sudo ocelli init --role server --shared \
+  --config-dir /etc/ocelli --out /etc/ocelli/server.json
 ```
 
 Optional extras reuse suite parts on demand (nothing is a hard dependency):
@@ -46,9 +53,9 @@ ocelli agent  --config agent.json &
 *(run agent on other client machines as well if you have more than one to monitor)*
 
 
-Then open the bundled dashboard: **`http://localhost:7777`** (loopback HTTP,
-no certificate warning). The agent/API listener remains
-`https://127.0.0.1:6969` for local agents and remote clients. The agent tails
+Then open the bundled dashboard: **`https://localhost:7777`** (loopback TLS;
+`ocelli init` imports the CA into your browser profile automatically). The
+agent/API listener remains `https://127.0.0.1:6969`. The agent tails
 `/var/log/suricata/eve.json` and `/var/log/syslog`, normalizes each event to
 the Ocelli envelope, and POSTs it over TLS to `/ingest`. The server stores it
 in SQLite and serves the query API + dashboard from the same origin.
@@ -72,12 +79,10 @@ Put the agent token in `agent.json` as `"auth_token": "…"`. The dashboard show
 a sign-in panel on the first 401; `Ctrl-C`/restart invalidates browser sessions,
 not persistent tokens.
 
-The dashboard's canonical origin is `http://localhost:7777`. The session
-cookie is host-only and is not sent to `localhost:<other-port>` or
-`127.0.0.1:<other-port>` services, which is the shared/multi-user default. Other
-loopback names redirect to the canonical host. Shared hosts therefore need no
-CA or TLS setup for the local dashboard; stronger transport is available with
-an SSH tunnel.
+The dashboard's canonical origin is `https://localhost:7777`; other loopback
+names redirect to it. The session cookie is Secure and host-only. For
+shared/multi-user hosts, `--shared` deploys the CA and browser policies
+system-wide; otherwise use an SSH tunnel rather than exposing the HTTP port.
 
 ### Detection and correlation
 
@@ -165,91 +170,68 @@ loginctl enable-linger "$USER"        # already done on most desktops
 
 ### TLS trust
 
-The local Web listener is loopback HTTP specifically so a browser never has to
-trust a private CA. This is the same default model used by Kibana and Grafana;
-browsers treat loopback as a secure context for Web APIs
-(https://web.dev/articles/when-to-use-local-https). The trade-off is that HTTP
-cookies are not isolated by port (RFC 6265), so use this default on a
-single-user/trusted host. Shared or multi-user hosts should use HTTPS. The
-loopback handler validates `Host`, `Origin`, and `Sec-Fetch-Site`, and rejects
-event ingest; those are the DNS-rebinding and CSRF controls recommended for
-localhost services (https://github.blog/security/application-security/localhost-dangers-cors-and-dns-rebinding/).
+The local dashboard and the agent/API listener both use TLS with Ocelli's
+private CA. There is no plain-HTTP dashboard. A private CA still has to be
+trusted by the browser, so `ocelli init` installs it automatically:
 
-The agent/API listener is TLS by default (`ca.crt` / `server.crt` /
-`server.key`). HSTS is **off** by default: it is host-scoped and ignores ports,
-so enabling it while the local Web is HTTP on the same host would force the
-Web port to HTTPS. `tls.hsts` is opt-in for a TLS-only remote deployment and is
-rejected when `http_listen` is active.
+- **Normal user install:** the CA is replaced in every detected user NSS
+  store (Firefox, Chromium, `~/.pki/nssdb`) and verified by fingerprint. Fully
+  quit and reopen the browser afterwards; a running browser keeps the old
+  trust store cached.
+- **Shared/multi-user host:** run `sudo ocelli init --role server --shared ...`.
+  That generates the TLS material, installs the CA into the system bundle, and
+  writes system-wide Firefox and Chrome/Chromium policies. Every user trusts
+  the dashboard without a per-user exception.
+- **Existing/headless install:** `ocelli tls trust --config server.json`
+  updates the current user; `sudo ocelli tls trust --config server.json
+  --system` deploys the shared-host trust policy.
 
-If you expose the Web UI remotely, or use a browser against the TLS listener,
-trust **the current CA**:
+The CA fingerprint is pinned in `tls.ca_sha256`; the server and agent refuse
+to start if the CA file changes unexpectedly. Incomplete CA material is also
+refused instead of silently creating a new CA.
 
 ```bash
 ocelli tls fingerprint --config server.json
 ocelli tls trust --config server.json
+sudo ocelli tls trust --config server.json --system
 ```
 
-The `trust` command replaces any older `Ocelli Local CA` entry in the user NSS
-stores and verifies the fingerprint after import. Firefox must be fully quit
-and reopened to reload NSS. Adding a CA under the same nickname does not
-replace an older one; the command deletes the old entries first.
-
-```bash
-# Check the CA you are about to trust.
-openssl x509 -in ~/.config/ocelli/ca.crt -noout -subject -fingerprint -sha256
-
-# Update every NSS store used on this machine (repeat for each Firefox profile).
-for db in "$HOME/.pki/nssdb" "$HOME/.mozilla/firefox"/*; do
-  [ -f "$db/cert9.db" ] || continue
-  certutil -D -d "sql:$db" -n "Ocelli Local CA" 2>/dev/null || true
-  certutil -A -d "sql:$db" -n "Ocelli Local CA" -t "C,," -i ~/.config/ocelli/ca.crt || true
-done
-```
-
-For command-line clients that use the system bundle, replace the installed
-copy instead of leaving a stale CA around:
-
-```bash
-sudo cp ~/.config/ocelli/ca.crt /usr/local/share/ca-certificates/ocelli.crt
-sudo update-ca-certificates --fresh
-```
-
-A `SEC_ERROR_BAD_SIGNATURE` warning means Firefox is checking the server
-certificate against a **different** Ocelli CA. Do not add a permanent
-exception; verify the fingerprint and replace the stale trust entry.
-
+A `SEC_ERROR_BAD_SIGNATURE` warning means the browser is checking the server
+certificate against a different Ocelli CA. Do not add a permanent exception:
+replace the stale trust entry with the command above.
 
 ### TLS model
 
-- **Local Web** — loopback HTTP on `http_listen` (default
-  `127.0.0.1:7777`, opened as `localhost:7777`); no browser trust
-  required. The canonical hostname matters: cookies are host-only, so another
-  service on `localhost:<other-port>` or `127.0.0.1:<other-port>` cannot
-  receive the Ocelli session cookie. Requests on other loopback names are
-  redirected to the canonical host. This is the default for both single-user
-  and shared/multi-user hosts; no TLS or CA setup is needed for the local
-  dashboard. If a browser cannot resolve `*.localhost`, set
-  `web.canonical_host` to `localhost` (less cookie isolation) or `""`
-  (disable the redirect).
+- **Local Web** — loopback HTTPS on `http_listen` (default
+  `127.0.0.1:7777`, opened as `https://localhost:7777`). The session cookie is
+  `Secure`, HttpOnly, SameSite=Strict, and host-only. Other local services
+  cannot present a trusted certificate for the hostname without the Ocelli CA
+  key, so port isolation is enforced by TLS rather than by cookie naming.
+- **Shared/multi-user hosts** — `--shared` (root) installs the CA and browser
+  policies system-wide. If root trust deployment is unavailable, do not fall
+  back to HTTP; use an SSH tunnel or a system install.
 - **Agent/API TLS listener** — server-TLS on `listen` (default
   `127.0.0.1:6969`); serves only `/ingest`, `/health`, and `/auth/me`. It does
   **not** serve the dashboard or analyst APIs.
-- **Remote dashboard** — use an SSH tunnel to the loopback HTTP port
-  (`ssh -L 7777:127.0.0.1:7777 host`), not public HTTP. The TLS listener is not
-  a Web surface.
+- **Remote dashboard** — use an SSH tunnel to the loopback HTTPS port
+  (`ssh -L 7777:127.0.0.1:7777 host`); never publish the private dashboard
+  listener directly.
 - **Agent → `/ingest`** — server TLS; enable mTLS with `tls.client_auth: true`
   (the agent already presents its client cert when configured).
+- **HSTS** — off. The dashboard is already HTTPS-only; HSTS is host-scoped and
+  would affect unrelated localhost applications. It is available via
+  `tls.hsts` only for a deliberately dedicated TLS-only host.
 - CORS is off by default because the dashboard is served same-origin. A
   deliberate cross-origin deployment must set `server.cors` to an exact list
   of origins; wildcard CORS is refused.
 
 Listener guardrails:
 
-- **7777 (dashboard HTTP)** — must bind loopback; validates `Host`,
+- **7777 (dashboard HTTPS)** — must bind loopback; validates `Host`,
   `Origin`, and `Sec-Fetch-Site`; uses HttpOnly + SameSite=Strict cookies;
-  rejects `/ingest`; sets CSP/frame/referrer/no-sniff headers; rate-limits
-  requests and logins; never emits HSTS. Remote access is via SSH tunnel, not
-  a public HTTP bind.
+  rejects `/ingest`; requires TLS; sets CSP/frame/referrer/no-sniff headers;
+  rate-limits requests and logins. Remote access is via SSH tunnel, not a
+  public bind.
 - **6969 (agent HTTPS)** — TLS 1.2+; serves only `/ingest`, `/health`, and
   `/auth/me`; requires `Content-Type: application/json` for ingest; requires
   an ingest-capable bearer token; optionally requires mTLS with

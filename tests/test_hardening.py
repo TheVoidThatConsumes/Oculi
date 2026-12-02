@@ -6,6 +6,7 @@ dedupe of retried events, and permanent-vs-transient agent send failures.
 """
 from __future__ import annotations
 
+import base64
 import json
 import stat
 import time
@@ -614,6 +615,27 @@ def test_init_refuses_incomplete_ca_material(tmp_path: Path):
     (cfg_dir / "ca.key").unlink()
     with pytest.raises(RuntimeError, match="incomplete"):
         init.init("server", config_dir=cfg_dir, out=out)
+
+
+def test_browser_policy_installers_are_idempotent(tmp_path: Path):
+    from ocelli import trust
+
+    cfg_dir = tmp_path / "cfg"
+    init.init("server", config_dir=cfg_dir, out=tmp_path / "server.json")
+    ca = cfg_dir / "ca.crt"
+
+    ff = tmp_path / "policies.json"
+    trust.install_firefox_policy(ca, ff)
+    trust.install_firefox_policy(ca, ff)
+    data = json.loads(ff.read_text())
+    assert len(data["policies"]["Certificates"]["Install"]) == 1
+
+    chrome = tmp_path / "chrome.json"
+    trust.install_chrome_policy(ca, chrome)
+    trust.install_chrome_policy(ca, chrome)
+    data = json.loads(chrome.read_text())
+    assert len(data["CACertificates"]) == 1
+    assert base64.b64decode(data["CACertificates"][0])
 
 
 def test_ca_pin_rejects_substitution(tmp_path: Path):

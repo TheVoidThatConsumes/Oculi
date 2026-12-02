@@ -68,6 +68,7 @@ def login(base: str, username: str) -> str:
     assert status == 200
     cookie = headers.get("Set-Cookie", "")
     assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    assert "Secure" in cookie
     assert "Domain=" not in cookie
     return json.loads(body)["token"]
 

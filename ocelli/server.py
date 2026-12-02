@@ -253,8 +253,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self._on_canonical_host():
             return None
         port = self.server.server_address[1]
+        scheme = "https" if self.tls else "http"
         parsed = urlparse(self.path)
-        target = f"http://{self.canonical_host}:{port}{parsed.path}"
+        target = f"{scheme}://{self.canonical_host}:{port}{parsed.path}"
         if parsed.query:
             target += "?" + parsed.query
         return target
@@ -1134,6 +1135,10 @@ def run(config_path: str) -> None:
     if http_listen is False or not web_cfg.get("enabled", True):
         http_listen = ""
     http_listen = str(http_listen or "").strip()
+    web_tls = bool(web_cfg.get("tls", True))
+    if web_tls and not ((cfg.get("tls") or {}).get("cert")
+                        and (cfg.get("tls") or {}).get("key")):
+        raise SystemExit("ocelli: web.tls requires tls.cert and tls.key")
 
     auth_cfg = cfg.get("auth", {})
     try:
@@ -1275,11 +1280,11 @@ def run(config_path: str) -> None:
     has_tls = bool(tls.get("cert") and tls.get("key"))
     handler.hsts = bool(tls.get("hsts", False))
     handler.agent_only = True
-    if http_listen and handler.hsts:
+    if http_listen and not web_tls and handler.hsts:
         raise SystemExit(
-            "ocelli: tls.hsts cannot be enabled while http_listen is active "
-            "on the same host; HSTS is host-scoped and would force the local "
-            "HTTP Web port to HTTPS"
+            "ocelli: tls.hsts cannot be enabled while the local Web listener "
+            "is plain HTTP on the same host; HSTS is host-scoped and would "
+            "force the Web port to HTTPS"
         )
     handler.tls = has_tls
     server = ThreadingHTTPServer((host, port), handler)
@@ -1311,11 +1316,17 @@ def run(config_path: str) -> None:
             "localhost", "localhost", "127.0.0.1", "[::1]",
         }
         http_handler = _clone_handler(
-            handler, tls_enabled=False, allowed_hosts=allowed_hosts,
+            handler, tls_enabled=web_tls, allowed_hosts=allowed_hosts,
             agent_only=False,
-            canonical_host=web_cfg.get("canonical_host", "localhost"),
+            canonical_host=web_cfg.get(
+                "canonical_host", "localhost" if web_tls else "localhost"
+            ),
         )
         http_server = ThreadingHTTPServer((http_host, http_port), http_handler)
+        if web_tls:
+            http_server.socket = tls_ctx.wrap_socket(
+                http_server.socket, server_side=True
+            )
 
     stop = threading.Event()
     t = threading.Thread(target=_retention_loop, args=(storage, stop), daemon=True)
@@ -1332,8 +1343,8 @@ def run(config_path: str) -> None:
         web_name = web_cfg.get("canonical_host") or (
             "localhost" if http_host in ("127.0.0.1", "::1", "localhost")
             else http_host)
-        print(f"  local Web: http://{web_name}:{http_port} (loopback HTTP, "
-              f"no certificate warning)")
+        print(f"  local Web: {'https' if web_tls else 'http'}://{web_name}:{http_port} "
+              f"(loopback {'TLS' if web_tls else 'HTTP'})")
     print(f"  web: {WEB_DIR}")
     print(f"  auth enforced: {auth.enforced}; corr rules: {len(correlator.rules)}; sigma: {len(sigma_rules)}; "
           f"retention_days: {storage.retention_days}; geoip: {bool(geoip_db)}")

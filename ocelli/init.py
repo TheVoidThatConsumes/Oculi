@@ -46,9 +46,9 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
     return {
         "role": "server",
         "listen": "127.0.0.1:6969",
-        # Local Web is served over loopback HTTP, so browsers never need to
-        # trust a private CA. Agents and remote clients still use `listen`
-        # over HTTPS. Set to false to disable the local HTTP listener.
+        # Local Web is loopback TLS with the same private CA. Agents and
+        # remote clients use `listen` over TLS. Set web.tls=false only for an
+        # explicitly accepted local HTTP deployment.
         "http_listen": "127.0.0.1:7777",
         "data_dir": str(data_dir),
         "tls": {
@@ -79,7 +79,7 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
         "alerting": {"enabled": True, "outputs": ["file"],
                      "max_bytes": 67108864},
         "web": {"enabled": True, "bind": "127.0.0.1:6969",
-                "canonical_host": "localhost"},
+                "tls": True, "canonical_host": "localhost"},
     }
 
 
@@ -407,8 +407,21 @@ def _ensure_admin(role: str, cfg: dict) -> None:
     print(f"  password: {password}", file=sys.stderr)
 
 
-def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> Path:
-    """Scaffold a role config + TLS material. Returns the written config path."""
+def init(role: str, config_dir: Path | None = None, out: Path | None = None,
+         shared: bool = False, system_trust: bool = False,
+         deploy_trust: bool = False) -> Path:
+    """Scaffold a role config + TLS material. Returns the written config path.
+
+    ``shared`` configures a multi-user host: the dashboard is TLS-only and the
+    CA is deployed into system/browser policies, which requires root.
+    """
+    if (shared or system_trust) and getattr(os, "geteuid", lambda: 1)() != 0:
+        raise RuntimeError(
+            "shared/system trust installation requires root; run with sudo, "
+            "or use a single-user install and SSH tunneling"
+        )
+    if shared:
+        system_trust = True
     config_dir = Path(config_dir) if config_dir else default_config_dir()
     existed = config_dir.exists()
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -465,6 +478,9 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> 
         existing.setdefault("role", role)
         existing.setdefault("tls", {})
         existing["tls"].update(tls_update)
+        if shared:
+            existing.setdefault("web", {})["tls"] = True
+            existing["web"]["canonical_host"] = "localhost"
         final_cfg = existing
         print(f"kept existing config; updated TLS material in {out}",
               file=sys.stderr)
@@ -476,10 +492,31 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> 
     _ensure_admin(role, final_cfg)
     config.dump(out, final_cfg)
 
+    if role == "server" and deploy_trust:
+        from . import trust as trust_mod
+        try:
+            if system_trust:
+                installed = trust_mod.install_system(ca_path)
+                print("system/browser trust installed:", file=sys.stderr)
+                for item in installed:
+                    print(f"  {item}", file=sys.stderr)
+            else:
+                stores = trust_mod.trust_nss(ca_path)
+                if stores:
+                    print("browser trust installed for this user; fully quit "
+                          "and reopen Firefox/Chromium", file=sys.stderr)
+                else:
+                    print("no user NSS store found; install trust when a "
+                          "browser is present with `ocelli tls trust`",
+                          file=sys.stderr)
+        except Exception as exc:
+            print(f"WARNING: CA trust deployment failed: {exc}", file=sys.stderr)
+
     print(f"CA SHA-256: {tls_update['ca_sha256']}", file=sys.stderr)
     if role == "server":
-        print("Local Web: http://localhost:7777/ (loopback HTTP, no CA trust)",
+        print("Local Web: https://localhost:7777/ (loopback TLS)",
               file=sys.stderr)
-        print("Optional for remote/HTTPS clients: "
-              f"ocelli tls trust --config {out}", file=sys.stderr)
+        if not deploy_trust:
+            print("Browser trust not installed; run "
+                  f"`ocelli tls trust --config {out}`", file=sys.stderr)
     return out
