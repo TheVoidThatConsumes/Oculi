@@ -179,20 +179,19 @@ loginctl enable-linger "$USER"        # already done on most desktops
 ### TLS trust
 
 The local dashboard and the agent/API listener both use TLS with Ocelli's
-private CA. There is no plain-HTTP dashboard. A private CA still has to be
-trusted by the browser, so `ocelli init` installs it automatically:
+private CA. There is no plain-HTTP dashboard.
 
-- **Normal user install:** the CA is replaced in every detected user NSS
-  store (Firefox, Chromium, `~/.pki/nssdb`) and verified by fingerprint. Fully
-  quit and reopen the browser afterwards; a running browser keeps the old
-  trust store cached.
-- **Shared/multi-user host:** run `sudo ocelli init --role server --shared ...`.
-  That generates the TLS material, installs the CA into the system bundle, and
-  writes system-wide Firefox and Chrome/Chromium policies. Every user trusts
-  the dashboard without a per-user exception.
-- **Existing/headless install:** `ocelli tls trust --config server.json`
-  updates the current user; `sudo ocelli tls trust --config server.json
-  --system` deploys the shared-host trust policy.
+**Normal setup requires no certificate commands.** `ocelli init` (or
+`ocelli up`) installs the CA into the detected user NSS stores and verifies
+the fingerprint. If the browser was already running, fully quit and reopen it
+once; browsers do not hot-reload a trust store. That is the only normal-use
+step.
+
+- **Shared/multi-user host:** run `sudo ocelli init --role server --shared ...`
+  once. It installs the system CA and Firefox/Chrome policies for every user;
+  they only open the URL.
+- **Existing/headless install:** trust can be repaired explicitly with
+  `ocelli tls trust`; this is not part of a normal fresh setup.
 
 The CA fingerprint is pinned in `tls.ca_sha256`; the server and agent refuse
 to start if the CA file changes unexpectedly. Incomplete CA material is also
@@ -210,6 +209,8 @@ Browser-trust prerequisites:
   explicit system/browser policy import or an SSH tunnel until the native
   deployment path lands.
 
+
+Repair only — missing/stale trust or a headless install:
 
 ```bash
 ocelli tls fingerprint --config server.json
