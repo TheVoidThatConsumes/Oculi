@@ -227,6 +227,49 @@ def test_vpn_contract():
         validate_event_contract({**ev, "data": {"alert": ev["data"]["alert"]}})
 
 
+def test_honeypot_contract():
+    ev = {
+        "event_type": "alert",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "source": "wyrm-honeypot",
+        "host": "gateway",
+        "id": "hp-1",
+        "data": {
+            "alert": {
+                "signature": "WYRM HONEYPOT SSH CONNECT",
+                "category": "honeypot",
+                "severity": 5,
+            },
+            "honeypot": {
+                "listener": "ssh-22",
+                "service": "ssh",
+                "port": 22,
+                "protocol": "tcp",
+                "outcome": "connected",
+                "peer_ip": "203.0.113.5",
+                "peer_port": 51234,
+                "connection_id": "c-1",
+                "duration_ms": 120,
+                "bytes_in": 0,
+                "bytes_out": 40,
+            },
+        },
+    }
+    validate_event_contract(ev)
+    bad = json.loads(json.dumps(ev))
+    bad["data"]["honeypot"]["payload"] = "secret"
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+    bad = json.loads(json.dumps(ev))
+    bad["data"]["honeypot"]["port"] = 70000
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+    bad = json.loads(json.dumps(ev))
+    bad["data"]["honeypot"]["outcome"] = "exec"
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+
+
 def test_health_contract():
     ev = {
         "event_type": "health",

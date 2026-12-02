@@ -33,6 +33,29 @@ def _require_string(value: Any, label: str) -> str:
     return value
 
 
+def _require_int(value: Any, label: str, minimum: int = 0,
+                 maximum: int | None = None) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValidationError(f"{label} must be an integer")
+    if value < minimum or (maximum is not None and value > maximum):
+        raise ValidationError(f"{label} is out of range")
+    return value
+
+
+_HONEYPOT_SECRET_KEYS = {
+    "payload", "password", "passwd", "credential", "credentials",
+    "private_key", "secret", "auth_token", "cookie", "session_key",
+}
+
+
+def _reject_honeypot_secrets(obj: dict, label: str) -> None:
+    for key in obj:
+        if str(key).lower() in _HONEYPOT_SECRET_KEYS:
+            raise ValidationError(
+                f"{label} must not contain captured secret field {key!r}"
+            )
+
+
 def validate_event_contract(event: dict[str, Any]) -> None:
     """Validate the envelope plus known source contracts.
 
@@ -70,6 +93,36 @@ def validate_event_contract(event: dict[str, Any]) -> None:
         _require_string(alert.get("signature"), "data.alert.signature")
         if not isinstance(alert.get("severity"), int):
             raise ValidationError("data.alert.severity must be an integer")
+    elif source == "wyrm-honeypot":
+        if event.get("event_type") != "alert":
+            raise ValidationError("wyrm honeypot events must have event_type='alert'")
+        alert = _require_dict(data.get("alert"), "data.alert")
+        _require_string(alert.get("signature"), "data.alert.signature")
+        if alert.get("category") != "honeypot":
+            raise ValidationError("data.alert.category must be 'honeypot'")
+        _require_int(alert.get("severity"), "data.alert.severity", 1, 5)
+        hp = _require_dict(data.get("honeypot"), "data.honeypot")
+        _reject_honeypot_secrets(data, "data")
+        _reject_honeypot_secrets(hp, "data.honeypot")
+        for field in ("listener", "service", "peer_ip", "connection_id"):
+            _require_string(hp.get(field), f"data.honeypot.{field}")
+        _require_int(hp.get("port"), "data.honeypot.port", 1, 65535)
+        _require_int(hp.get("peer_port"), "data.honeypot.peer_port", 1, 65535)
+        _require_int(hp.get("duration_ms"), "data.honeypot.duration_ms")
+        _require_int(hp.get("bytes_in"), "data.honeypot.bytes_in")
+        _require_int(hp.get("bytes_out"), "data.honeypot.bytes_out")
+        if hp.get("protocol") not in ("tcp", "udp"):
+            raise ValidationError("data.honeypot.protocol must be tcp or udp")
+        if hp.get("outcome") not in (
+            "connected", "auth_attempt", "payload_rejected", "timeout",
+            "closed", "rate_limited",
+        ):
+            raise ValidationError("data.honeypot.outcome is not recognized")
+        if hp.get("reason") is not None:
+            _require_string(hp.get("reason"), "data.honeypot.reason")
+        if hp.get("throttled_count") is not None:
+            _require_int(hp.get("throttled_count"),
+                         "data.honeypot.throttled_count")
     elif source == "wyrm-health":
         if event.get("event_type") != "health":
             raise ValidationError("wyrm health events must have event_type='health'")
