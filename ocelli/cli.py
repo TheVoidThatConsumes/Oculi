@@ -157,8 +157,26 @@ def _cmd_user(args) -> int:
         if not password:
             print("a password is required", file=sys.stderr)
             return 2
-        auth.set_password(args.username, password)
-        print(f"password updated for {args.username!r}")
+        auth.set_password(args.username, password,
+                           revoke_tokens=getattr(args, "revoke_tokens", False))
+        print(f"password updated for {args.username!r}"
+              + ("; persistent tokens revoked"
+                 if getattr(args, "revoke_tokens", False) else ""))
+        return 0
+
+    if args.action == "revoke-token":
+        if not getattr(args, "all_tokens", False) and not args.token:
+            print("provide --token or --all", file=sys.stderr)
+            return 2
+        try:
+            removed = auth.revoke_token(
+                args.username, None if getattr(args, "all_tokens", False)
+                else args.token,
+            )
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"revoked {removed} token(s) for {args.username!r}")
         return 0
 
     if args.action == "token":
@@ -767,8 +785,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_user = sub.add_parser("user", help="manage users and API tokens")
     usub = p_user.add_subparsers(dest="action", required=True)
-    for action, help_text in (("add", "create a user"), ("passwd", "change a password"),
-                              ("token", "issue a persistent API token"), ("list", "list users")):
+    for action, help_text in (("add", "create a user"),
+                              ("passwd", "change a password"),
+                              ("token", "issue a persistent API token"),
+                              ("revoke-token", "revoke persistent API tokens"),
+                              ("list", "list users")):
         p = usub.add_parser(action, help=help_text)
         p.add_argument("--users-file", default=None)
         if action != "list":
@@ -779,6 +800,11 @@ def build_parser() -> argparse.ArgumentParser:
                            default="viewer")
         if action == "passwd":
             p.add_argument("--password", default=None)
+            p.add_argument("--revoke-tokens", action="store_true",
+                           help="also revoke all persistent tokens for this user")
+        if action == "revoke-token":
+            p.add_argument("--token", default=None)
+            p.add_argument("--all", dest="all_tokens", action="store_true")
         p.set_defaults(func=_cmd_user)
 
     p_report = sub.add_parser("report", help="import/list supply-chain reports")

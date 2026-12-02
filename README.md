@@ -71,8 +71,10 @@ tokens:
 ```bash
 ocelli user add  --username admin --role admin     # add another user
 ocelli user token --username agent                 # persistent token (role agent)
+ocelli user revoke-token --username agent --all    # revoke all persistent tokens
 ocelli user list
 ocelli user passwd --username admin
+ocelli user passwd --username admin --revoke-tokens  # password reset + token revoke
 ```
 
 Put the agent token in `agent.json` as `"auth_token": "…"`. The dashboard shows

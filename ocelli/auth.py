@@ -187,7 +187,8 @@ class Auth:
         self.save_users()
         return token
 
-    def set_password(self, username: str, password: str) -> None:
+    def set_password(self, username: str, password: str,
+                     revoke_tokens: bool = False) -> None:
         u = self._users.get(username)
         if not u:
             raise ValueError(f"no such user: {username}")
@@ -195,12 +196,31 @@ class Auth:
         u["hash"], u["salt"] = digest, salt
         u["iterations"] = _PBKDF2_ITERS
         # A password change invalidates existing browser sessions for that
-        # user.  Persistent agent/integration tokens remain explicit revocable
-        # credentials managed by the operator.
+        # user.  Persistent agent/integration tokens are explicit credentials;
+        # an operator can revoke them too when responding to compromise.
         for token, session in list(self._sessions.items()):
             if session.get("username") == username:
                 self._sessions.pop(token, None)
+        if revoke_tokens:
+            u["tokens"] = []
         self.save_users()
+
+    def revoke_token(self, username: str, token: str | None = None) -> int:
+        """Remove one token, or all tokens when token is None."""
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        tokens = list(u.get("tokens") or [])
+        if token is None:
+            removed = len(tokens)
+            u["tokens"] = []
+        else:
+            u["tokens"] = [t for t in tokens if t != token]
+            removed = len(tokens) - len(u["tokens"])
+            if removed == 0:
+                raise ValueError("token not found for that user")
+        self.save_users()
+        return removed
 
     def authorized(self, token: str | None, action: str) -> bool:
         """If auth isn't enforced, allow. Otherwise check session + role."""

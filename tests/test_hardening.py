@@ -410,6 +410,23 @@ def test_require_auth_without_users_fails_closed(tmp_path: Path):
     assert a.startup_error
 
 
+def test_persistent_tokens_can_be_revoked(tmp_path: Path):
+    a = Auth(tmp_path / "users.json")
+    a.add_user("wyrm", "pw", role="agent")
+    one = a.issue_token("wyrm")
+    two = a.issue_token("wyrm")
+    assert a.session(one) and a.session(two)
+    assert a.revoke_token("wyrm", one) == 1
+    assert a.session(one) is None and a.session(two)
+    assert a.revoke_token("wyrm") == 1
+    assert a.session(two) is None
+
+    three = a.issue_token("wyrm")
+    a.set_password("wyrm", "new-pw", revoke_tokens=True)
+    assert a.session(three) is None
+    assert a.authenticate("wyrm", "new-pw")
+
+
 def test_oversized_passwords_are_rejected_without_hashing(tmp_path: Path):
     a = Auth(tmp_path / "users.json")
     with pytest.raises(ValueError):
