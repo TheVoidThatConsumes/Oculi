@@ -155,8 +155,12 @@ ocelli rules test --config server.json --limit 20000 --json
   a WAL checkpoint; `storage.vacuum_interval_days` reclaims deleted pages
   periodically (`0` disables VACUUM).
 - **Cases** — alerts are grouped by signature + host inside
-  `cases.window_seconds` (default 86400, `0` = all retained alerts). Case
-  status/assignee/note updates are admin/analyst actions and are audited.
+  `cases.window_seconds` (default 86400, `0` = all retained alerts). Cases
+  carry status, assignee, note, and an ISO due date; comments and structured
+  evidence (`link`, `hash`, `path`, `text`) are stored separately. Overdue
+  open cases emit a throttled `CASE-SLA` alert, duplicate cases can be merged
+  without losing history, and a case can be exported as JSON. All mutations
+  are admin/analyst actions and are audited.
 
 ### Hunting, alert triage, SBOMs
 
@@ -320,7 +324,12 @@ fetch only — nothing is downloaded automatically.
 | `GET`  | `/events?event_type=&source=&host=&since=&until=&q=&limit=` | query events (free-text `q`, time range) |
 | `GET`  | `/stream` | Server-Sent Events push |
 | `POST` | `/ingest` | accept one event or a JSON array (runs correlation -> generated alerts) |
-| `POST` | `/auth/login` · `/auth/logout` | session token (RBAC when users configured) |
+| `POST` | `/auth/login` · `/auth/logout` | session token; accepts `otp` when MFA is enabled |
+| `GET` | `/api/cases/<id>` | case state, comments, evidence |
+| `POST` | `/api/cases/<id>/comments` | append an investigation comment |
+| `POST` | `/api/cases/<id>/evidence` | append structured evidence |
+| `POST` | `/api/cases/<id>/merge` | move history into a target case and close source |
+| `GET` | `/api/cases/<id>/export` | JSON export of case + comments + evidence |
 | `GET/POST/DELETE` | `/api/searches` | saved searches |
 | `GET` | `/api/status` | counts, source health/staleness, ingest quality |
 | `GET` | `/api/cases?window_seconds=` | grouped alert cases (bounded window) |
