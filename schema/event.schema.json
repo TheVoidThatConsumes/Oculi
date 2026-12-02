@@ -13,7 +13,7 @@
   "properties": {
     "event_type": {
       "type": "string",
-      "description": "Normalized category: alert, dns, http, tls, ssh, flow, syslog, journald, auditd, nft, fim, sca, inventory, malware",
+      "description": "Normalized category: alert, dns, http, tls, ssh, flow, syslog, journald, auditd, nft, fim, sca, inventory, health, malware",
       "enum": [
         "alert",
         "dns",
@@ -28,6 +28,7 @@
         "fim",
         "sca",
         "inventory",
+        "health",
         "malware",
         "anomaly",
         "smtp",

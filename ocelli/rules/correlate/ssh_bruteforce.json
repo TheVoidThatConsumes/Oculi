@@ -1,0 +1,20 @@
+{
+  "id": "OCELLI-SSH-BRUTE-001",
+  "type": "threshold",
+  "title": "SSH brute force (multiple failures from one source)",
+  "severity": "HIGH",
+  "category": "credential-access",
+  "match": {
+    "event_type": "syslog",
+    "all": [
+      {"field": "data.message", "contains": "Failed password"},
+      {"field": "data.src_ip", "exists": true}
+    ]
+  },
+  "threshold": {
+    "count": 6,
+    "window_seconds": 300,
+    "group_by": "data.src_ip"
+  },
+  "throttle_seconds": 300
+}

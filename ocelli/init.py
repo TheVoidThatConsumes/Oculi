@@ -55,9 +55,14 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
             "backend": "sqlite",
             "path": str(data_dir / "events.db"),
             "retention_days": 90,
+            "vacuum_interval_days": 30,
             "wal": True,
         },
         "auth": {"rbac": False, "users_file": str(config_dir / "users.json")},
+        # Alerts with the same signature + host inside this window form one
+        # case. 0 groups across all retained alerts.
+        "cases": {"window_seconds": 86400},
+        "health": {"stale_after_seconds": 900},
         "rules": {"sigma_dir": str(config_dir / "sigma")},
         "enrichment": {"geoip_db": str(config_dir / "GeoLite2-Country.mmdb")},
         "correlation": {"sagan": False, "sagan_config": "/etc/sagan/sagan.conf"},
@@ -78,6 +83,12 @@ def _agent_example(config_dir: Path) -> dict:
             "cert": str(config_dir / "agent.crt"),
             "key": str(config_dir / "agent.key"),
         },
+        # Batches are spooled here while the server is unreachable, then
+        # replayed oldest-first.  Keep this on a partition with headroom.
+        "spool_dir": str(config_dir / "spool"),
+        "spool_max_bytes": 268435456,
+        "tail_state_dir": str(config_dir / "tail-state"),
+        "heartbeat_interval": 60,
         "collectors": {
             "suricata_eve": "/var/log/suricata/eve.json",
             "zeek": False,
@@ -95,8 +106,35 @@ def _agent_example(config_dir: Path) -> dict:
 
 def _write_bytes(path: Path, data: bytes) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(path, 0o600)
     return path
+
+
+def secure_tls_permissions(tls: dict | None) -> None:
+    """Repair permissions for existing TLS material.
+
+    Certificates are public; private keys must never be group/world readable.
+    Called by both server and agent at startup so old installs are repaired
+    without requiring a re-init.
+    """
+    if not isinstance(tls, dict):
+        return
+    for field, mode in (
+        ("key", 0o600), ("ca_key", 0o600),
+        ("cert", 0o644), ("ca", 0o644),
+    ):
+        value = tls.get(field)
+        if not value:
+            continue
+        try:
+            os.chmod(Path(value).expanduser(), mode)
+        except OSError:
+            pass
 
 
 def _new_key() -> rsa.RSAPrivateKey:
@@ -124,6 +162,12 @@ def _load_or_create_ca(config_dir: Path):
     cert_path = config_dir / "ca.crt"
     key_path = config_dir / "ca.key"
     if cert_path.exists() and key_path.exists():
+        # Repair permissions on installs created before the hardening pass.
+        for p, mode in ((cert_path, 0o644), (key_path, 0o600)):
+            try:
+                os.chmod(p, mode)
+            except OSError:
+                pass
         cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
         key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
         return cert, key, cert_path, key_path
@@ -164,6 +208,10 @@ def _load_or_create_ca(config_dir: Path):
     )
     _write_bytes(cert_path, _cert_pem(cert))
     _write_bytes(key_path, _key_pem(key))
+    try:
+        os.chmod(cert_path, 0o644)
+    except OSError:
+        pass
     return cert, key, cert_path, key_path
 
 
@@ -233,13 +281,23 @@ def _issue_cert(ca_cert, ca_key, cn: str, config_dir: Path, name: str, is_server
     cert = builder.sign(ca_key, hashes.SHA256())
     cert_path = _write_bytes(config_dir / f"{name}.crt", _cert_pem(cert))
     key_path = _write_bytes(config_dir / f"{name}.key", _key_pem(key))
+    try:
+        os.chmod(cert_path, 0o644)
+    except OSError:
+        pass
     return cert_path, key_path
 
 
 def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> Path:
     """Scaffold a role config + TLS material. Returns the written config path."""
     config_dir = Path(config_dir) if config_dir else default_config_dir()
+    existed = config_dir.exists()
     config_dir.mkdir(parents=True, exist_ok=True)
+    if not existed:
+        try:
+            os.chmod(config_dir, 0o700)
+        except OSError:
+            pass
     data_dir = default_data_dir() if role == "server" else None
 
     example = (

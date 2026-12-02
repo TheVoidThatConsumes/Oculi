@@ -6,12 +6,34 @@ indexed by event_type, source, host, and timestamp for fast dashboard queries.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+
+# Field names reach SQLite's json_extract() as a JSON path.  Allowing quotes,
+# parentheses or whitespace here is a SQL-injection vector, so only dotted
+# identifiers are accepted.  Values are always bound parameters.
+_FIELD_RE = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
+_TOP_LEVEL_FIELDS = {"event_type", "source", "host", "ts"}
+
+# Some collectors are intentionally low-frequency.  A 15-minute heartbeat
+# threshold is right for Wyrm health but would make daily inventory look dead.
+_SOURCE_STALE_AFTER = {
+    "wyrm-health": 900,
+    "fim": 7_200,
+    "sca": 7_200,
+    "inventory": 172_800,
+    "malware": 172_800,
+}
+
+
+def valid_field(field: str) -> bool:
+    return bool(_FIELD_RE.fullmatch(str(field or "")))
 
 
 class Storage:
@@ -22,22 +44,36 @@ class Storage:
     threads by default).
     """
 
-    def __init__(self, path: str | Path, retention_days: int = 90):
+    def __init__(self, path: str | Path, retention_days: int = 90,
+                 vacuum_interval_days: int = 30):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.retention_days = retention_days
+        self.vacuum_interval_days = max(0, int(vacuum_interval_days))
         self._lock = threading.Lock()
+        self._fts = False
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init()
+        # Event payloads and SBOM reports are sensitive; keep the database and
+        # its WAL sidecars private even when the process umask is permissive.
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.chmod(str(self.path) + suffix, 0o600)
+            except OSError:
+                pass
 
     def _init(self) -> None:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
+        # Readers can briefly overlap a writer; wait instead of failing an
+        # ingest/search with "database is locked".
+        self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS events (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id   TEXT,
                 event_type TEXT NOT NULL,
                 source     TEXT NOT NULL,
                 host       TEXT NOT NULL,
@@ -50,10 +86,21 @@ class Storage:
             "CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type)"
         )
         self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_source ON events(source)"
+        )
+        self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_events_ts   ON events(ts)"
         )
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_events_host ON events(host)"
+        )
+        try:
+            self._conn.execute("ALTER TABLE events ADD COLUMN event_id TEXT")
+        except sqlite3.OperationalError:
+            pass  # already present
+        self._conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_event_id "
+            "ON events(event_id) WHERE event_id IS NOT NULL"
         )
         self._conn.execute(
             """
@@ -121,6 +168,18 @@ class Storage:
         )
         self._conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts      TEXT NOT NULL DEFAULT (datetime('now')),
+                actor   TEXT NOT NULL,
+                action  TEXT NOT NULL,
+                target  TEXT,
+                detail  TEXT
+            )
+            """
+        )
+        self._conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS reports (
                 id       INTEGER PRIMARY KEY AUTOINCREMENT,
                 name     TEXT,
@@ -143,29 +202,115 @@ class Storage:
         except sqlite3.OperationalError:
             pass  # already present
         self._conn.commit()
+        self._init_fts()
         # SSE subscribers (queues); not persisted.
         self._subscribers: list = []
 
-    def insert(self, event: dict[str, Any]) -> int:
-        """Store a normalized event, notify SSE subscribers, return row id."""
-        with self._lock:
-            cur = self._conn.execute(
-                """
-                INSERT INTO events (event_type, source, host, ts, payload)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    event.get("event_type", "unknown"),
-                    event.get("source", "unknown"),
-                    event.get("host", "unknown"),
-                    event.get("timestamp", ""),
-                    json.dumps(event),
-                ),
+    def _init_fts(self) -> None:
+        """Create the FTS5 index and keep it in sync with events.
+
+        FTS5 is optional: distros can build SQLite without it.  The LIKE
+        fallback keeps search working if the virtual table cannot be created.
+        """
+        try:
+            self._conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5("
+                "event_type, source, host, payload, "
+                "content='events', content_rowid='id')"
             )
+            self._conn.executescript(
+                """
+                CREATE TRIGGER IF NOT EXISTS events_ai AFTER INSERT ON events BEGIN
+                  INSERT INTO events_fts(rowid, event_type, source, host, payload)
+                  VALUES (new.id, new.event_type, new.source, new.host, new.payload);
+                END;
+                CREATE TRIGGER IF NOT EXISTS events_ad AFTER DELETE ON events BEGIN
+                  INSERT INTO events_fts(events_fts, rowid, event_type, source, host, payload)
+                  VALUES ('delete', old.id, old.event_type, old.source, old.host, old.payload);
+                END;
+                CREATE TRIGGER IF NOT EXISTS events_au AFTER UPDATE ON events BEGIN
+                  INSERT INTO events_fts(events_fts, rowid, event_type, source, host, payload)
+                  VALUES ('delete', old.id, old.event_type, old.source, old.host, old.payload);
+                  INSERT INTO events_fts(rowid, event_type, source, host, payload)
+                  VALUES (new.id, new.event_type, new.source, new.host, new.payload);
+                END;
+                """
+            )
+            if not self._meta_get("fts.initialized"):
+                self._conn.execute("INSERT INTO events_fts(events_fts) VALUES('rebuild')")
+                self._meta_set("fts.initialized", "1")
             self._conn.commit()
-            rowid = cur.lastrowid
-        self._notify(event)
+            self._fts = True
+        except sqlite3.OperationalError:
+            self._fts = False
+            try:
+                self._conn.rollback()
+            except sqlite3.Error:
+                pass
+
+    @staticmethod
+    def _fts_query(q: str) -> str:
+        terms = re.findall(r"[A-Za-z0-9_]+", q)[:20]
+        return " AND ".join('"%s"' % term for term in terms)
+
+    def _text_filter(self, q: str) -> tuple[str, list]:
+        if self._fts:
+            fts_q = self._fts_query(q)
+            if fts_q:
+                return ("id IN (SELECT rowid FROM events_fts "
+                        "WHERE events_fts MATCH ?)"), [fts_q]
+        return "LOWER(payload) LIKE ?", ["%" + q.lower() + "%"]
+
+    def _insert_one(self, event: dict[str, Any]) -> int:
+        event_id = event.get("id")
+        event_id = str(event_id) if event_id not in (None, "") else None
+        cur = self._conn.execute(
+            """
+            INSERT OR IGNORE INTO events
+                (event_id, event_type, source, host, ts, payload)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                event.get("event_type", "unknown"),
+                event.get("source", "unknown"),
+                event.get("host", "unknown"),
+                event.get("timestamp", ""),
+                json.dumps(event),
+            ),
+        )
+        return cur.lastrowid if cur.rowcount else 0
+
+    def insert(self, event: dict[str, Any]) -> int:
+        """Store a normalized event, notify SSE subscribers, return row id.
+
+        Events with a stable ``id`` are idempotent: a duplicate is ignored and
+        0 is returned.  The caller can use that to avoid double-counting
+        retried batches (agent/Wyrm at-least-once delivery).
+        """
+        with self._lock:
+            rowid = self._insert_one(event)
+            self._conn.commit()
+        if rowid:
+            self._notify(event)
         return rowid
+
+    def insert_many(self, events: list[dict[str, Any]]) -> list[int]:
+        """Insert a batch in one transaction; return one row id per event.
+
+        Ingest batches can contain thousands of events.  Committing each one
+        forces a WAL fsync per event, which dominates ingest cost on slow
+        disks.  Duplicate/ignored rows return 0, exactly like ``insert``.
+        """
+        if not events:
+            return []
+        with self._lock:
+            rowids = [self._insert_one(event) for event in events]
+            self._conn.commit()
+        for rowid, event in zip(rowids, events):
+            if rowid:
+                self._notify(event)
+        return rowids
 
     def _notify(self, event: dict[str, Any]) -> None:
         import queue
@@ -213,9 +358,9 @@ class Storage:
             clauses.append("ts <= ?")
             params.append(until)
         if q:
-            # free-text search across the full JSON payload
-            clauses.append("LOWER(payload) LIKE ?")
-            params.append(f"%{q.lower()}%")
+            clause, qparams = self._text_filter(q)
+            clauses.append(clause)
+            params.extend(qparams)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
         with self._lock:
@@ -234,21 +379,160 @@ class Storage:
 
     def prune(self) -> int:
         """Drop events older than the retention window. Returns rows removed."""
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=self.retention_days)).isoformat()
+        # Ingest normalizes timestamps to ``...Z``; compare in the same format
+        # so lexical SQLite comparisons have no offset/designator surprise.
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=self.retention_days)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
         with self._lock:
             cur = self._conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
             self._conn.commit()
+            try:
+                # Keep the WAL from retaining deleted pages indefinitely.
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                self._conn.execute("PRAGMA optimize")
+            except sqlite3.DatabaseError:
+                pass
+            self._maybe_vacuum()
             return cur.rowcount
+
+    def _maybe_vacuum(self) -> None:
+        """Reclaim deleted pages periodically, not on every prune tick."""
+        if not self.vacuum_interval_days:
+            return
+        last = self._meta_get("vacuum.last")
+        now = datetime.now(timezone.utc)
+        if last:
+            try:
+                prev = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
+                if prev.tzinfo is None:
+                    prev = prev.replace(tzinfo=timezone.utc)
+                if (now - prev).days < self.vacuum_interval_days:
+                    return
+            except (TypeError, ValueError):
+                pass
+        try:
+            self._conn.execute("VACUUM")
+            self._meta_set("vacuum.last",
+                           now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            self._conn.commit()
+        except sqlite3.DatabaseError:
+            # Another reader can block VACUUM; try again on the next prune.
+            pass
+
+    def backup(self, dest: str | Path) -> Path:
+        """Write a consistent online backup (safe while the server runs)."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        with self._lock:
+            try:
+                self._conn.execute("PRAGMA wal_checkpoint(FULL)")
+            except sqlite3.DatabaseError:
+                pass
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            # Create the temp database 0600 before SQLite touches it; the
+            # process umask must not expose event data during the backup.
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+            dst = sqlite3.connect(tmp)
+            try:
+                self._conn.backup(dst)
+                dst.commit()
+            finally:
+                dst.close()
+        os.replace(tmp, target)
+        os.chmod(target, 0o600)
+        return target
+
+    @staticmethod
+    def verify_backup(path: str | Path) -> None:
+        """Raise ValueError unless ``path`` is a readable Ocelli database."""
+        p = Path(path)
+        if not p.is_file():
+            raise ValueError(f"backup not found: {p}")
+        con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        try:
+            try:
+                row = con.execute("PRAGMA integrity_check").fetchone()
+                tables = {r[0] for r in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+            except sqlite3.DatabaseError as exc:
+                raise ValueError(f"not a SQLite database: {exc}") from exc
+            if not row or row[0] != "ok":
+                raise ValueError(f"backup integrity check failed: {row[0] if row else '?'}")
+            if "events" not in tables:
+                raise ValueError("backup is not an Ocelli database (no events table)")
+        finally:
+            con.close()
 
     # ---- Elasticsearch-style search + aggregations (over SQLite) ----
     def _field_sql(self, field: str) -> str:
-        if field in ("event_type", "source", "host", "ts"):
+        if field in _TOP_LEVEL_FIELDS:
             return field
+        if not valid_field(field):
+            raise ValueError(f"invalid field: {field!r}")
         return "json_extract(payload, '$.%s')" % field
 
     def search(self, *, q=None, event_type=None, event_types=None, source=None, host=None,
                since=None, until=None, size=50, offset=0, sort="ts",
                order="desc", aggs=None, interval=60, filters=None):
+        try:
+            size = int(size)
+            offset = int(offset)
+            interval = int(interval)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("size, offset and interval must be integers") from exc
+        if not 0 <= size <= 1000:
+            raise ValueError("size must be between 0 and 1000")
+        if not 0 <= offset <= 10_000_000:
+            raise ValueError("offset must be between 0 and 10000000")
+        if not 1 <= interval <= 86_400:
+            raise ValueError("interval must be between 1 and 86400")
+
+        if q is not None and not isinstance(q, str):
+            raise ValueError("q must be a string")
+        if q is not None and len(q) > 2000:
+            raise ValueError("q must be at most 2000 characters")
+        if event_types is not None:
+            if isinstance(event_types, str):
+                event_types = [event_types]
+            if (not isinstance(event_types, (list, tuple))
+                    or len(event_types) > 50
+                    or not all(isinstance(x, str) for x in event_types)):
+                raise ValueError("event_types must be a list of at most 50 strings")
+        if filters is not None and not isinstance(filters, (list, tuple)):
+            raise ValueError("filters must be a list")
+        if filters is not None and len(filters) > 50:
+            raise ValueError("filters must contain at most 50 items")
+        if aggs is not None and not isinstance(aggs, (list, tuple)):
+            raise ValueError("aggs must be a list")
+        if aggs is not None and len(aggs) > 20:
+            raise ValueError("aggs must contain at most 20 items")
+
+        for a in (aggs or []):
+            if not isinstance(a, dict):
+                raise ValueError("each aggregation must be an object")
+            field = a.get("field")
+            if field is not None and not valid_field(field):
+                raise ValueError(f"invalid aggregation field: {field!r}")
+            split = a.get("split")
+            if split is not None and not valid_field(split):
+                raise ValueError(f"invalid aggregation split: {split!r}")
+            if a.get("type") in ("terms", "cardinality") and not field:
+                raise ValueError(f"{a.get('type')} aggregation requires a field")
+            if a.get("type") == "date_histogram":
+                try:
+                    iv = int(a.get("interval", interval) or interval)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("aggregation interval must be an integer") from exc
+                if not 1 <= iv <= 86_400:
+                    raise ValueError("aggregation interval must be between 1 and 86400")
+
         clauses, params = [], []
         if event_types:
             clauses.append("event_type IN (%s)" % ",".join("?" * len(event_types)))
@@ -259,15 +543,18 @@ class Storage:
         if host: clauses.append("host=?"); params.append(host)
         if since: clauses.append("ts>=?"); params.append(since)
         if until: clauses.append("ts<=?"); params.append(until)
-        if q: clauses.append("LOWER(payload) LIKE ?"); params.append("%" + q.lower() + "%")
+        if q:
+            clause, qparams = self._text_filter(q)
+            clauses.append(clause)
+            params.extend(qparams)
         for f in (filters or []):
             if not isinstance(f, dict):
                 continue
             field = str(f.get("field") or "")
             op = str(f.get("op") or "contains").lower()
-            # Allow only dot-path identifiers; this is what prevents SQL injection
-            # through the JSON path (values are always bound parameters).
-            if not re.fullmatch(r"[A-Za-z0-9_.-]+", field):
+            # Invalid identifiers are ignored; accepted ones are safe to
+            # interpolate after the strict check in _field_sql().
+            if not valid_field(field):
                 continue
             col = self._field_sql(field)
             val = f.get("value")
@@ -312,7 +599,7 @@ class Storage:
                 name, typ, field = a.get("name"), a.get("type"), a.get("field")
                 try:
                     if typ == "date_histogram":
-                        iv = int(a.get("interval", interval) or 60)
+                        iv = int(a.get("interval", interval) or interval)
                         split = a.get("split")
                         if split:
                             fs = self._field_sql(split)
@@ -339,7 +626,13 @@ class Storage:
                                 {"key": datetime.fromtimestamp(b, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "count": n}
                                 for b, n in rowsb]}
                     elif typ == "terms":
-                        fs = self._field_sql(field); lim = int(a.get("size", 10))
+                        fs = self._field_sql(field)
+                        try:
+                            lim = int(a.get("size", 10))
+                        except (TypeError, ValueError) as exc:
+                            raise ValueError("aggregation size must be an integer") from exc
+                        if not 1 <= lim <= 1000:
+                            raise ValueError("aggregation size must be between 1 and 1000")
                         rowsb = self._conn.execute(
                             f"SELECT {fs} AS k, COUNT(*) n FROM events {where(fs + ' IS NOT NULL')} GROUP BY k ORDER BY n DESC LIMIT ?",
                             params + [lim],
@@ -379,16 +672,44 @@ class Storage:
         with self._lock:
             self._conn.close()
 
-    def source_health(self, limit: int = 200) -> list[dict]:
-        """Last-seen and volume per (source, host), ordered by recency."""
+    @staticmethod
+    def _age_seconds(ts: str | None) -> int | None:
+        if not ts:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return max(0, int((datetime.now(timezone.utc) - dt).total_seconds()))
+        except (TypeError, ValueError):
+            return None
+
+    def source_health(self, limit: int = 200, stale_after: int = 900) -> list[dict]:
+        """Last-seen and volume per (source, host), ordered by recency.
+
+        ``stale`` is informational: low-volume collectors (FIM/inventory) can
+        legitimately exceed the threshold, while heartbeat sources should not.
+        """
+        limit = max(1, min(int(limit), 1000))
         with self._lock:
             rows = self._conn.execute(
                 "SELECT source, host, COUNT(*) AS n, MAX(ts) AS last "
                 "FROM events GROUP BY source, host ORDER BY last DESC LIMIT ?",
-                (int(limit),),
+                (limit,),
             ).fetchall()
-        return [{"source": r["source"], "host": r["host"], "count": r["n"],
-                 "last": r["last"]} for r in rows]
+        out = []
+        for r in rows:
+            age = self._age_seconds(r["last"])
+            threshold = max(int(stale_after), _SOURCE_STALE_AFTER.get(r["source"], 0))
+            out.append({
+                "source": r["source"],
+                "host": r["host"],
+                "count": r["n"],
+                "last": r["last"],
+                "age_seconds": age,
+                "stale": age is not None and age > threshold,
+            })
+        return out
 
     # ---- supply-chain reports ----
     @staticmethod
@@ -527,10 +848,14 @@ class Storage:
 
     # ---- alarms ----
     def alert_summary(self, limit: int = 5000) -> dict:
+        limit = max(1, min(int(limit), 20000))
         with self._lock:
+            total_count = self._conn.execute(
+                "SELECT COUNT(*) FROM events WHERE event_type='alert'"
+            ).fetchone()[0]
             rows = self._conn.execute(
                 "SELECT payload FROM events WHERE event_type='alert' ORDER BY ts DESC LIMIT ?",
-                (int(limit),),
+                (limit,),
             ).fetchall()
         sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
         sigs: dict[str, int] = {}
@@ -554,7 +879,9 @@ class Storage:
         for r in ackrows:
             ack[r["status"]] = r["n"]
         return {
-            "total": len(rows),
+            "total": total_count,
+            "sampled": len(rows),
+            "sample_limit": limit,
             "severity": sev,
             "ack": ack,
             "signatures": [{"signature": k, "count": v}
@@ -563,12 +890,13 @@ class Storage:
                       for k, v in sorted(hosts.items(), key=lambda x: -x[1])[:20]],
         }
 
-    def alert_events(self, limit: int = 200000) -> list[dict]:
+    def alert_events(self, limit: int = 50000) -> list[dict]:
         """Return recent alert payloads (used by the MITRE ATT&CK view)."""
+        limit = max(1, min(int(limit), 200000))
         with self._lock:
             rows = self._conn.execute(
                 "SELECT payload FROM events WHERE event_type='alert' ORDER BY ts DESC LIMIT ?",
-                (int(limit),),
+                (limit,),
             ).fetchall()
         out = []
         for r in rows:
@@ -580,9 +908,15 @@ class Storage:
 
     # ---- case / incident grouping (group related alerts) ----
     @staticmethod
-    def case_key(title: str, host: str) -> str:
+    def case_key(title: str, host: str, bucket: int | None = None) -> str:
         import hashlib
-        return hashlib.sha1(f"{title}|{host}".encode()).hexdigest()[:16]
+        raw = f"{title}|{host}"
+        if bucket is not None:
+            raw += f"|{bucket}"
+        # Stable display key, not a security primitive.
+        return hashlib.sha1(
+            raw.encode(), usedforsecurity=False
+        ).hexdigest()[:16]
 
     # ---- persistent ingest quality ----
     def _meta_get(self, key: str) -> str | None:
@@ -638,6 +972,34 @@ class Storage:
             rows = self._conn.execute(
                 "SELECT ts AS time, event_type, source, host, error "
                 "FROM ingest_rejects ORDER BY id DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---- audit trail ----
+    def audit(self, actor: str, action: str, target: str | None = None,
+              detail=None) -> None:
+        if isinstance(detail, (dict, list)):
+            detail = json.dumps(detail, sort_keys=True)
+        elif detail is not None:
+            detail = str(detail)
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO audit_log (actor, action, target, detail) VALUES (?,?,?,?)",
+                (str(actor), str(action), target, detail[:2000] if detail else None),
+            )
+            self._conn.execute(
+                "DELETE FROM audit_log WHERE id NOT IN "
+                "(SELECT id FROM audit_log ORDER BY id DESC LIMIT 10000)"
+            )
+            self._conn.commit()
+
+    def list_audit(self, limit: int = 500) -> list[dict]:
+        limit = max(1, min(int(limit), 5000))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, ts, actor, action, target, detail "
+                "FROM audit_log ORDER BY id DESC LIMIT ?",
+                (limit,),
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -704,12 +1066,32 @@ class Storage:
             return m.get(str(labels[0]).lower(), "MEDIUM")
         return {1: "CRITICAL", 2: "HIGH", 3: "MEDIUM", 4: "LOW", 5: "INFO"}.get(a.get("severity"), "MEDIUM")
 
-    def cases(self, limit: int = 200, members_cap: int = 60) -> list[dict]:
+    @staticmethod
+    def _case_bucket(ts: str | None, window_seconds: int) -> int:
+        if not ts or window_seconds <= 0:
+            return 0
+        try:
+            dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return int(dt.timestamp() // window_seconds)
+        except (TypeError, ValueError):
+            return 0
+
+    def cases(self, limit: int = 200, members_cap: int = 60,
+              max_alerts: int = 50000, window_seconds: int = 86400) -> list[dict]:
         order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+        max_alerts = max(1, min(int(max_alerts), 200000))
+        window_seconds = max(0, int(window_seconds))
         with self._lock:
             rows = self._conn.execute(
-                "SELECT payload FROM events WHERE event_type='alert' ORDER BY ts"
+                "SELECT payload FROM events WHERE event_type='alert' "
+                "ORDER BY ts DESC LIMIT ?",
+                (max_alerts,),
             ).fetchall()
+        # Restore ascending order for first/last calculations within the
+        # bounded recent window.
+        rows = list(reversed(rows))
         groups: dict[tuple, dict] = {}
         for r in rows:
             try:
@@ -720,10 +1102,12 @@ class Storage:
             a = d.get("alert") or {}
             sig = a.get("signature") or "alert"
             host = ev.get("host", "?")
-            key = (sig, host)
+            bucket = self._case_bucket(ev.get("timestamp"), window_seconds)
+            key = (sig, host, bucket)
             g = groups.get(key)
             if g is None:
-                g = groups[key] = {"title": sig, "host": host, "count": 0,
+                g = groups[key] = {"title": sig, "host": host, "bucket": bucket,
+                                   "count": 0,
                                    "first": ev.get("timestamp"), "last": ev.get("timestamp"),
                                    "severity": "INFO", "members": []}
             g["count"] += 1
@@ -745,7 +1129,7 @@ class Storage:
                 "SELECT id, status, assignee, note, updated FROM case_state"
             ).fetchall()}
         for g in groups.values():
-            g["id"] = self.case_key(g["title"], g["host"])
+            g["id"] = self.case_key(g["title"], g["host"], g["bucket"])
             srow = states.get(g["id"])
             g["status"] = srow["status"] if srow else "open"
             g["assignee"] = srow["assignee"] if srow else None

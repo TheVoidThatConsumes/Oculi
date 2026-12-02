@@ -24,7 +24,7 @@ PyPI-installable, pure-Python, and cross-platform (Linux, macOS, Windows). Certi
 there is no platform-specific toolchain.
 
 ```bash
-pip install ocelli            # + gossamer-web (the Web UI assets), cryptography, …
+pip install ocelli            # includes the vendored Web dashboard snapshot
 ocelli init --role server      # scaffolds server.json + CA + server cert
 ocelli init --role agent       # scaffolds agent.json + agent cert (reuses the CA)
 ocelli doctor                  # verify schema + runtime
@@ -68,6 +68,54 @@ ocelli user passwd --username admin
 Put the agent token in `agent.json` as `"auth_token": "…"`. The dashboard shows
 a sign-in panel on the first 401; `Ctrl-C`/restart invalidates browser sessions,
 not persistent tokens.
+
+### Detection and correlation
+
+The server evaluates events at ingest and stores generated alerts like any
+other event. Three rule forms are supported in JSON under
+`correlation.rules_dir`:
+
+```json
+{"id": "SSH-BRUTE", "type": "threshold", "severity": "HIGH",
+ "match": {"event_type": "syslog",
+           "all": [{"field": "data.message", "contains": "Failed password"}]},
+ "threshold": {"count": 5, "window_seconds": 300, "group_by": "data.src_ip"}}
+```
+
+```json
+{"id": "SCAN-THEN-EXPLOIT", "type": "sequence", "severity": "CRITICAL",
+ "sequence": [
+   {"event_type": "alert", "all": [{"field": "data.alert.signature", "contains": "SCAN"}]},
+   {"event_type": "alert", "all": [{"field": "data.alert.signature", "contains": "EXPLOIT"}]}
+ ],
+ "window_seconds": 600, "group_by": "data.src_ip"}
+```
+
+Plain `match` rules fire per event; stateful rules use each event's RFC3339
+timestamp (falling back to evaluation time), and throttle after firing. Sigma
+rules are loaded from `rules.sigma_dir` plus the bundled rules; the supported
+condition subset includes `and`, `or`, `not`, parentheses, and
+`N of prefix*`/`all of them`.
+
+### Durability and operations
+
+- **Agent spool** — batches that cannot reach the server are written to
+  `spool_dir` as `0600` JSON files (bounded by `spool_max_bytes`) and replayed
+  oldest-first after recovery. Spool-full is backpressure, not data loss.
+- **Tail checkpoints** — file collectors persist inode/offset under
+  `tail_state_dir`, so an agent restart resumes instead of dropping lines.
+- **Heartbeat** — every `heartbeat_interval` seconds the agent emits
+  `event_type=health`, `source=ocelli-agent`, including spool/queue depth. The
+  server marks sources stale using per-source thresholds.
+- **Backup / restore** — `ocelli backup --config server.json` writes a
+  consistent online SQLite backup (`0600`). Stop the server, then
+  `ocelli restore --config server.json --from backup.db --yes`.
+- **Retention** — `storage.retention_days` is enforced every five minutes with
+  a WAL checkpoint; `storage.vacuum_interval_days` reclaims deleted pages
+  periodically (`0` disables VACUUM).
+- **Cases** — alerts are grouped by signature + host inside
+  `cases.window_seconds` (default 86400, `0` = all retained alerts). Case
+  status/assignee/note updates are admin/analyst actions and are audited.
 
 ### Hunting, alert triage, SBOMs
 
@@ -120,7 +168,9 @@ certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n "Ocelli Local CA" -i ~/.config/o
 - **Web/read endpoints** — plain server-TLS (browser trusts the local CA).
 - **Agent → `/ingest`** — server TLS; enable mTLS with `tls.client_auth: true`
   (the agent already presents its client cert when configured).
-- No `Access-Control-Allow-Origin` is ever emittedb as the dashboard is served same-origin.
+- CORS is off by default because the dashboard is served same-origin. A
+  deliberate cross-origin deployment must set `server.cors` to an exact list
+  of origins; wildcard CORS is refused.
 
 
 ### GeoIP (optional, offline after fetch)
@@ -145,25 +195,33 @@ fetch only — nothing is downloaded automatically.
 | `POST` | `/ingest` | accept one event or a JSON array (runs correlation -> generated alerts) |
 | `POST` | `/auth/login` · `/auth/logout` | session token (RBAC when users configured) |
 | `GET/POST/DELETE` | `/api/searches` | saved searches |
+| `GET` | `/api/status` | counts, source health/staleness, ingest quality |
+| `GET` | `/api/cases?window_seconds=` | grouped alert cases (bounded window) |
+| `POST` | `/api/cases/<id>` | case status/assignee/note (audited) |
+| `GET` | `/api/audit?limit=` | audit trail (admin only) |
 
 
 ## Web viewer
 
-The **Gossamer Web** dashboard belongs to the gossamer-suite; Ocelli *consumes* it
-(single source of truth, no fork). Ocelli resolves the Web directory in this order:
+The **Gossamer Web** dashboard belongs to the gossamer-suite; Ocelli *consumes*
+it and ships a synced release snapshot under `ocelli/web` so a normal
+`pip install ocelli` always has a working UI. Ocelli resolves the Web directory
+in this order:
 
 1. `web.dir` in the server config
 2. `OCELLI_WEB_DIR` environment variable
 3. the installed **`gossamer-web`** package (`gossamer_web.WEB_DIR`)
 4. a legacy installed `gossamer` package's sibling `web/`
 5. a `gossamer-suite/packages/gossamer-web` source checkout (development)
-6. a local fallback `ocelli/web` (only if present)
+6. the vendored `ocelli/web` fallback
 
-`gossamer-web` is an assets-only package (dashboard + static files), so
-`pip install ocelli` pulls the UI **without** the gossamer-suite CLI or any
-suite member. Until it is on PyPI, install it from a suite checkout:
-`pip install gossamer-suite/packages/gossamer-web`. Ocelli uses Web to visualize its SIEM findings (its own tab),
-separate from the suite's Supply Chain aggregation.
+The vendored copy is a release artifact, not a divergent UI fork: update it from
+the shared assets when the suite changes. To override it with a live suite
+checkout, install the local assets package
+(`pip install -e gossamer-suite/packages/gossamer-web`) or set `web.dir`.
+Do **not** install the unrelated PyPI `gossamer-web` project; it is a different
+package with a similar name. Ocelli uses Web to visualize its SIEM findings
+(its own tab), separate from the suite's Supply Chain aggregation.
 
 ## Architecture
 
@@ -211,12 +269,13 @@ line is shipped. A bad unit that logs bare strings can be excluded by unit name.
 | rsyslog / auditd / journald / nft | system + firewall events | agent |
 | FIM / SCA / inventory / malware (YARA) | host security | agent |
 | Sigma | detection rules | server |
-| Sagan | correlation | server |
 | GeoIP | enrichment | server |
-| SOAR | response (separate) | server |
 | gossamer-suite / gossamer-threat-feed | supply-chain intel | server |
-| Gossamer Web | bundled 2-tab dashboard (SIEM + Supply Chain) | server |
-| Postgres / OpenSearch / S3 / cluster | optional scale | server |
+| Gossamer Web | bundled Web dashboard (SIEM tab) | server |
+
+Ocelli is deliberately single-node SQLite. Postgres, OpenSearch, S3, and
+cluster backends are **not implemented**; SOAR is a separate product, not an
+Ocelli module.
 
 
 

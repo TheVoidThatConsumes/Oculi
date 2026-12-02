@@ -13,7 +13,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
+import os
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -28,44 +31,73 @@ ROLE_ACTIONS: dict[str, set[str]] = {
     "agent": {"ingest"},
 }
 
-_PBKDF2_ITERS = 200_000
+# New passwords use the current OWASP-recommended PBKDF2-SHA256 work factor.
+# Existing users created before this change have no ``iterations`` field and
+# are verified with the legacy count, then upgraded on the next password set.
+_PBKDF2_ITERS = 600_000
+_LEGACY_PBKDF2_ITERS = 200_000
 
 
-def hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
+def hash_password(password: str, salt: str | None = None,
+                  iterations: int = _PBKDF2_ITERS) -> tuple[str, str]:
     salt = salt or secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode(), bytes.fromhex(salt), _PBKDF2_ITERS
+        "sha256", password.encode(), bytes.fromhex(salt), int(iterations)
     ).hex()
     return digest, salt
 
 
-def verify_password(password: str, digest: str, salt: str) -> bool:
+def verify_password(password: str, digest: str, salt: str,
+                    iterations: int = _PBKDF2_ITERS) -> bool:
     try:
-        computed, _ = hash_password(password, salt)
-    except ValueError:
+        computed, _ = hash_password(password, salt, iterations)
+    except (ValueError, TypeError):
         return False
     return hmac.compare_digest(computed, digest)
 
 
 class Auth:
-    def __init__(self, users_file: str | Path | None = None, require_auth: bool = False):
+    def __init__(self, users_file: str | Path | None = None,
+                 require_auth: bool = False, session_ttl: int = 86400):
         self.users_file = Path(users_file) if users_file else None
         self.require_auth = require_auth
+        self.session_ttl = int(session_ttl)
         self._users: dict[str, dict[str, Any]] = {}
         self._sessions: dict[str, dict[str, Any]] = {}
+        self.load_error: str | None = None
         self.reload_users()
 
     def reload_users(self) -> None:
+        """Load users, recording a configuration error instead of silently
+        clearing authentication.
+
+        A missing file is allowed for first-run/bootstrap.  A file that exists
+        but cannot be read or parsed must fail closed: treating it as "no users"
+        would disable RBAC and expose the SIEM.
+        """
         self._users = {}
-        if self.users_file and self.users_file.exists():
-            try:
-                data = json.loads(self.users_file.read_text())
-                items = data if isinstance(data, list) else data.get("users", [])
-                for u in items:
-                    if "username" in u:
-                        self._users[u["username"]] = u
-            except (json.JSONDecodeError, OSError):
-                pass
+        self.load_error = None
+        if not self.users_file or not self.users_file.exists():
+            return
+        try:
+            os.chmod(self.users_file, 0o600)
+        except OSError:
+            pass
+        try:
+            data = json.loads(self.users_file.read_text())
+            if isinstance(data, list):
+                items = data
+            elif isinstance(data, dict):
+                items = data.get("users", [])
+            else:
+                raise ValueError("users file must be a JSON array or object")
+            if not isinstance(items, list):
+                raise ValueError("users file 'users' value must be an array")
+            for u in items:
+                if isinstance(u, dict) and u.get("username"):
+                    self._users[str(u["username"])] = u
+        except (json.JSONDecodeError, OSError, ValueError) as exc:
+            self.load_error = f"cannot load users file {self.users_file}: {exc}"
 
     @property
     def has_users(self) -> bool:
@@ -73,15 +105,44 @@ class Auth:
 
     @property
     def enforced(self) -> bool:
-        return self.require_auth or self.has_users
+        # A configured file that exists means the operator intends auth to be
+        # active, even if it is empty or malformed.  Missing files are allowed
+        # only for first-run setup unless require_auth is set.
+        return (
+            self.require_auth
+            or self.has_users
+            or bool(self.users_file and self.users_file.exists())
+        )
+
+    @property
+    def startup_error(self) -> str | None:
+        """Return a fatal startup reason, or None when auth is usable."""
+        if self.load_error:
+            return self.load_error
+        if self.enforced and not self.has_users:
+            return (
+                "authentication is enforced but no users exist; "
+                f"run `ocelli user add --username admin --role admin` "
+                f"with --users-file {self.users_file} and restart"
+            )
+        return None
 
     def authenticate(self, username: str, password: str) -> str | None:
         """Return a session token on success, None on failure."""
         u = self._users.get(username)
         if not u:
             return None
-        if not verify_password(password, u.get("hash", ""), u.get("salt", "")):
+        current_iterations = int(u.get("iterations", _LEGACY_PBKDF2_ITERS))
+        if not verify_password(
+            password, u.get("hash", ""), u.get("salt", ""), current_iterations
+        ):
             return None
+        if current_iterations < _PBKDF2_ITERS:
+            # Transparently upgrade legacy hashes on successful login.
+            digest, salt = hash_password(password)
+            u["hash"], u["salt"] = digest, salt
+            u["iterations"] = _PBKDF2_ITERS
+            self.save_users()
         token = secrets.token_urlsafe(32)
         self._sessions[token] = {
             "username": username,
@@ -98,6 +159,10 @@ class Auth:
             return None
         s = self._sessions.get(token)
         if s:
+            if (self.session_ttl > 0
+                    and time.time() - float(s.get("created", 0)) > self.session_ttl):
+                self._sessions.pop(token, None)
+                return None
             return s
         # Persistent API tokens (agent ships, long-lived integrations).
         for u in self._users.values():
@@ -126,6 +191,13 @@ class Auth:
             raise ValueError(f"no such user: {username}")
         digest, salt = hash_password(password)
         u["hash"], u["salt"] = digest, salt
+        u["iterations"] = _PBKDF2_ITERS
+        # A password change invalidates existing browser sessions for that
+        # user.  Persistent agent/integration tokens remain explicit revocable
+        # credentials managed by the operator.
+        for token, session in list(self._sessions.items()):
+            if session.get("username") == username:
+                self._sessions.pop(token, None)
         self.save_users()
 
     def authorized(self, token: str | None, action: str) -> bool:
@@ -149,13 +221,63 @@ class Auth:
         if role not in ROLES:
             raise ValueError(f"role must be one of {ROLES}")
         digest, salt = hash_password(password)
-        self._users[username] = {"username": username, "hash": digest, "salt": salt, "role": role}
+        self._users[username] = {
+            "username": username, "hash": digest, "salt": salt,
+            "iterations": _PBKDF2_ITERS, "role": role,
+        }
 
     def save_users(self) -> None:
         if not self.users_file:
             return
         self.users_file.parent.mkdir(parents=True, exist_ok=True)
-        self.users_file.write_text(json.dumps(list(self._users.values()), indent=2))
+        tmp = self.users_file.with_name(self.users_file.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps(list(self._users.values()), indent=2))
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.users_file)
+            os.chmod(self.users_file, 0o600)
+        finally:
+            try:
+                tmp.unlink()
+            except FileNotFoundError:
+                pass
+
+
+class TokenBucketLimiter:
+    """Small in-memory token bucket for HTTP request rate limiting.
+
+    Keys are caller-selected (normally client IP + route class).  This is a
+    process-local abuse control, not a distributed quota; a reverse proxy must
+    still enforce its own limits.
+    """
+
+    def __init__(self, per_minute: float = 600, burst: int = 120):
+        self.rate = max(0.0, float(per_minute)) / 60.0
+        self.burst = max(1, int(burst))
+        self._buckets: dict[str, tuple[float, float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str, now: float | None = None) -> tuple[bool, int]:
+        now = time.monotonic() if now is None else now
+        if self.rate <= 0:
+            return False, 60
+        with self._lock:
+            tokens, last = self._buckets.get(key, (float(self.burst), now))
+            tokens = min(float(self.burst), tokens + max(0.0, now - last) * self.rate)
+            if tokens < 1.0:
+                self._buckets[key] = (tokens, now)
+                return False, max(1, math.ceil((1.0 - tokens) / self.rate))
+            self._buckets[key] = (tokens - 1.0, now)
+            if len(self._buckets) > 10_000:
+                cutoff = now - 300
+                self._buckets = {
+                    k: v for k, v in self._buckets.items() if v[1] >= cutoff
+                }
+            return True, 0
 
 
 class RateLimiter:

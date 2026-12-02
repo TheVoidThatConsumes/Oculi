@@ -37,9 +37,11 @@ from urllib.parse import urlparse, parse_qs
 from . import config
 from . import mitre
 from . import sbom
+from .init import secure_tls_permissions
 from .schema import validate_event, ValidationError
+from .contracts import validate_event_contract
 from .storage import Storage
-from .auth import Auth, RateLimiter
+from .auth import Auth, RateLimiter, TokenBucketLimiter
 from .correlate import Correlator
 from .enrich import enrich
 from .alerting import emit as emit_alert
@@ -114,31 +116,89 @@ def _normalize_ts(ts):
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "Ocelli/0.2"
+    MAX_BODY = 16 * 1024 * 1024
+    timeout = 15  # slow/idle request sockets are closed
 
     storage: Storage
     auth: Auth
     correlator: Correlator
     geoip_db: str | None = None
-    cors: bool = False
+    cors: list[str] = []
     alerting_cfg: dict | None = None
     alerting_dir: Path | None = None
     sigma_rules: list | None = None
     mitre_map: list | None = None
     tls: bool = False
+    health_stale_after: int = 900
     started_at: float = 0.0
     ingest_stats: dict = {"accepted": 0, "rejected": 0, "alerts_generated": 0,
                           "last_reject": None, "last_reject_at": None}
     recent_rejects: list = []
     login_limiter: RateLimiter | None = None
+    request_limiter: TokenBucketLimiter | None = None
+    ingest_limiter: TokenBucketLimiter | None = None
     last_reject_alert_at: float = 0.0
     _ingest_lock = threading.Lock()
 
     # ---- output helpers ----
+    _CSP = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "font-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'none'; "
+        "frame-ancestors 'none'; "
+        "form-action 'self'"
+    )
+
+    def _security_headers(self, *, html: bool = False) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if html:
+            self.send_header("Content-Security-Policy", self._CSP)
+        if self.tls:
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
+
+    def _body_ok(self) -> bool:
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except (TypeError, ValueError):
+            self._json(400, {"error": "invalid Content-Length"})
+            return False
+        if length < 0:
+            self._json(400, {"error": "invalid Content-Length"})
+            return False
+        if length > self.MAX_BODY:
+            self._json(413, {"error": "request body too large"})
+            return False
+        return True
+
+    def _rate_ok(self, path: str) -> bool:
+        limiter = self.ingest_limiter if path == "/ingest" else self.request_limiter
+        if limiter is None:
+            return True
+        ip = self.client_address[0] if self.client_address else "?"
+        allowed, retry = limiter.allow(ip)
+        if not allowed:
+            self._json(
+                429,
+                {"error": "rate limit exceeded", "retry_after": retry},
+                {"Retry-After": str(retry)},
+            )
+            return False
+        return True
+
     def _json(self, code: int, obj: dict, headers: dict | None = None) -> None:
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._security_headers()
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self._cors()
@@ -146,16 +206,34 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _cors(self) -> None:
-        # CORS is OFF by default: the dashboard is served same-origin. Enable
-        # `server.cors` only for a deliberately cross-origin deployment.
-        if self.cors:
-            self.send_header("Access-Control-Allow-Origin", "*")
+        # CORS is OFF by default: the dashboard is served same-origin. A
+        # deliberate cross-origin deployment must list its exact origins;
+        # wildcard CORS on an authenticated API is not supported.
+        origin = self.headers.get("Origin")
+        if origin and origin in (self.cors or []):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods",
+                             "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers",
+                             "Authorization, Content-Type")
+
+    def do_OPTIONS(self):  # noqa: N802
+        origin = self.headers.get("Origin")
+        if not origin or origin not in (self.cors or []):
+            self._json(403, {"error": "origin not allowed"})
+            return
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _html(self, code: int, body: bytes) -> None:
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._security_headers(html=True)
         self.end_headers()
         self.wfile.write(body)
 
@@ -186,12 +264,28 @@ class _Handler(BaseHTTPRequestHandler):
             name, _, value = part.strip().partition("=")
             if name == "ocelli_session" and value:
                 return value
-        # Explicit query token (tools that cannot set headers).
-        qs = parse_qs(urlparse(self.path).query)
-        return qs.get("token", [None])[0] or None
+        # Explicit query token is limited to the SSE endpoint.  EventSource
+        # cannot set an Authorization header; every other caller (including
+        # state-changing methods) must use a Bearer header or the HttpOnly
+        # session cookie, so tokens do not leak through arbitrary URLs.
+        if urlparse(self.path).path == "/stream":
+            qs = parse_qs(urlparse(self.path).query)
+            return qs.get("token", [None])[0] or None
+        return None
 
     def _ok(self, action: str) -> bool:
         return self.auth.authorized(self._token(), action)
+
+    def _actor(self) -> str:
+        session = self.auth.session(self._token())
+        return session.get("username", "local") if session else "local"
+
+    def _audit(self, action: str, target: str | None = None, detail=None,
+               actor: str | None = None) -> None:
+        try:
+            self.storage.audit(actor or self._actor(), action, target, detail)
+        except Exception:
+            pass
 
     # ---- routing ----
     def _serve_static(self, rel: str) -> None:
@@ -206,11 +300,14 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", _MIME.get(target.suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache, must-revalidate")
+        self._security_headers()
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):  # noqa: N802
         path = urlparse(self.path).path
+        if not self._rate_ok(path):
+            return
 
         if path in ("/", "/index.html"):
             self._serve_dashboard()
@@ -246,14 +343,24 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"counts": self.storage.counts()})
         elif path == "/events":
             qs = parse_qs(urlparse(self.path).query)
+            try:
+                limit = int(qs.get("limit", ["100"])[0])
+            except (TypeError, ValueError):
+                self._json(400, {"error": "limit must be an integer"})
+                return
+            limit = max(0, min(limit, 1000))
+            q = qs.get("q", [None])[0]
+            if q is not None and len(q) > 2000:
+                self._json(400, {"error": "q must be at most 2000 characters"})
+                return
             events = self.storage.query(
                 event_type=qs.get("event_type", [None])[0],
                 source=qs.get("source", [None])[0],
                 host=qs.get("host", [None])[0],
                 since=qs.get("since", [None])[0],
                 until=qs.get("until", [None])[0],
-                q=qs.get("q", [None])[0],
-                limit=int(qs.get("limit", ["100"])[0]),
+                q=q,
+                limit=limit,
             )
             self._json(200, {"events": events})
         elif path == "/stream":
@@ -263,11 +370,28 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/api/report":
             self._serve_report()
         elif path == "/api/cases":
-            self._json(200, {"cases": self.storage.cases()})
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                window = int(qs.get("window_seconds", [self.case_window_seconds])[0])
+            except (TypeError, ValueError):
+                window = self.case_window_seconds
+            # 0 groups across all retained alerts; cap at 30 days.
+            window = max(0, min(window, 30 * 86400))
+            self._json(200, {"window_seconds": window,
+                             "cases": self.storage.cases(window_seconds=window)})
         elif path == "/api/mitre":
             self._json(200, mitre.aggregate(self.storage.alert_events(), self.mitre_map))
         elif path == "/api/status":
             self._json(200, self._status())
+        elif path == "/api/audit":
+            if not self._ok("audit"):
+                self._json(401, {"error": "unauthorized"}); return
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                limit = int(qs.get("limit", ["500"])[0])
+            except (TypeError, ValueError):
+                self._json(400, {"error": "limit must be an integer"}); return
+            self._json(200, {"audit": self.storage.list_audit(limit)})
         elif path == "/api/alerts":
             self._json(200, self.storage.alert_summary())
         elif path == "/api/reports":
@@ -314,6 +438,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
+        if not self._rate_ok(path) or not self._body_ok():
+            return
 
         if path == "/api/search":
             if not self._ok("read"):
@@ -325,18 +451,21 @@ class _Handler(BaseHTTPRequestHandler):
             except json.JSONDecodeError:
                 self._json(400, {"error": "invalid JSON"})
                 return
-            import json as _j
             body = body if isinstance(body, dict) else {}
-            res = self.storage.search(
-                q=body.get("q"), event_type=body.get("event_type"),
-                event_types=body.get("event_types"),
-                source=body.get("source"), host=body.get("host"),
-                since=body.get("since"), until=body.get("until"),
-                size=int(body.get("size", 50)), offset=int(body.get("offset", 0)),
-                sort=body.get("sort", "ts"), order=body.get("order", "desc"),
-                aggs=body.get("aggs"), interval=int(body.get("interval", 60)),
-                filters=body.get("filters"),
-            )
+            try:
+                res = self.storage.search(
+                    q=body.get("q"), event_type=body.get("event_type"),
+                    event_types=body.get("event_types"),
+                    source=body.get("source"), host=body.get("host"),
+                    since=body.get("since"), until=body.get("until"),
+                    size=body.get("size", 50), offset=body.get("offset", 0),
+                    sort=body.get("sort", "ts"), order=body.get("order", "desc"),
+                    aggs=body.get("aggs"), interval=body.get("interval", 60),
+                    filters=body.get("filters"),
+                )
+            except (TypeError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+                return
             self._json(200, res)
             return
 
@@ -344,6 +473,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._login()
             return
         if path == "/auth/logout":
+            self._audit("logout")
             self.auth.logout(self._token() or "")
             self._json(200, {"status": "ok"},
                        {"Set-Cookie": "ocelli_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
@@ -371,6 +501,7 @@ class _Handler(BaseHTTPRequestHandler):
                     case_id, body.get("status"), body.get("assignee"), body.get("note"))
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
+            self._audit("case_state", target=case_id, detail=state)
             self._json(200, state); return
 
         if path.startswith("/api/alerts/"):
@@ -390,6 +521,7 @@ class _Handler(BaseHTTPRequestHandler):
                     eid, body.get("status"), body.get("assignee"), body.get("note"))
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
+            self._audit("alert_state", target=str(eid), detail=state)
             self._json(200, state); return
 
         if path == "/api/reports":
@@ -405,6 +537,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "report object required"}); return
             report = sbom.normalize(report)
             rid = self.storage.save_report(report, body.get("name") if isinstance(body, dict) else None)
+            self._audit("report_save", target=str(rid), detail={"name": body.get("name")})
             self._json(200, {"id": rid}); return
 
         if path == "/api/objects":
@@ -416,6 +549,8 @@ class _Handler(BaseHTTPRequestHandler):
             except json.JSONDecodeError:
                 self._json(400, {"error": "invalid JSON"}); return
             oid = self.storage.save_object(body.get("type", "dashboard"), body.get("name", "untitled"), body.get("payload", {}))
+            self._audit("object_save", target=str(oid),
+                        detail={"type": body.get("type"), "name": body.get("name")})
             self._json(200, {"id": oid})
             return
 
@@ -432,6 +567,7 @@ class _Handler(BaseHTTPRequestHandler):
             name = body.get("name", "untitled")
             query = body.get("query", "")
             sid = self.storage.save_search(name, query)
+            self._audit("search_save", target=str(sid), detail={"name": name})
             self._json(200, {"id": sid})
             return
 
@@ -439,6 +575,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):  # noqa: N802
         path = urlparse(self.path).path
+        if not self._rate_ok(path) or not self._body_ok():
+            return
         if path.startswith("/api/objects/"):
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -451,12 +589,16 @@ class _Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length) or b"{}")
             except json.JSONDecodeError:
                 self._json(400, {"error": "invalid JSON"}); return
-            self._json(200, {"updated": self.storage.update_object(oid, body.get("payload"), body.get("name"))})
+            updated = self.storage.update_object(oid, body.get("payload"), body.get("name"))
+            self._audit("object_update", target=str(oid), detail={"updated": updated})
+            self._json(200, {"updated": updated})
             return
         self._json(404, {"error": "not found"})
 
     def do_DELETE(self):  # noqa: N802
         path = urlparse(self.path).path
+        if not self._rate_ok(path):
+            return
         if path.startswith("/api/objects/"):
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -464,7 +606,9 @@ class _Handler(BaseHTTPRequestHandler):
                 oid = int(path.rsplit("/", 1)[1])
             except ValueError:
                 self._json(400, {"error": "bad id"}); return
-            self._json(200, {"removed": self.storage.delete_object(oid)})
+            removed = self.storage.delete_object(oid)
+            self._audit("object_delete", target=str(oid), detail={"removed": removed})
+            self._json(200, {"removed": removed})
             return
         if path.startswith("/api/reports/"):
             if not self._ok("save_search"):
@@ -473,7 +617,9 @@ class _Handler(BaseHTTPRequestHandler):
                 rid = int(path.rsplit("/", 1)[1])
             except ValueError:
                 self._json(400, {"error": "bad id"}); return
-            self._json(200, {"removed": self.storage.delete_report(rid)}); return
+            removed = self.storage.delete_report(rid)
+            self._audit("report_delete", target=str(rid), detail={"removed": removed})
+            self._json(200, {"removed": removed}); return
         if path.startswith("/api/searches/"):
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"})
@@ -483,7 +629,9 @@ class _Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self._json(400, {"error": "bad id"})
                 return
-            self._json(200, {"removed": self.storage.delete_saved_search(sid)})
+            removed = self.storage.delete_saved_search(sid)
+            self._audit("search_delete", target=str(sid), detail={"removed": removed})
+            self._json(200, {"removed": removed})
             return
         self._json(404, {"error": "not found"})
 
@@ -509,16 +657,20 @@ class _Handler(BaseHTTPRequestHandler):
         if not token:
             for key in keys:
                 limiter.fail(key)
+            self._audit("login_failed", target=username, detail={"ip": ip},
+                        actor=username or "anonymous")
             self._json(401, {"error": "invalid credentials"})
             return
         for key in keys:
             limiter.reset(key)
+        self._audit("login", target=username, detail={"ip": ip}, actor=username)
         session = self.auth.session(token) or {}
+        max_age = self.auth.session_ttl if self.auth.session_ttl > 0 else 86400
         self._json(
             200,
             {"token": token, "username": session.get("username"),
              "role": session.get("role")},
-            {"Set-Cookie": f"ocelli_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400"
+            {"Set-Cookie": f"ocelli_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
                            + ("; Secure" if self.tls else "")},
         )
 
@@ -532,14 +684,15 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         events = payload if isinstance(payload, list) else [payload]
-        accepted, rejected, generated = 0, [], 0
+        accepted, rejected, generated, duplicates = 0, [], 0, 0
         reject_records = []
 
+        valid = []
         for ev in events:
             if isinstance(ev, dict):
                 ev["timestamp"] = _normalize_ts(ev.get("timestamp"))
             try:
-                validate_event(ev)
+                validate_event_contract(ev)
             except (ValidationError, TypeError) as exc:
                 rejected.append({"error": str(exc)})
                 rec = {
@@ -563,16 +716,24 @@ class _Handler(BaseHTTPRequestHandler):
                     ev.setdefault("data", {}).setdefault("alert", {})["severity_label"] = self.storage._sev(a)
                 except Exception:
                     pass
-            self.storage.insert(ev)
+            valid.append(ev)
+
+        # One transaction for the whole batch: per-event commits force a WAL
+        # fsync per event and dominate ingest latency on slow disks.
+        rowids = self.storage.insert_many(valid)
+        for ev, rowid in zip(valid, rowids):
+            if not rowid:
+                duplicates += 1
+                continue
             accepted += 1
 
             # correlation -> generated alerts
             for alert in self.correlator.evaluate(ev):
                 try:
                     validate_event(alert)
-                    self.storage.insert(alert)
-                    generated += 1
-                    emit_alert(alert, self.alerting_cfg or {}, self.alerting_dir)
+                    if self.storage.insert(alert):
+                        generated += 1
+                        emit_alert(alert, self.alerting_cfg or {}, self.alerting_dir)
                 except ValidationError:
                     pass
 
@@ -582,9 +743,9 @@ class _Handler(BaseHTTPRequestHandler):
                     if sigma_engine.evaluate(rule, ev):
                         sa = sigma_engine.to_alert(rule, ev)
                         validate_event(sa)
-                        self.storage.insert(sa)
-                        generated += 1
-                        emit_alert(sa, self.alerting_cfg or {}, self.alerting_dir)
+                        if self.storage.insert(sa):
+                            generated += 1
+                            emit_alert(sa, self.alerting_cfg or {}, self.alerting_dir)
                 except (ValidationError, Exception):
                     pass
 
@@ -625,7 +786,8 @@ class _Handler(BaseHTTPRequestHandler):
             accepted, len(rejected), generated,
             (last or {}).get("error"), (last or {}).get("time"),
         )
-        self._json(200, {"accepted": accepted, "rejected": rejected, "alerts_generated": generated})
+        self._json(200, {"accepted": accepted, "rejected": rejected,
+                         "duplicates": duplicates, "alerts_generated": generated})
 
     def _status(self) -> dict:
         from . import __version__
@@ -637,7 +799,9 @@ class _Handler(BaseHTTPRequestHandler):
             "status": "ok",
             "uptime_seconds": int(time.time() - self.started_at) if self.started_at else 0,
             "counts": self.storage.counts(),
-            "sources": self.storage.source_health(),
+            "sources": self.storage.source_health(
+                stale_after=self.health_stale_after
+            ),
             "ingest": ingest,
             "config": {
                 "listen": f"{host}:{port}",
@@ -645,6 +809,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "auth_enforced": self.auth.enforced,
                 "retention_days": self.storage.retention_days,
                 "geoip": bool(self.geoip_db and Path(self.geoip_db).exists()),
+                "rate_limit": bool(self.request_limiter),
                 "sigma_rules": len(self.sigma_rules or []),
                 "correlation_rules": len(self.correlator.rules),
                 "database": str(self.storage.path),
@@ -680,7 +845,7 @@ class _Handler(BaseHTTPRequestHandler):
             {"name": "host_card", "type": "cardinality", "field": "host"},
         ]
         res = self.storage.search(q=q, event_type=et, since=since, until=until, size=1, aggs=aggs)
-        cases = self.storage.cases()
+        cases = self.storage.cases(window_seconds=self.case_window_seconds)
         sevcount = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
         for c in cases:
             sevcount[c["severity"]] = sevcount.get(c["severity"], 0) + 1
@@ -779,18 +944,20 @@ th{{color:#6b7280;font-weight:600;}}
 
 
 def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
-                   geoip_db: str | None, cors: bool,
-                   alerting_cfg: dict | None = None, alerting_dir=None, sigma_rules=None):
+                   geoip_db: str | None, cors: list[str] | None,
+                   alerting_cfg: dict | None = None, alerting_dir=None,
+                   sigma_rules=None, case_window_seconds: int = 86400):
     class Handler(_Handler):
         pass
     Handler.storage = storage
     Handler.auth = auth
     Handler.correlator = correlator
     Handler.geoip_db = geoip_db
-    Handler.cors = cors
+    Handler.cors = list(cors or [])
     Handler.alerting_cfg = alerting_cfg
     Handler.alerting_dir = alerting_dir
     Handler.sigma_rules = sigma_rules or []
+    Handler.case_window_seconds = max(0, min(int(case_window_seconds), 30 * 86400))
     return Handler
 
 
@@ -809,6 +976,7 @@ def run(config_path: str) -> None:
     storage = Storage(
         storage_cfg.get("path", "/var/lib/ocelli/events.db"),
         storage_cfg.get("retention_days", 90),
+        storage_cfg.get("vacuum_interval_days", 30),
     )
 
     global WEB_DIR, STATIC_DIR, DASHBOARD
@@ -821,19 +989,32 @@ def run(config_path: str) -> None:
     port = int(port or 8443)
 
     auth_cfg = cfg.get("auth", {})
+    try:
+        session_ttl = int(auth_cfg.get("session_ttl", 86400))
+    except (TypeError, ValueError):
+        session_ttl = 86400
     auth = Auth(
         users_file=auth_cfg.get("users_file"),
         require_auth=bool(auth_cfg.get("rbac", False) or auth_cfg.get("require_auth", False)),
+        session_ttl=session_ttl,
     )
+    if auth.startup_error:
+        raise SystemExit(f"ocelli: refusing to start with unsafe auth state: {auth.startup_error}")
 
     corr_cfg = cfg.get("correlation", {}) or {}
     bundled_sigma = Path(__file__).parent / "rules" / "sigma"
     configured_sigma = corr_cfg.get("sigma_dir") or (cfg.get("rules") or {}).get("sigma_dir")
 
-    correlator = Correlator.from_dir(
-        rules_dir=corr_cfg.get("rules_dir"),
-        sigma_dir=configured_sigma or str(bundled_sigma),
-    )
+    # Configured JSON rules are additive to the bundled correlation pack.
+    # (Sigma YAML is handled by the dedicated Sigma engine below, not here.)
+    correlator = Correlator.from_dir(rules_dir=corr_cfg.get("rules_dir"))
+    bundled_corr = Path(__file__).parent / "rules" / "correlate"
+    seen_rules = {r.get("id") or r.get("title") for r in correlator.rules}
+    for rule in Correlator._load_rules_dir(bundled_corr):
+        key = rule.get("id") or rule.get("title")
+        if key not in seen_rules:
+            correlator.rules.append(rule)
+            seen_rules.add(key)
 
     # The bundled rules are always active; a configured directory is additive.
     # This keeps detection working when the config points at an empty path
@@ -850,12 +1031,50 @@ def run(config_path: str) -> None:
     enrich_cfg = cfg.get("enrichment", {}) or {}
     geoip_db = enrich_cfg.get("geoip_db")
 
-    cors = bool(cfg.get("server", {}).get("cors", False) or cfg.get("cors", False))
+    cors_cfg = (cfg.get("server") or {}).get("cors", cfg.get("cors", []))
+    if isinstance(cors_cfg, str):
+        cors_cfg = [cors_cfg]
+    if isinstance(cors_cfg, (list, tuple)):
+        cors = [str(o).rstrip("/") for o in cors_cfg if o and str(o) != "*"]
+    elif cors_cfg:
+        # Legacy `"cors": true` was a wildcard.  Refuse to silently expose
+        # an authenticated API to every origin; require an explicit allowlist.
+        print("ocelli: ignoring legacy cors=true; set server.cors to a list "
+              "of exact origins")
+        cors = []
+    else:
+        cors = []
     alerting_cfg = cfg.get("alerting", {}) or {}
     alerting_dir = Path(storage_cfg.get("path", "/var/lib/ocelli/events.db")).parent
 
+    try:
+        case_window = int((cfg.get("cases") or {}).get("window_seconds", 86400))
+    except (TypeError, ValueError):
+        case_window = 86400
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
-                             alerting_cfg, alerting_dir, sigma_rules)
+                             alerting_cfg, alerting_dir, sigma_rules,
+                             case_window_seconds=case_window)
+    rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}
+    if rate_cfg.get("enabled", True):
+        try:
+            handler.request_limiter = TokenBucketLimiter(
+                per_minute=float(rate_cfg.get("requests_per_minute", 600)),
+                burst=int(rate_cfg.get("burst", 120)),
+            )
+            handler.ingest_limiter = TokenBucketLimiter(
+                per_minute=float(rate_cfg.get("ingest_per_minute", 6000)),
+                burst=int(rate_cfg.get("ingest_burst", 2000)),
+            )
+        except (TypeError, ValueError):
+            handler.request_limiter = TokenBucketLimiter()
+            handler.ingest_limiter = TokenBucketLimiter(
+                per_minute=6000, burst=2000
+            )
+    health_cfg = cfg.get("health", {}) or {}
+    try:
+        handler.health_stale_after = max(1, int(health_cfg.get("stale_after_seconds", 900)))
+    except (TypeError, ValueError):
+        handler.health_stale_after = 900
     handler.mitre_map = corr_cfg.get("mitre_map") or []
     handler.started_at = time.time()
     handler.ingest_stats = {"accepted": 0, "rejected": 0, "alerts_generated": 0,
@@ -863,6 +1082,17 @@ def run(config_path: str) -> None:
     handler.recent_rejects = []
     handler.login_limiter = RateLimiter()
     tls = cfg.get("tls", {}) or {}
+    secure_tls_permissions(tls)
+    if tls.get("client_auth"):
+        if not tls.get("ca"):
+            raise SystemExit(
+                "ocelli: tls.client_auth requires tls.ca so client certificates can be verified"
+            )
+        if not auth.enforced:
+            raise SystemExit(
+                "ocelli: tls.client_auth is enabled but auth is not enforced; "
+                "configure users/API tokens (or disable client_auth)"
+            )
     handler.tls = bool(tls.get("cert") and tls.get("key"))
     server = ThreadingHTTPServer((host, port), handler)
 

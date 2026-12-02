@@ -1,0 +1,122 @@
+"""Small HTTP integration tests for the security-sensitive routes."""
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from ocelli.auth import Auth, RateLimiter
+from ocelli.correlate import Correlator
+from ocelli.server import _build_handler
+from ocelli.storage import Storage
+
+
+@pytest.fixture()
+def http_server(tmp_path: Path):
+    users = tmp_path / "users.json"
+    auth = Auth(users)
+    auth.add_user("admin", "pw", role="admin")
+    auth.add_user("viewer", "pw", role="viewer")
+    auth.save_users()
+
+    storage = Storage(tmp_path / "events.db")
+    handler = _build_handler(storage, auth, Correlator(), None,
+                             ["http://allowed.example"], {}, tmp_path, [])
+    handler.login_limiter = RateLimiter()
+    handler.tls = False
+    handler.health_stale_after = 900
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        yield base
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
+
+
+def request(base: str, path: str, method: str = "GET", body=None, token=None,
+            origin=None):
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if origin:
+        headers["Origin"] = origin
+    req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, resp.read().decode(), dict(resp.headers)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode(), dict(exc.headers)
+
+
+def login(base: str, username: str) -> str:
+    status, body, _ = request(base, "/auth/login", "POST",
+                             {"username": username, "password": "pw"})
+    assert status == 200
+    return json.loads(body)["token"]
+
+
+def test_http_auth_sqli_dedupe_and_headers(http_server: str):
+    base = http_server
+
+    status, _, headers = request(base, "/health")
+    assert status == 200
+    assert headers.get("X-Content-Type-Options") == "nosniff"
+    assert headers.get("Cache-Control") == "no-store"
+
+    # CORS is an exact allowlist, not a wildcard.
+    status, _, headers = request(base, "/health", origin="http://allowed.example")
+    assert status == 200
+    assert headers.get("Access-Control-Allow-Origin") == "http://allowed.example"
+    assert headers.get("Vary") == "Origin"
+    status, _, headers = request(base, "/health", origin="http://evil.example")
+    assert headers.get("Access-Control-Allow-Origin") is None
+    status, _, headers = request(base, "/health", method="OPTIONS",
+                                 origin="http://allowed.example")
+    assert status == 204
+    assert headers.get("Access-Control-Allow-Methods") == "GET, POST, OPTIONS"
+    assert request(base, "/health", method="OPTIONS",
+                   origin="http://evil.example")[0] == 403
+
+    assert request(base, "/events")[0] == 401
+    viewer = login(base, "viewer")
+    assert request(base, "/events", token=viewer)[0] == 200
+    # A viewer cannot mutate alert state.
+    assert request(base, "/api/alerts/1", "POST", {"status": "ack"}, viewer)[0] == 401
+
+    admin = login(base, "admin")
+    injection = {
+        "size": 1,
+        "aggs": [{
+            "name": "leak",
+            "type": "date_histogram",
+            "interval": 60,
+            "split": "x') AS k, (SELECT 1) AS n FROM events --",
+        }],
+    }
+    status, body, _ = request(base, "/api/search", "POST", injection, admin)
+    assert status == 400
+    assert "invalid aggregation split" in body
+
+    event = {
+        "event_type": "flow",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "source": "test",
+        "host": "h",
+        "id": "same-id",
+        "data": {"src_ip": "1.2.3.4"},
+    }
+    status, body, _ = request(base, "/ingest", "POST", event, admin)
+    assert status == 200 and json.loads(body)["accepted"] == 1
+    status, body, _ = request(base, "/ingest", "POST", event, admin)
+    assert status == 200 and json.loads(body)["duplicates"] == 1

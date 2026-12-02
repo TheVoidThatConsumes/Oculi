@@ -36,3 +36,9 @@ def test_config_and_env_take_precedence(monkeypatch, tmp_path: Path):
 
     monkeypatch.setenv("OCELLI_WEB_DIR", str(override))
     assert resolve_web_dir({}) == override
+
+
+def test_vendored_dashboard_is_shipped():
+    from ocelli.server import WEB_DIR
+    assert (WEB_DIR / "dashboard.html").is_file()
+    assert (WEB_DIR / "static" / "main.js").is_file()

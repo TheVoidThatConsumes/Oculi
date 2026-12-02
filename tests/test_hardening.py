@@ -1,0 +1,769 @@
+"""Regression tests for the security/hardening pass.
+
+These cover the concrete P0s from the audit: SQL injection via aggregation
+fields, fail-open auth, secret file permissions, Zeek's collector crash,
+dedupe of retried events, and permanent-vs-transient agent send failures.
+"""
+from __future__ import annotations
+
+import json
+import stat
+import time
+from pathlib import Path
+from urllib.error import HTTPError
+
+import pytest
+
+from ocelli import agent, collectors, config, init
+from ocelli.auth import Auth, TokenBucketLimiter
+from ocelli.contracts import validate_event_contract
+from ocelli.schema import ValidationError
+from ocelli.storage import Storage
+
+
+def _event(**overrides):
+    event = {
+        "event_type": "flow",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "source": "test",
+        "host": "h",
+        "data": {"src_ip": "1.2.3.4"},
+    }
+    event.update(overrides)
+    return event
+
+
+# ---- SQL injection in search aggregations ----
+
+def test_search_rejects_injection_in_terms_field(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.insert(_event())
+    with pytest.raises(ValueError):
+        s.search(aggs=[{
+            "name": "leak",
+            "type": "terms",
+            "field": "src_ip') AS k, (SELECT length(group_concat(name)) FROM saved_objects) AS n FROM events --",
+        }])
+
+
+def test_search_rejects_injection_in_histogram_split(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.insert(_event())
+    with pytest.raises(ValueError):
+        s.search(aggs=[{
+            "name": "leak",
+            "type": "date_histogram",
+            "field": "ts",
+            "split": "x') AS k, (SELECT 1) AS n FROM events --",
+        }])
+
+
+def test_search_accepts_valid_aggregation_and_caps(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.insert(_event())
+    out = s.search(aggs=[{"name": "types", "type": "terms", "field": "event_type"}])
+    assert out["aggregations"]["types"]["buckets"][0]["key"] == "flow"
+    for kwargs in ({"size": -1}, {"offset": -1}, {"interval": 0},
+                   {"aggs": {"not": "a list"}}):
+        with pytest.raises(ValueError):
+            s.search(**kwargs)
+
+
+# ---- idempotency / retry dedupe ----
+
+def test_storage_dedupes_stable_event_id(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    ev = _event(id="same-id")
+    assert s.insert(ev) > 0
+    assert s.insert(ev) == 0
+    assert s.counts() == {"flow": 1}
+
+
+def test_storage_insert_many_is_atomic_and_dedupes(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    events = [_event(id="a"), _event(id="b"), _event(id="a")]
+    ids = s.insert_many(events)
+    assert ids[0] > 0 and ids[1] > 0 and ids[2] == 0
+    assert s.counts() == {"flow": 2}
+    assert s.insert_many([]) == []
+
+
+def test_audit_log_records_actor_and_detail(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.audit("analyst", "alert_state", target="42", detail={"status": "ack"})
+    row = s.list_audit()[0]
+    assert row["actor"] == "analyst"
+    assert row["action"] == "alert_state"
+    assert row["target"] == "42"
+    assert '"status": "ack"' in row["detail"]
+
+
+def test_wyrm_contract_accepts_legacy_and_new_ids_source():
+    base = {
+        "event_type": "alert",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "host": "sensor",
+        "id": "wyrm-1",
+        "data": {
+            "alert": {"signature": "WYRM DEAUTH_FLOOD", "category": "wireless-ids", "severity": 2},
+            "wifi": {"src_mac": "aa:aa:aa:aa:aa:aa"},
+        },
+    }
+    for source in ("wyrm", "wyrm-ids"):
+        validate_event_contract({**base, "source": source})
+
+
+def test_wyrm_contract_requires_id_and_shape():
+    base = {
+        "event_type": "alert",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "source": "wyrm-ids",
+        "host": "sensor",
+        "id": "wyrm-1",
+        "data": {"alert": {"signature": "x", "category": "wireless-ids", "severity": 2}},
+    }
+    bad = {**base, "id": ""}
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+    bad = {**base, "data": {"wifi": {}}}
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+
+
+def test_sigma_exists_and_numeric_modifiers():
+    from ocelli import sigma
+
+    without_sni = {
+        "event_type": "tls", "timestamp": "2026-12-01T00:00:00Z",
+        "source": "suricata", "host": "h", "data": {"tls": {"version": "TLS 1.3"}},
+    }
+    with_sni = {
+        **without_sni,
+        "data": {"tls": {"version": "TLS 1.3", "sni": "example.com"}},
+    }
+    rule = {
+        "detection": {
+            "selection": {"data.tls.sni|exists": False},
+            "condition": "selection",
+        }
+    }
+    assert sigma.evaluate(rule, without_sni) is True
+    assert sigma.evaluate(rule, with_sni) is False
+
+    large = {**without_sni, "data": {"bytes": 5000}}
+    num = {"detection": {
+        "selection": {"data.bytes|gte": 1024}, "condition": "selection"}}
+    assert sigma.evaluate(num, large) is True
+    assert sigma.evaluate(num, {**large, "data": {"bytes": 10}}) is False
+
+
+def test_sigma_loads_nested_rule_directories(tmp_path: Path):
+    from ocelli import sigma
+
+    nested = tmp_path / "windows" / "process"
+    nested.mkdir(parents=True)
+    (nested / "rule.yml").write_text(
+        "title: nested\n"
+        "id: NESTED-1\n"
+        "detection:\n"
+        "  selection:\n"
+        "    event_type: syslog\n"
+        "  condition: selection\n"
+    )
+    rules = sigma.load_rules(tmp_path)
+    assert [r["id"] for r in rules] == ["NESTED-1"]
+
+
+def test_bundled_correlation_pack_loads():
+    from pathlib import Path
+    from ocelli.correlate import Correlator
+
+    rules = Correlator._load_rules_dir(
+        Path(__file__).resolve().parents[1] / "ocelli" / "rules" / "correlate"
+    )
+    assert any(r.get("id") == "OCELLI-SSH-BRUTE-001" for r in rules)
+    assert all(r.get("type") in ("match", "threshold", "sequence") for r in rules)
+
+
+def test_sigma_condition_parser():
+    from ocelli import sigma
+
+    event = {
+        "event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z",
+        "source": "rsyslog", "host": "h",
+        "data": {"message": "Failed password for root"},
+    }
+    det = {
+        "selection": {"message|contains": "Failed password"},
+        "other": {"message|contains": "nothing"},
+        "condition": "selection or other",
+    }
+    assert sigma.evaluate({"detection": det}, event) is True
+    assert sigma.evaluate({"detection": {**det, "condition": "(other or selection) and not other"}}, event) is True
+    assert sigma.evaluate({"detection": {**det, "condition": "1 of selection*"}}, event) is True
+    assert sigma.evaluate({"detection": {**det, "condition": "all of them"}}, event) is False
+    assert sigma.evaluate({"detection": {**det, "condition": "selection | count() > 1"}}, event) is False
+
+
+def test_vpn_contract():
+    ev = {
+        "event_type": "alert",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "source": "wyrm-vpn",
+        "host": "gateway",
+        "id": "vpn-1",
+        "data": {
+            "vpn": {"event": "auth_failure"},
+            "alert": {"signature": "WYRM VPN AUTH_FAILURE", "category": "vpn", "severity": 2},
+        },
+    }
+    validate_event_contract(ev)
+    with pytest.raises(ValidationError):
+        validate_event_contract({**ev, "data": {"alert": ev["data"]["alert"]}})
+
+
+def test_health_contract():
+    ev = {
+        "event_type": "health",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "source": "wyrm-health",
+        "host": "sensor",
+        "id": "health-1",
+        "data": {"status": "ok"},
+    }
+    validate_event_contract(ev)
+    with pytest.raises(ValidationError):
+        validate_event_contract({**ev, "data": {}})
+
+
+def test_cases_are_time_windowed(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    for ts in ("2026-12-01T12:00:00Z", "2026-12-01T12:02:00Z"):
+        s.insert({
+            "event_type": "alert", "timestamp": ts, "source": "test", "host": "h",
+            "data": {"alert": {"signature": "same", "severity": 2}},
+        })
+    assert len(s.cases(window_seconds=60)) == 2
+    assert len(s.cases(window_seconds=3600)) == 1
+
+
+def test_source_health_uses_source_specific_thresholds(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.insert(_event(event_type="inventory", source="inventory", host="h",
+                    timestamp="2026-12-01T12:00:00Z", data={}))
+    row = s.source_health(stale_after=60)[0]
+    assert row["source"] == "inventory"
+    # Daily inventory is allowed to be older than the heartbeat threshold.
+    assert row["stale"] is False
+
+
+def test_alert_summary_reports_true_total_and_sample(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    for i in range(2):
+        s.insert(_event(event_type="alert", timestamp=f"2026-12-01T00:0{i}:00Z",
+                        data={"alert": {"signature": "x", "severity": 2}}))
+    summary = s.alert_summary(limit=1)
+    assert summary["total"] == 2
+    assert summary["sampled"] == 1
+    assert summary["sample_limit"] == 1
+
+
+def test_source_health_marks_old_sources_stale(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.insert(_event(event_type="health", source="wyrm-health", host="sensor",
+                    timestamp="2000-01-01T00:00:00Z", data={}))
+    health = s.source_health(stale_after=60)[0]
+    assert health["source"] == "wyrm-health"
+    assert health["stale"] is True
+    assert health["age_seconds"] > 60
+
+
+# ---- fail-closed auth ----
+
+def test_corrupt_users_file_fails_closed(tmp_path: Path):
+    users = tmp_path / "users.json"
+    users.write_text("{not json")
+    a = Auth(users)
+    assert a.load_error
+    assert a.enforced
+    assert a.startup_error
+    assert not a.authorized(None, "read")
+
+
+def test_existing_empty_users_file_is_enforced(tmp_path: Path):
+    users = tmp_path / "users.json"
+    users.write_text("[]")
+    a = Auth(users)
+    assert a.enforced
+    assert not a.has_users
+    assert a.startup_error
+
+
+def test_missing_users_file_allows_first_run(tmp_path: Path):
+    a = Auth(tmp_path / "missing.json")
+    assert not a.enforced
+    assert a.startup_error is None
+
+
+def test_require_auth_without_users_fails_closed(tmp_path: Path):
+    a = Auth(tmp_path / "missing.json", require_auth=True)
+    assert a.enforced
+    assert a.startup_error
+
+
+def test_legacy_password_hash_is_upgraded_on_login(tmp_path: Path):
+    from ocelli.auth import _LEGACY_PBKDF2_ITERS, _PBKDF2_ITERS, hash_password
+
+    users = tmp_path / "users.json"
+    digest, salt = hash_password("pw", iterations=_LEGACY_PBKDF2_ITERS)
+    users.write_text(json.dumps([{
+        "username": "u", "role": "admin", "hash": digest, "salt": salt,
+    }]))
+    a = Auth(users)
+    assert a.authenticate("u", "pw")
+    assert a._users["u"]["iterations"] == _PBKDF2_ITERS
+
+
+def test_token_bucket_rate_limiter():
+    limiter = TokenBucketLimiter(per_minute=60, burst=2)
+    assert limiter.allow("ip", now=0)[0] is True
+    assert limiter.allow("ip", now=0)[0] is True
+    allowed, retry = limiter.allow("ip", now=0)
+    assert allowed is False and retry >= 1
+    assert limiter.allow("ip", now=1.1)[0] is True
+
+
+def test_session_ttl_expires_and_password_change_revokes(tmp_path: Path):
+    users = tmp_path / "users.json"
+    a = Auth(users, session_ttl=60)
+    a.add_user("admin", "old", role="admin")
+    token = a.authenticate("admin", "old")
+    assert a.session(token)
+    a._sessions[token]["created"] = time.time() - 61
+    assert a.session(token) is None
+
+    token = a.authenticate("admin", "old")
+    assert a.session(token)
+    a.set_password("admin", "new")
+    assert a.session(token) is None
+
+
+def test_saved_users_file_is_private(tmp_path: Path):
+    users = tmp_path / "users.json"
+    a = Auth(users)
+    a.add_user("admin", "pw", role="admin")
+    a.save_users()
+    assert stat.S_IMODE(users.stat().st_mode) == 0o600
+
+
+def test_existing_users_file_permissions_are_repaired(tmp_path: Path):
+    users = tmp_path / "users.json"
+    users.write_text("[]")
+    users.chmod(0o644)
+    Auth(users)
+    assert stat.S_IMODE(users.stat().st_mode) == 0o600
+
+
+# ---- secret/config permissions ----
+
+def test_config_dump_is_private(tmp_path: Path):
+    out = tmp_path / "server.json"
+    config.dump(out, {"role": "server"})
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+
+
+def test_init_keys_are_private(tmp_path: Path):
+    out = tmp_path / "server.json"
+    init.init("server", config_dir=tmp_path / "cfg", out=out)
+    for name in ("ca.key", "server.key"):
+        mode = stat.S_IMODE((tmp_path / "cfg" / name).stat().st_mode)
+        assert mode == 0o600, f"{name} mode was {oct(mode)}"
+    for name in ("ca.crt", "server.crt"):
+        mode = stat.S_IMODE((tmp_path / "cfg" / name).stat().st_mode)
+        assert mode == 0o644, f"{name} mode was {oct(mode)}"
+
+
+# ---- Zeek collector (was a KeyError on first iteration) ----
+
+def test_zeek_parses_existing_log(tmp_path: Path):
+    log = tmp_path / "conn.log"
+    log.write_text(
+        "#separator \\x09\n"
+        "#fields\tts\tuid\tid.orig_h\tid.resp_h\tid.resp_p\n"
+        "#types\ttime\tstring\taddr\taddr\tport\n"
+        "1700000000\tC1\t1.2.3.4\t5.6.7.8\t443\n"
+    )
+    ev = next(collectors.zeek(tmp_path, "h", start_at_end=False))
+    assert ev["event_type"] == "flow"
+    assert ev["source"] == "zeek"
+    assert ev["timestamp"] == "2023-11-14T22:13:20Z"
+    assert ev["data"]["id.orig_h"] == "1.2.3.4"
+    assert ev["data"]["src_ip"] == "1.2.3.4"
+    assert ev["data"]["dest_ip"] == "5.6.7.8"
+
+
+def test_suricata_normalizes_dns_http_tls_and_alert():
+    dns = collectors.suricata(json.dumps({
+        "timestamp": "2026-12-01T00:00:00.000000+0100",
+        "flow_id": 42,
+        "event_type": "dns",
+        "src_ip": "10.0.0.1",
+        "dest_ip": "10.0.0.53",
+        "proto": 17,
+        "dns": {
+            "type": "query",
+            "query": [{"type": "A", "class": "IN", "name": "example.com"}],
+            "answer": [{"type": "A", "name": "example.com", "ttl": 60}],
+        },
+    }), "h")
+    assert dns["timestamp"] == "2026-12-01T00:00:00.000000+01:00"
+    assert dns["id"] == "42"
+    assert dns["data"]["proto_name"] == "udp"
+    assert dns["data"]["query"] == "example.com"
+    assert dns["data"]["dns"]["query"] == "example.com"
+    assert dns["data"]["dns"]["query_records"][0]["type"] == "A"
+    assert dns["data"]["dns"]["answers"] == ["example.com"]
+    assert dns["data"]["message"] == "example.com"
+
+    http = collectors.suricata(json.dumps({
+        "timestamp": "2026-12-01T00:00:00Z",
+        "event_type": "http",
+        "src_ip": "10.0.0.1",
+        "dest_ip": "10.0.0.2",
+        "http": {"http_hostname": "example.com", "http_url": "/a",
+                 "http_method": "GET", "http_user_agent": "curl"},
+    }), "h")
+    assert http["data"]["http"]["hostname"] == "example.com"
+    assert http["data"]["http"]["url"] == "/a"
+    assert http["data"]["http"]["method"] == "GET"
+    assert http["data"]["message"] == "example.com/a"
+
+    tls = collectors.suricata(json.dumps({
+        "timestamp": "2026-12-01T00:00:00Z",
+        "event_type": "tls",
+        "tls": {"sni": "example.com", "version": "TLS 1.3"},
+    }), "h")
+    assert tls["data"]["tls"]["sni"] == "example.com"
+    assert tls["data"]["message"] == "example.com"
+
+    alert = collectors.suricata(json.dumps({
+        "timestamp": "2026-12-01T00:00:00Z",
+        "event_type": "alert",
+        "src_ip": "10.0.0.1",
+        "alert": {"signature": "ET SCAN", "severity": 2, "signature_id": 7},
+    }), "h")
+    assert alert["data"]["message"] == "ET SCAN"
+    assert alert["data"]["alert"]["severity"] == 2
+    assert alert["id"] == "7"
+
+
+def test_suricata_rejects_non_object_and_unknown_types():
+    assert collectors.suricata("[1, 2]", "h") is None
+    assert collectors.suricata('{"event_type": "stats"}', "h") is None
+
+
+def test_audit_and_firewall_fields_are_common():
+    audit = collectors._audit_data(
+        'type=SYSCALL msg=audit(1700000000.1:9): pid=42 uid=0 comm="sshd" exe="/usr/sbin/sshd" key="auth"'
+    )
+    assert audit["type"] == "SYSCALL"
+    assert audit["pid"] == "42"
+    assert audit["program"] == "sshd"
+    assert audit["user"] == "0"
+    assert audit["key"] == "auth"
+
+    fw = collectors._firewall_data(
+        "Nov 30 12:00:00 host kernel: nft drop IN=eth0 SRC=10.0.0.1 DST=10.0.0.2 "
+        "PROTO=TCP SPT=1234 DPT=443"
+    )
+    assert fw["src_ip"] == "10.0.0.1"
+    assert fw["dest_ip"] == "10.0.0.2"
+    assert fw["src_port"] == "1234"
+    assert fw["dest_port"] == "443"
+    assert fw["proto"] == "tcp"
+
+
+def test_syslog_timestamp_is_not_in_the_future():
+    from datetime import datetime, timezone
+    ev = collectors.syslog("Jan  1 00:00:00 host sshd[1]: hello", "h")
+    ts = datetime.fromisoformat(ev["timestamp"].replace("Z", "+00:00"))
+    assert ts <= datetime.now(timezone.utc)
+
+
+def test_sca_accepts_json_octal_forms(tmp_path: Path):
+    p = tmp_path / "f"
+    p.write_text("x")
+    p.chmod(0o600)
+    assert collectors.sca([{"path": str(p), "mode": 600}], "h") == []
+    assert collectors.sca([{"path": str(p), "mode": "0600"}], "h") == []
+    assert collectors.sca([{"path": str(p), "mode": 0o600}], "h") == []
+    assert collectors.sca([{"path": str(p), "mode": 0o644}], "h")[0]["data"]["issue"] == "bad-mode"
+
+
+def test_syslog_extracts_program_pid_and_source_ip():
+    ev = collectors.syslog(
+        "Nov 30 12:00:00 host sshd[123]: Failed password for root "
+        "from 203.0.113.5 port 51234 ssh2", "h"
+    )
+    assert ev["data"]["program"] == "sshd"
+    assert ev["data"]["pid"] == "123"
+    assert ev["data"]["src_ip"] == "203.0.113.5"
+    assert ev["data"]["message"].startswith("Failed password for root")
+
+
+def test_zeek_normalizes_dns_for_network_views(tmp_path: Path):
+    log = tmp_path / "dns.log"
+    log.write_text(
+        "#separator \\x09\n"
+        "#fields\tts\tuid\tid.orig_h\tid.resp_h\tquery\n"
+        "#types\ttime\tstring\taddr\taddr\tstring\n"
+        "1700000000\tD1\t1.2.3.4\t8.8.8.8\texample.com\n"
+    )
+    ev = next(collectors.zeek(tmp_path, "h", start_at_end=False))
+    assert ev["event_type"] == "dns"
+    assert ev["data"]["src_ip"] == "1.2.3.4"
+    assert ev["data"]["dns"]["query"] == "example.com"
+
+
+# ---- backup / retention ----
+
+def test_storage_backup_is_consistent_and_verifiable(tmp_path: Path):
+    db = tmp_path / "events.db"
+    s = Storage(db)
+    s.insert(_event())
+    out = s.backup(tmp_path / "backup.db")
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    Storage.verify_backup(out)
+    restored = Storage(out)
+    assert restored.counts() == {"flow": 1}
+
+    bad = tmp_path / "bad.db"
+    bad.write_text("not sqlite")
+    with pytest.raises(ValueError):
+        Storage.verify_backup(bad)
+
+
+def test_prune_with_vacuum_interval_does_not_raise(tmp_path: Path):
+    s = Storage(tmp_path / "events.db", retention_days=0, vacuum_interval_days=30)
+    s.insert(_event())
+    assert s.prune() == 1
+    assert s.counts() == {}
+
+
+# ---- stateful correlation ----
+
+def test_correlator_threshold_counts_within_window_and_group():
+    from datetime import datetime, timezone
+    from ocelli.correlate import Correlator
+
+    rule = {
+        "id": "SSH-BRUTE-TEST",
+        "type": "threshold",
+        "title": "SSH brute force",
+        "severity": "HIGH",
+        "match": {
+            "event_type": "syslog",
+            "all": [{"field": "data.message", "contains": "Failed password"}],
+        },
+        "threshold": {
+            "count": 3, "window_seconds": 60, "group_by": "data.src_ip",
+        },
+        "throttle_seconds": 0,
+    }
+    c = Correlator([rule])
+
+    def ev(src, second):
+        return {
+            "event_type": "syslog",
+            "timestamp": f"2026-12-01T00:00:{second:02d}Z",
+            "source": "rsyslog", "host": "h",
+            "data": {"src_ip": src, "message": "Failed password for root"},
+        }
+
+    def ts(second):
+        return datetime(2026, 12, 1, 0, 0, second, tzinfo=timezone.utc).timestamp()
+
+    assert c.evaluate(ev("10.0.0.1", 0), now=ts(0)) == []
+    assert c.evaluate(ev("10.0.0.1", 10), now=ts(10)) == []
+    # Two failures from another source must not complete the first group.
+    assert c.evaluate(ev("10.0.0.2", 11), now=ts(11)) == []
+    assert c.evaluate(ev("10.0.0.2", 12), now=ts(12)) == []
+    alerts = c.evaluate(ev("10.0.0.1", 20), now=ts(20))
+    assert len(alerts) == 1
+    assert alerts[0]["data"]["ocelli"]["threshold"]["count"] == 3
+    # The same burst does not alert on every subsequent event.
+    assert c.evaluate(ev("10.0.0.1", 21), now=ts(21)) == []
+
+
+def test_correlator_sequence_requires_order_and_group_and_expiry():
+    from datetime import datetime, timedelta, timezone
+    from ocelli.correlate import Correlator
+
+    rule = {
+        "id": "SCAN-EXPLOIT-TEST",
+        "type": "sequence",
+        "title": "Scan then exploit",
+        "severity": "CRITICAL",
+        "sequence": [
+            {"event_type": "alert",
+             "all": [{"field": "data.alert.signature", "contains": "SCAN"}]},
+            {"event_type": "alert",
+             "all": [{"field": "data.alert.signature", "contains": "EXPLOIT"}]},
+        ],
+        "window_seconds": 60,
+        "group_by": "data.src_ip",
+        "throttle_seconds": 0,
+    }
+    c = Correlator([rule])
+
+    base = datetime(2026, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
+
+    def ev(src, sig, second):
+        return {
+            "event_type": "alert",
+            "timestamp": (base + timedelta(
+                seconds=second)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "source": "suricata", "host": "h",
+            "data": {"src_ip": src,
+                     "alert": {"signature": sig, "severity": 2}},
+        }
+
+    def ts(second):
+        return (base + timedelta(seconds=second)).timestamp()
+
+    # Out of order does not fire.
+    assert c.evaluate(ev("10.0.0.1", "EXPLOIT", 0), now=ts(0)) == []
+    assert c.evaluate(ev("10.0.0.1", "SCAN", 5), now=ts(5)) == []
+    # A different source does not continue the first source's sequence.
+    assert c.evaluate(ev("10.0.0.2", "EXPLOIT", 6), now=ts(6)) == []
+    alerts = c.evaluate(ev("10.0.0.1", "EXPLOIT", 10), now=ts(10))
+    assert len(alerts) == 1
+    assert alerts[0]["data"]["ocelli"]["sequence"]["steps"] == 2
+
+    # Expired first step must restart.
+    assert c.evaluate(ev("10.0.0.1", "SCAN", 0), now=ts(0)) == []
+    assert c.evaluate(ev("10.0.0.1", "EXPLOIT", 120), now=ts(120)) == []
+
+
+# ---- agent send classification ----
+
+class _Response:
+    def __init__(self, status: int, body: bytes):
+        self.status = status
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def read(self):
+        return self._body
+
+
+def test_follow_resumes_from_durable_checkpoint(tmp_path: Path):
+    log = tmp_path / "input.log"
+    log.write_text("one\ntwo\nthree\n")
+    cp = tmp_path / "tail.json"
+    cp.write_text(json.dumps({"inode": log.stat().st_ino, "offset": 0}))
+
+    first = collectors.follow(log, cp)
+    assert next(first) == "one\n"
+    first.close()
+    saved = json.loads(cp.read_text())
+    assert saved["inode"] == log.stat().st_ino
+    assert saved["offset"] == len("one\n")
+    assert stat.S_IMODE(cp.stat().st_mode) == 0o600
+
+    second = collectors.follow(log, cp)
+    assert next(second) == "two\n"
+    second.close()
+
+
+def test_agent_heartbeat_shape_and_stable_window_id(tmp_path: Path):
+    spool = agent.Spool(tmp_path / "spool")
+    ev = agent._heartbeat("host1", spool, 3, ["rsyslog"], ["fim"], 60, 1000)
+    assert ev["event_type"] == "health"
+    assert ev["source"] == "ocelli-agent"
+    assert ev["id"] == ev["id"]
+    assert ev["id"] == agent._heartbeat(
+        "host1", spool, 4, ["rsyslog"], ["fim"], 60, 1001
+    )["id"]
+    assert ev["data"]["health"]["queue_depth"] == 3
+    assert ev["data"]["health"]["spool_batches"] == 0
+
+
+def test_spool_durable_queue_permissions_and_byte_cap(tmp_path: Path):
+    spool = agent.Spool(tmp_path / "spool", max_bytes=1024)
+    batch = [{"event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z",
+              "source": "rsyslog", "host": "h", "data": {"message": "x"}}]
+    assert spool.put(batch) is True
+    assert spool.count() == 1
+    assert spool.size() > 0
+    assert stat.S_IMODE((tmp_path / "spool").stat().st_mode) == 0o700
+    files = list((tmp_path / "spool").glob("batch-*.json"))
+    assert stat.S_IMODE(files[0].stat().st_mode) == 0o600
+
+    replayed = list(spool.batches())
+    assert len(replayed) == 1
+    assert replayed[0][1] == batch
+    spool.remove(replayed[0][0])
+    assert spool.count() == 0
+    assert spool.size() == 0
+
+    # The cap is enforced before writing, not after filling the disk.
+    assert spool.put([{"pad": "x" * 2000}]) is False
+    assert spool.count() == 0
+
+
+def test_spool_discards_corrupt_files(tmp_path: Path):
+    spool = agent.Spool(tmp_path / "spool")
+    bad = tmp_path / "spool" / "batch-00000000000000000001-1-dead.json"
+    bad.write_text("{not json")
+    assert list(spool.batches()) == []
+    assert not bad.exists()
+
+
+def test_shipper_raises_permanent_on_401(monkeypatch):
+    def fail(*_a, **_k):
+        raise HTTPError("https://x/ingest", 401, "unauthorized", {}, None)
+
+    monkeypatch.setattr(agent, "urlopen", fail)
+    ship = agent.Shipper("https://x")
+    with pytest.raises(agent.PermanentSendError):
+        ship.send([_event()])
+
+
+def test_shipper_retries_transient_500(monkeypatch):
+    def fail(*_a, **_k):
+        raise HTTPError("https://x/ingest", 500, "server error", {}, None)
+
+    monkeypatch.setattr(agent, "urlopen", fail)
+    ship = agent.Shipper("https://x")
+    assert ship.send([_event()]) is False
+
+
+def test_shipper_accepts_partial_rejects(monkeypatch):
+    body = json.dumps({"accepted": 1, "rejected": [{"error": "bad"}]}).encode()
+    monkeypatch.setattr(agent, "urlopen", lambda *_a, **_k: _Response(200, body))
+    ship = agent.Shipper("https://x")
+    assert ship.send([_event()]) is True
+
+
+def test_shipper_permanent_on_all_rejected(monkeypatch):
+    body = json.dumps({"accepted": 0, "rejected": [{"error": "bad"}]}).encode()
+    monkeypatch.setattr(agent, "urlopen", lambda *_a, **_k: _Response(200, body))
+    ship = agent.Shipper("https://x")
+    with pytest.raises(agent.PermanentSendError):
+        ship.send([_event()])
+
+
+def test_shipper_dead_letters_rejected_batch(tmp_path: Path):
+    path = tmp_path / "failed.jsonl"
+    ship = agent.Shipper("https://x", dead_letter_path=path)
+    ship.dead_letter([_event(id="bad")], "schema")
+    row = json.loads(path.read_text().strip())
+    assert row["error"] == "schema"
+    assert row["events"][0]["id"] == "bad"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600

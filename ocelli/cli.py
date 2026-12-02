@@ -197,9 +197,12 @@ def _cmd_report(args) -> int:
 
 def _cmd_doctor(args) -> int:
     from .schema import validate_event, ValidationError
-    import json
+    import os
+    import stat
+    from pathlib import Path
 
     print(f"ocelli {__version__}")
+    failed = False
     try:
         validate_event(
             {
@@ -212,8 +215,187 @@ def _cmd_doctor(args) -> int:
         print("schema: ok")
     except (ValidationError, FileNotFoundError) as exc:
         print(f"schema: FAILED — {exc}")
-        return 1
+        failed = True
     print("python:", sys.version.split()[0])
+
+    config_path = getattr(args, "config", None)
+    if config_path:
+        from . import config as config_mod
+        from .auth import Auth
+        from .server import resolve_web_dir
+
+        try:
+            cfg = config_mod.load(config_path)
+            print("config: ok")
+        except Exception as exc:
+            print(f"config: FAILED — {exc}")
+            return 1
+
+        tls = cfg.get("tls") or {}
+        key = tls.get("key")
+        if key:
+            p = Path(key).expanduser()
+            try:
+                mode = stat.S_IMODE(p.stat().st_mode)
+            except OSError as exc:
+                print(f"tls key: FAILED — {exc}")
+                failed = True
+            else:
+                if mode & 0o077:
+                    print(f"tls key: FAILED — {p} mode {oct(mode)} is group/world readable")
+                    failed = True
+                elif not os.access(p, os.R_OK):
+                    print(f"tls key: FAILED — {p} is not readable")
+                    failed = True
+                else:
+                    print(f"tls key: ok ({oct(mode)})")
+
+        def check_dir(label: str, value) -> None:
+            nonlocal failed
+            if not value:
+                return
+            p = Path(value).expanduser()
+            target = p if p.exists() else p.parent
+            if target.exists() and os.access(target, os.W_OK):
+                print(f"{label}: ok ({p})")
+            else:
+                print(f"{label}: FAILED — {target} is not writable")
+                failed = True
+
+        role = str(cfg.get("role") or "").lower()
+        if not role:
+            role = "server" if cfg.get("storage") or cfg.get("web") else "agent"
+
+        if role == "agent":
+            url = str(cfg.get("server_url") or "")
+            if not url.startswith(("http://", "https://")):
+                print("server: FAILED — server_url must be http(s)")
+                failed = True
+            else:
+                print(f"server: ok ({url})")
+            ca = tls.get("ca")
+            if ca:
+                p = Path(ca).expanduser()
+                if p.is_file():
+                    print(f"tls ca: ok ({p})")
+                else:
+                    print(f"tls ca: FAILED — {p} is missing")
+                    failed = True
+            failed_file = cfg.get("failed_events_file")
+            spool_dir = cfg.get("spool_dir")
+            tail_dir = cfg.get("tail_state_dir")
+            check_dir("spool", spool_dir)
+            check_dir("tail state", tail_dir)
+            if failed_file:
+                check_dir("dead letter", Path(failed_file).expanduser().parent)
+            collectors = cfg.get("collectors") or {}
+            if collectors:
+                print(f"collectors: ok ({len(collectors)} configured)")
+            else:
+                print("collectors: FAILED — none configured")
+                failed = True
+        else:
+            users_file = (cfg.get("auth") or {}).get("users_file")
+            if users_file:
+                auth = Auth(users_file)
+                if auth.startup_error:
+                    print(f"auth: FAILED — {auth.startup_error}")
+                    failed = True
+                else:
+                    print("auth: ok")
+
+            web = resolve_web_dir(cfg)
+            if (web / "dashboard.html").is_file():
+                print(f"web: ok ({web})")
+            else:
+                print(f"web: FAILED — no dashboard at {web}")
+                failed = True
+
+            db = (cfg.get("storage") or {}).get("path")
+            if db:
+                parent = Path(db).expanduser().parent
+                if parent.exists() and os.access(parent, os.W_OK):
+                    print(f"storage: ok ({parent})")
+                else:
+                    print(f"storage: FAILED — {parent} is not writable")
+                    failed = True
+
+    return 1 if failed else 0
+
+
+def _cmd_backup(args) -> int:
+    import time
+    from pathlib import Path
+    from . import config as config_mod
+    from .storage import Storage
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    db = (cfg.get("storage") or {}).get("path")
+    if not db or not Path(db).exists():
+        print(f"storage database not found: {db}", file=sys.stderr)
+        return 1
+    out = args.out or f"{db}.{time.strftime('%Y%m%d-%H%M%S')}.bak"
+    try:
+        path = Storage(db).backup(out)
+    except Exception as exc:
+        print(f"backup failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"backup: {path}")
+    return 0
+
+
+def _cmd_restore(args) -> int:
+    import os
+    import shutil
+    from pathlib import Path
+    from . import config as config_mod
+    from .storage import Storage
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    db = (cfg.get("storage") or {}).get("path")
+    if not db:
+        print("config has no storage.path", file=sys.stderr)
+        return 1
+    src = Path(args.from_path).expanduser()
+    try:
+        Storage.verify_backup(src)
+    except ValueError as exc:
+        print(f"restore: {exc}", file=sys.stderr)
+        return 1
+    if not args.yes:
+        print("restore: stop ocelli-server, then re-run with --yes "
+              "(the current database will be replaced)", file=sys.stderr)
+        return 2
+    target = Path(db).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Keep a safety copy of the current database before replacement.
+    if target.exists():
+        safe = target.with_name(target.name + ".pre-restore")
+        Storage(target).backup(safe)
+        print(f"previous database: {safe}")
+    tmp = target.with_name(target.name + ".restore-tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as dst, src.open("rb") as source:
+        shutil.copyfileobj(source, dst)
+        dst.flush()
+        os.fsync(dst.fileno())
+    os.chmod(tmp, 0o600)
+    for suffix in ("-wal", "-shm"):
+        try:
+            Path(str(target) + suffix).unlink()
+        except OSError:
+            pass
+    os.replace(tmp, target)
+    os.chmod(target, 0o600)
+    print(f"restored: {target}")
     return 0
 
 
@@ -277,7 +459,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_lst.set_defaults(func=_cmd_report)
 
     p_doctor = sub.add_parser("doctor", help="check schema + runtime health")
+    p_doctor.add_argument("--config", default=None,
+                          help="also check config, TLS key mode, auth, Web, storage")
     p_doctor.set_defaults(func=_cmd_doctor)
+
+    p_backup = sub.add_parser("backup", help="write a consistent database backup")
+    p_backup.add_argument("--config", default="server.json")
+    p_backup.add_argument("--out", default=None)
+    p_backup.set_defaults(func=_cmd_backup)
+
+    p_restore = sub.add_parser("restore", help="restore a verified database backup")
+    p_restore.add_argument("--config", default="server.json")
+    p_restore.add_argument("--from", dest="from_path", required=True)
+    p_restore.add_argument("--yes", action="store_true",
+                           help="confirm replacement; stop ocelli-server first")
+    p_restore.set_defaults(func=_cmd_restore)
 
     return parser
 

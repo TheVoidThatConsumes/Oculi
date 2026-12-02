@@ -25,20 +25,24 @@ dependencies = [
     "cryptography>=41.0",
     # Sigma detection rules are YAML (graceful: sigma disabled if absent)
     "PyYAML>=6.0",
-    # The Web dashboard belongs to gossamer-suite, but ships as this assets-only
-    # package so Ocelli can serve it without the suite CLI or its tools.
-    "gossamer-web>=0.1.0,<0.2.0",
 ]
-# Ocelli is one installable tool with two roles (server/agent). The Web viewer
-# (gossamer-web) is a small assets-only dependency served same-origin — core,
-# not an extra, and never the full gossamer-suite.
+# Ocelli is one installable tool with two roles (server/agent). A normal install
+# includes a vendored snapshot of the Gossamer Web assets under ocelli/web, so
+# `pip install ocelli` has a dashboard without resolving the unrelated PyPI
+# `gossamer-web` project. The [web] extra can install the shared assets package
+# from a gossamer-suite checkout when you want to override that snapshot.
 # The addons below are "essential albeit optional": important for full
 # detection coverage, but not required to install or run, and each degrades
 # gracefully when absent. System packages (zeek/sagan/rsyslog) have empty
 # extras since they install via their own packaging, not pip.
 
 [project.optional-dependencies]
-suricata = ["suricata>=7.0"]
+# Install the assets-only Web package from the gossamer-suite checkout:
+#   pip install -e gossamer-suite/packages/gossamer-web
+# Do NOT widen this to the PyPI `gossamer-web` name: that project is an
+# unrelated LLM web-researcher package (dependency-confusion risk).
+web      = ["gossamer-web>=0.1.0,<0.2.0"]
+suricata = []          # suricata is installed via its own packaging, not pip
 zeek     = []          # zeek is installed via its own packaging, not pip
 rsyslog  = []          # rsyslog is a system service, not a pip package
 sagan    = []          # sagan is a system package, not pip

@@ -37,8 +37,8 @@ def load_rules(d: str | Path) -> list[dict]:
     rules = []
     if not d.is_dir():
         return rules
-    for p in sorted(d.iterdir()):
-        if p.suffix.lower() not in (".yml", ".yaml", ".json"):
+    for p in sorted(d.rglob("*")):
+        if not p.is_file() or p.suffix.lower() not in (".yml", ".yaml", ".json"):
             continue
         try:
             obj = _load_file(p)
@@ -72,8 +72,23 @@ def flatten(event: dict) -> dict:
 
 
 def _val_match(value, actual, mods) -> bool:
+    if "exists" in mods:
+        want = str(value).strip().lower() not in ("false", "0", "no", "null")
+        return (actual is not None) == want
     if actual is None:
         return False
+    if "gt" in mods or "gte" in mods or "lt" in mods or "lte" in mods:
+        try:
+            left, right = float(actual), float(value)
+        except (TypeError, ValueError):
+            return False
+        if "gt" in mods:
+            return left > right
+        if "gte" in mods:
+            return left >= right
+        if "lt" in mods:
+            return left < right
+        return left <= right
     a, v = str(actual), str(value)
     if "contains" in mods:
         return v.lower() in a.lower()
@@ -105,43 +120,120 @@ def _match_selection(sel: dict, flat: dict) -> bool:
     return True
 
 
+class _ConditionParser:
+    """Small recursive-descent parser for the Sigma condition subset.
+
+    Supports ``and``, ``or``, ``not``, parentheses, ``N of pattern*``,
+    ``all of pattern*``, ``any of pattern*`` and ``... of them``.  Unsupported
+    Sigma constructs raise``ValueError``; the caller treats that as non-matching
+    instead of guessing.
+    """
+
+    def __init__(self, condition: str, selections: dict):
+        self.tokens = re.findall(r"\(|\)|[^\s()]+", condition)
+        self.pos = 0
+        self.selections = selections
+
+    def _peek(self) -> str | None:
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def _take(self) -> str:
+        tok = self._peek()
+        if tok is None:
+            raise ValueError("unexpected end of condition")
+        self.pos += 1
+        return tok
+
+    def _accept(self, word: str) -> bool:
+        tok = self._peek()
+        if tok is not None and tok.lower() == word:
+            self.pos += 1
+            return True
+        return False
+
+    def _names(self, pattern: str) -> list[str]:
+        if pattern.lower() == "them":
+            return [k for k in self.selections if k != "condition"]
+        prefix = pattern.rstrip("*")
+        return [k for k in self.selections
+                if k != "condition" and k.startswith(prefix)]
+
+    def _selection(self, name: str):
+        s = self.selections.get(name)
+        if isinstance(s, list):
+            return any(_match_selection(x, self._flat)
+                       for x in s if isinstance(x, dict))
+        if isinstance(s, dict):
+            return _match_selection(s, self._flat)
+        return False
+
+    def parse(self, flat: dict) -> bool:
+        self._flat = flat
+        result = self._or()
+        if self.pos != len(self.tokens):
+            raise ValueError(f"unsupported condition syntax near {self._peek()!r}")
+        return result
+
+    def _or(self) -> bool:
+        result = self._and()
+        while self._accept("or"):
+            result = self._and() or result
+        return result
+
+    def _and(self) -> bool:
+        result = self._not()
+        while self._accept("and"):
+            result = self._not() and result
+        return result
+
+    def _not(self) -> bool:
+        if self._accept("not"):
+            return not self._not()
+        return self._primary()
+
+    def _primary(self) -> bool:
+        tok = self._take()
+        if tok == "(":
+            result = self._or()
+            if not self._accept(")"):
+                raise ValueError("unbalanced parenthesis")
+            return result
+        if tok.lower() in ("any", "all") or tok.isdigit():
+            if not self._accept("of"):
+                raise ValueError("expected 'of' after quantifier")
+            pattern = self._take()
+            names = self._names(pattern)
+            if not names:
+                return False
+            hits = sum(1 for n in names if self._selection(n))
+            if tok.lower() == "any":
+                return hits >= 1
+            if tok.lower() == "all":
+                return hits == len(names)
+            return hits >= int(tok)
+        # A bare selection name.  `pattern*` is only valid after `of`.
+        return self._selection(tok)
+
+
 def evaluate(rule: dict, event: dict) -> bool:
     det = rule.get("detection", {})
     cond = str(det.get("condition", "")).strip()
     flat = flatten(event)
 
-    def sel(name):
-        s = det.get(name)
-        if isinstance(s, list):
-            return any(_match_selection(x, flat) for x in s if isinstance(x, dict))
-        if isinstance(s, dict):
-            return _match_selection(s, flat)
-        return None
-
     if not cond:
-        for k in det:
-            if k != "condition":
-                return bool(sel(k))
+        for k, value in det.items():
+            if k == "condition":
+                continue
+            if isinstance(value, list):
+                if any(_match_selection(x, flat) for x in value if isinstance(x, dict)):
+                    return True
+            elif isinstance(value, dict) and _match_selection(value, flat):
+                return True
         return False
-    low = cond.lower()
-    if low.startswith("any of "):
-        pat = cond[7:].strip().rstrip("*")
-        return any(bool(sel(k)) for k in det if k != "condition" and k.startswith(pat))
-    if low.startswith("all of "):
-        pat = cond[7:].strip().rstrip("*")
-        ks = [k for k in det if k != "condition" and k.startswith(pat)]
-        return bool(ks) and all(bool(sel(k)) for k in ks)
-    result = True
-    for part in re.split(r"\s+and\s+", cond, flags=re.I):
-        part = part.strip()
-        neg = part.lower().startswith("not ")
-        if neg:
-            part = part[4:].strip()
-        r = bool(sel(part))
-        if neg:
-            r = not r
-        result = result and r
-    return result
+    try:
+        return _ConditionParser(cond, det).parse(flat)
+    except (ValueError, TypeError, AttributeError):
+        return False
 
 
 def to_alert(rule: dict, event: dict) -> dict:

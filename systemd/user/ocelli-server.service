@@ -9,6 +9,14 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/.local/share/ocelli-venv/bin/python -m ocelli.cli server --config %h/.config/ocelli/server.json
 Restart=on-failure
 RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.config/ocelli %h/.local/state/ocelli
+RestrictSUIDSGID=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=default.target

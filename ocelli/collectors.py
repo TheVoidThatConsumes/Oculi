@@ -20,6 +20,7 @@ import platform
 import re
 import subprocess
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -43,29 +44,94 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _iso_from_epoch(ts) -> str | None:
+    try:
+        return datetime.fromtimestamp(float(ts), tz=timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+    except (TypeError, ValueError, OSError):
+        return None
+
+
 # --------------------------------------------------------------------------
 # shared helpers
 # --------------------------------------------------------------------------
 
-def follow(path: str | Path) -> Iterator[str]:
+def _load_checkpoint(path: str | Path | None):
+    if not path:
+        return None
+    try:
+        obj = json.loads(Path(path).read_text())
+        return int(obj["inode"]), int(obj["offset"])
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return None
+
+
+def _save_checkpoint(path: str | Path | None, inode: int, offset: int) -> None:
+    if not path:
+        return
+    p = Path(path)
+    tmp = p.with_name(p.name + ".tmp")
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(p.parent, 0o700)
+        except OSError:
+            pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"inode": inode, "offset": offset}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+        os.chmod(p, 0o600)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def follow(path: str | Path, checkpoint: str | Path | None = None) -> Iterator[str]:
     """Yield new lines appended to a file (tail -f semantics).
 
     Survives log rotation (reopens a file with a new inode and reads it from
     the start) and in-place truncation (seeks back to 0), so a daily Suricata
-    or syslog rotation does not silently stop the agent.
+    or syslog rotation does not silently stop the agent.  When ``checkpoint``
+    is supplied, the inode/offset is persisted and a restarted agent resumes
+    where it stopped instead of dropping everything logged during downtime.
     """
     p = Path(path)
     if not p.exists() or not p.is_file():
         return
+    saved = _load_checkpoint(checkpoint)
     f = p.open(errors="replace")
-    f.seek(0, 2)  # start at end; only new events
     inode = os.fstat(f.fileno()).st_ino
+    if saved and saved[0] == inode and 0 <= saved[1] <= p.stat().st_size:
+        f.seek(saved[1])
+    else:
+        f.seek(0, 2)  # start at end; only new events
+    saved_offset = f.tell()
+    last_save = time.monotonic()
+    lines = 0
     try:
         while True:
             line = f.readline()
             if line:
+                lines += 1
+                now = time.monotonic()
+                if checkpoint and (lines >= 200 or now - last_save >= 2.0):
+                    _save_checkpoint(checkpoint, inode, f.tell())
+                    saved_offset = f.tell()
+                    last_save = now
+                    lines = 0
                 yield line
                 continue
+            if checkpoint and f.tell() != saved_offset:
+                _save_checkpoint(checkpoint, inode, f.tell())
+                saved_offset = f.tell()
+                last_save = time.monotonic()
+                lines = 0
             time.sleep(0.2)
             try:
                 st = p.stat()
@@ -75,9 +141,15 @@ def follow(path: str | Path) -> Iterator[str]:
                 f.close()
                 f = p.open(errors="replace")  # new file: read from its start
                 inode = os.fstat(f.fileno()).st_ino
+                saved_offset = 0
+                _save_checkpoint(checkpoint, inode, 0)
             elif st.st_size < f.tell():
                 f.seek(0)  # truncated in place
+                saved_offset = 0
+                _save_checkpoint(checkpoint, inode, 0)
     finally:
+        if checkpoint:
+            _save_checkpoint(checkpoint, inode, f.tell())
         f.close()
 
 
@@ -91,14 +163,215 @@ def _envelope(event_type: str, source: str, host: str, data: dict) -> dict:
     }
 
 
+# RFC3164-shaped syslog prefix (month/day/time host program[pid]: message).
+_SYSLOG_RE = re.compile(
+    r"^(?P<ts>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+"
+    r"(?P<host>\S+)\s+(?P<program>[^\s:\[]+)(?:\[(?P<pid>\d+)\])?:\s?(?P<message>.*)$"
+)
+_AUDIT_TS_RE = re.compile(r"audit\((\d+(?:\.\d+)?):")
+
+
+def _syslog_data(raw: str) -> dict:
+    data = {"message": raw}
+    m = _SYSLOG_RE.match(raw)
+    if m:
+        data.update({
+            "syslog_timestamp": m.group("ts"),
+            "syslog_host": m.group("host"),
+            "program": m.group("program"),
+            "message": m.group("message"),
+        })
+        if m.group("pid"):
+            data["pid"] = m.group("pid")
+        # Common sshd/sudo phrasing: "... from 203.0.113.5 port 51234".
+        src = re.search(r"\bfrom ((?:\d{1,3}\.){3}\d{1,3})\b",
+                        data["message"])
+        if src:
+            data["src_ip"] = src.group(1)
+    return data
+
+
+def _syslog_time(stamp: str | None, fallback: str) -> str:
+    """Turn an RFC3164 month/day/time into RFC3339 using the current year.
+
+    Syslog omits the year.  A December line read in January must belong to the
+    previous year, otherwise it appears in the future and skews time-windowed
+    searches.
+    """
+    if not stamp:
+        return fallback
+    now = datetime.now(timezone.utc)
+    for year in (now.year, now.year - 1):
+        try:
+            dt = datetime.strptime(
+                f"{year} {stamp}", "%Y %b %d %H:%M:%S"
+            ).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if dt <= now + timedelta(days=1):
+            return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return fallback
+
+
+_AUDIT_KV_RE = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)=("([^"]*)"|\S+)')
+
+
+def _audit_data(line: str) -> dict:
+    data = {"message": line}
+    for m in _AUDIT_KV_RE.finditer(line):
+        key, value = m.group(1).lower(), m.group(3) if m.group(2).startswith('"') else m.group(2)
+        data.setdefault(key, value)
+    if data.get("comm"):
+        data.setdefault("program", data["comm"])
+    if data.get("uid"):
+        data.setdefault("user", data["uid"])
+    return data
+
+
+def _firewall_data(line: str) -> dict:
+    data = _syslog_data(line)
+    values = {m.group(1).lower(): (m.group(3) if m.group(2).startswith('"') else m.group(2))
+              for m in _AUDIT_KV_RE.finditer(line)}
+    mapping = {
+        "src": "src_ip", "dst": "dest_ip", "spt": "src_port",
+        "dpt": "dest_port", "proto": "proto",
+    }
+    for src, dst in mapping.items():
+        if values.get(src) is not None:
+            data.setdefault(dst, values[src])
+    if data.get("proto"):
+        data["proto"] = str(data["proto"]).lower()
+    return data
+
+
 # --------------------------------------------------------------------------
 # continuous collectors
 # --------------------------------------------------------------------------
+
+_IP_PROTOS = {
+    1: "icmp", 6: "tcp", 17: "udp", 47: "gre", 50: "esp", 51: "ah",
+    58: "ipv6-icmp", 132: "sctp",
+}
+
+
+def _suricata_message(et: str, out: dict) -> str | None:
+    if et == "alert":
+        return (out.get("alert") or {}).get("signature")
+    if et == "dns":
+        return out.get("query")
+    if et == "http":
+        http = out.get("http") or {}
+        host = http.get("hostname")
+        url = http.get("url")
+        if host and url:
+            return f"{host}{url}"
+        return url or host
+    if et == "tls":
+        tls = out.get("tls") or {}
+        return tls.get("sni") or tls.get("subject")
+    if et == "ssh":
+        ssh = out.get("ssh") or {}
+        client, server = ssh.get("client"), ssh.get("server")
+        if client or server:
+            return f"{client or '?'} -> {server or '?'}"
+    if et == "fileinfo":
+        return (out.get("fileinfo") or {}).get("filename")
+    if et == "anomaly":
+        return (out.get("anomaly") or {}).get("type")
+    return None
+
+
+def _suricata_normalize(et: str, obj: dict) -> dict:
+    """Add Ocelli's common fields while preserving the raw Suricata payload.
+
+    Suricata's native field names are mostly already compatible with Ocelli:
+    top-level ``src_ip``/``dest_ip``/``dest_port`` and nested ``alert``,
+    ``http`` and ``tls`` blocks.  The main gaps are numeric IP protocols,
+    DNS's list-shaped ``query``, and a human-readable ``message``.
+    """
+    out = dict(obj)
+    for field in ("src_ip", "dest_ip", "src_port", "dest_port"):
+        if obj.get(field) is not None:
+            out.setdefault(field, obj[field])
+    proto = obj.get("proto")
+    if isinstance(proto, int):
+        out.setdefault("proto_name", _IP_PROTOS.get(proto, str(proto)))
+    if obj.get("app_proto") not in (None, "failed"):
+        out.setdefault("app_proto", obj["app_proto"])
+
+    if et == "dns":
+        dns = dict(obj.get("dns") or {})
+        raw_query = dns.get("query")
+        qname = None
+        if isinstance(raw_query, list):
+            for q in raw_query:
+                if isinstance(q, dict) and q.get("name"):
+                    qname = q["name"]
+                    break
+                if isinstance(q, str) and q:
+                    qname = q
+                    break
+        elif isinstance(raw_query, str) and raw_query:
+            qname = raw_query
+        if qname:
+            if isinstance(raw_query, list):
+                # Keep the original query records losslessly.
+                dns.setdefault("query_records", raw_query)
+            dns["query"] = qname
+            out["dns"] = dns
+            out.setdefault("query", qname)
+        answers = [
+            a["name"] for a in (dns.get("answer") or [])
+            if isinstance(a, dict) and a.get("name")
+        ]
+        if answers:
+            dns["answers"] = answers
+    elif et == "http":
+        http = dict(obj.get("http") or {})
+        aliases = {
+            "http_hostname": "hostname", "http_url": "url",
+            "http_method": "method", "http_user_agent": "user_agent",
+            "http_content_type": "content_type",
+        }
+        for src, dst in aliases.items():
+            if src in http and dst not in http:
+                http[dst] = http[src]
+        if http:
+            out["http"] = http
+    elif et == "tls":
+        tls = dict(obj.get("tls") or {})
+        if "sni" not in tls and obj.get("sni"):
+            tls["sni"] = obj["sni"]
+        if tls:
+            out["tls"] = tls
+    elif et == "fileinfo":
+        fi = dict(obj.get("fileinfo") or {})
+        file_info = {k: fi.get(k) for k in
+                     ("filename", "magic", "md5", "sha1", "sha256", "size")
+                     if fi.get(k) is not None}
+        if file_info:
+            out.setdefault("file", file_info)
+    elif et == "ssh":
+        ssh = dict(obj.get("ssh") or {})
+        if ssh:
+            out["ssh"] = ssh
+    elif et == "alert":
+        alert = dict(obj.get("alert") or {})
+        if alert:
+            out["alert"] = alert
+
+    message = _suricata_message(et, out)
+    if message:
+        out.setdefault("message", message)
+    return out
+
 
 def suricata(raw: str, host: str) -> dict | None:
     try:
         obj = json.loads(raw)
     except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict):
         return None
     et = obj.get("event_type")
     if et not in KEEP_EVENT_TYPES:
@@ -113,7 +386,7 @@ def suricata(raw: str, host: str) -> dict | None:
         "timestamp": ts,
         "source": "suricata",
         "host": host,
-        "data": obj,
+        "data": _suricata_normalize(et, obj),
     }
     # The envelope's `id` is a string; Suricata's flow_id/signature_id are ints.
     if fid is not None:
@@ -130,21 +403,26 @@ def syslog(raw: str, host: str, include: str | None = None,
         return None
     if include and not re.search(include, raw, re.I):
         return None
-    return _envelope("syslog", "rsyslog", host, {"message": raw})
+    data = _syslog_data(raw)
+    ev = _envelope("syslog", "rsyslog", host, data)
+    ev["timestamp"] = _syslog_time(data.get("syslog_timestamp"), ev["timestamp"])
+    return ev
 
 
-def suricata_stream(path: str | Path, host: str) -> Iterator[dict]:
+def suricata_stream(path: str | Path, host: str,
+                    checkpoint: str | Path | None = None) -> Iterator[dict]:
     """Tail a Suricata eve.json and yield normalized events."""
-    for raw in follow(path):
+    for raw in follow(path, checkpoint):
         ev = suricata(raw, host)
         if ev is not None:
             yield ev
 
 
 def syslog_stream(path: str | Path, host: str, include: str | None = None,
-                  exclude: str | None = None) -> Iterator[dict]:
+                  exclude: str | None = None,
+                  checkpoint: str | Path | None = None) -> Iterator[dict]:
     """Tail a syslog text file and yield normalized events."""
-    for raw in follow(path):
+    for raw in follow(path, checkpoint):
         ev = syslog(raw, host, include, exclude)
         if ev is not None:
             yield ev
@@ -162,47 +440,105 @@ def _parse_zeek_fields(path: Path) -> dict[str, int]:
     return {}
 
 
-def zeek(log_dir: str | Path, host: str) -> Iterator[dict]:
+def _zeek_normalize(et: str, data: dict) -> dict:
+    """Add Ocelli's common fields while preserving the raw Zeek columns."""
+    out = dict(data)
+    src = data.get("id.orig_h")
+    dst = data.get("id.resp_h")
+    if src:
+        out.setdefault("src_ip", src)
+    if dst:
+        out.setdefault("dest_ip", dst)
+    if data.get("id.orig_p"):
+        out.setdefault("src_port", data["id.orig_p"])
+    if data.get("id.resp_p"):
+        out.setdefault("dest_port", data["id.resp_p"])
+    if data.get("proto"):
+        out.setdefault("proto", data["proto"])
+
+    if et == "dns":
+        query = data.get("query") or data.get("qname")
+        if query:
+            out.setdefault("query", query)
+            out.setdefault("dns", {"query": query})
+    elif et == "http":
+        host = data.get("host")
+        uri = data.get("uri")
+        method = data.get("method")
+        ua = data.get("user_agent")
+        http = {k: v for k, v in (
+            ("hostname", host), ("url", uri), ("method", method),
+            ("user_agent", ua),
+        ) if v}
+        if http:
+            out.setdefault("http", http)
+    elif et == "tls":
+        sni = data.get("server_name")
+        if sni:
+            out.setdefault("sni", sni)
+            out.setdefault("tls", {"sni": sni})
+    return out
+
+
+def zeek(log_dir: str | Path, host: str, start_at_end: bool = True) -> Iterator[dict]:
     """Tail a Zeek log directory and normalize new TSV rows.
 
     Maps conn/dns/http/ssl/ssh logs to flow/dns/http/tls/ssh event types.
+    Offsets are tracked per inode so rotation/truncation does not replay or
+    stall a log.  ``start_at_end=False`` is useful for replay/tests.
     """
     log_dir = Path(log_dir)
     if not log_dir.is_dir():
         return
 
-    watched: dict[str, object] = {}
-    for name, _et in ZEK_LOG_TYPES.items():
-        for suffix in ("", ".log"):
-            p = log_dir / f"{name}{suffix}"
-            if p.is_file():
-                watched[str(p)] = p
+    candidates: list[Path] = [
+        log_dir / f"{name}{suffix}"
+        for name in ZEK_LOG_TYPES
+        for suffix in ("", ".log")
+    ]
+
+    # path -> (inode, byte offset)
+    watched: dict[Path, tuple[int, int]] = {}
 
     while True:
         produced = False
-        for key, path in list(watched.items()):
-            p = Path(key)
-            if not p.exists():
+        for p in candidates:
+            if not p.is_file():
                 continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+
+            if p not in watched:
+                watched[p] = (st.st_ino, st.st_size if start_at_end else 0)
+            inode, offset = watched[p]
+            if st.st_ino != inode or st.st_size < offset:
+                # Rotated or truncated: read the replacement from the start.
+                offset = 0
+
             fields = _parse_zeek_fields(p)
             if not fields:
                 continue
-            offset = watched[p] if isinstance(watched[p], int) else None
+
+            et = ZEK_LOG_TYPES.get(p.stem) or ZEK_LOG_TYPES.get(
+                p.name.split(".", 1)[0], "flow"
+            )
             with p.open(errors="replace") as f:
-                if offset is not None:
-                    f.seek(offset)
-                else:
-                    f.seek(0, 2)  # start at end on first sight
+                f.seek(offset)
                 for line in f:
                     if line.startswith("#"):
                         continue
                     row = line.rstrip("\n").split("\t")
                     if not row:
                         continue
-                    et = ZEK_LOG_TYPES.get(p.stem.rstrip(".log"), "flow")
                     data = {name: row[i] for name, i in fields.items() if i < len(row)}
-                    yield _envelope(et, "zeek", host, data)
-                watched[p] = f.tell()
+                    ev = _envelope(et, "zeek", host, _zeek_normalize(et, data))
+                    source_ts = _iso_from_epoch(data.get("ts"))
+                    if source_ts:
+                        ev["timestamp"] = source_ts
+                    yield ev
+                watched[p] = (st.st_ino, f.tell())
             produced = True
         if not produced:
             time.sleep(0.5)
@@ -233,6 +569,8 @@ def journald(host: str, include: str | None = None,
             data = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(data, dict):
+            continue
         if max_priority is not None:
             try:
                 priority = int(data.get("PRIORITY", 6))
@@ -249,30 +587,52 @@ def journald(host: str, include: str | None = None,
             continue
         if include and not re.search(include, haystack, re.I):
             continue
-        yield _envelope("journald", "journald", host, data)
+        data.setdefault("message", message)
+        data.setdefault("program", data.get("SYSLOG_IDENTIFIER")
+                        or data.get("_COMM") or data.get("UNIT"))
+        data.setdefault("pid", data.get("_PID"))
+        data.setdefault("hostname", data.get("_HOSTNAME"))
+        ev = _envelope("journald", "journald", host, data)
+        realtime = data.get("__REALTIME_TIMESTAMP")
+        if realtime:
+            try:
+                source_ts = _iso_from_epoch(int(realtime) / 1_000_000)
+            except (TypeError, ValueError):
+                source_ts = None
+            if source_ts:
+                ev["timestamp"] = source_ts
+        yield ev
 
 
-def auditd(path: str | Path, host: str) -> Iterator[dict]:
+def auditd(path: str | Path, host: str,
+           checkpoint: str | Path | None = None) -> Iterator[dict]:
     """Tail the Linux audit log."""
-    for line in follow(path):
+    for line in follow(path, checkpoint):
         line = line.rstrip("\n")
         if not line:
             continue
-        data = {"message": line}
-        # Best-effort: pull the audit record type (e.g. type=SYSCALL).
-        for tok in line.split():
-            if tok.startswith("type="):
-                data["type"] = tok[5:]
-                break
-        yield _envelope("auditd", "auditd", host, data)
+        data = _audit_data(line)
+        ev = _envelope("auditd", "auditd", host, data)
+        m = _AUDIT_TS_RE.search(line)
+        if m:
+            source_ts = _iso_from_epoch(m.group(1))
+            if source_ts:
+                ev["timestamp"] = source_ts
+        yield ev
 
 
-def nft(syslog_path: str | Path, host: str) -> Iterator[dict]:
-    """Tail syslog for kernel/nftables drop log lines."""
-    for line in follow(syslog_path):
-        if "nft" not in line.lower() and "NFT" not in line and "kernel" not in line.lower():
+def nft(syslog_path: str | Path, host: str,
+        checkpoint: str | Path | None = None) -> Iterator[dict]:
+    """Tail syslog for kernel/nftables/firewall drop log lines."""
+    markers = ("nft", "nftables", "iptables", "ufw", "firewall", " firewall")
+    for line in follow(syslog_path, checkpoint):
+        low = line.lower()
+        if not any(marker in low for marker in markers):
             continue
-        yield _envelope("nft", "nft", host, {"message": line.rstrip("\n")})
+        data = _firewall_data(line.rstrip("\n"))
+        ev = _envelope("nft", "nft", host, data)
+        ev["timestamp"] = _syslog_time(data.get("syslog_timestamp"), ev["timestamp"])
+        yield ev
 
 
 # --------------------------------------------------------------------------
@@ -307,40 +667,90 @@ def fim(paths: list[str], state_file: str | Path, host: str) -> list[dict]:
         except OSError:
             continue
 
+    def _fim_event(path: str, change: str) -> dict:
+        return _envelope("fim", "fim", host, {
+            "path": path,
+            "change": change,
+            "message": f"file {change}: {path}",
+            "file": {"path": path},
+        })
+
     events = []
     for path, digest in current.items():
         if path not in baseline:
-            events.append(_envelope("fim", "fim", host, {"path": path, "change": "added"}))
+            events.append(_fim_event(path, "added"))
         elif baseline[path] != digest:
-            events.append(_envelope("fim", "fim", host, {"path": path, "change": "modified"}))
+            events.append(_fim_event(path, "modified"))
     for path in baseline:
         if path not in current:
-            events.append(_envelope("fim", "fim", host, {"path": path, "change": "removed"}))
+            events.append(_fim_event(path, "removed"))
 
     state_file.parent.mkdir(parents=True, exist_ok=True)
-    state_file.write_text(json.dumps(current))
+    tmp = state_file.with_name(state_file.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(current, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, state_file)
+    os.chmod(state_file, 0o600)
     return events
+
+
+def _mode_candidates(value) -> list[int]:
+    """Interpret a configured file mode.
+
+    JSON cannot express an octal literal, so configs in the wild use both
+    ``600`` (meaning 0o600) and ``384`` (the decimal value of 0o600).
+    Accept both without guessing when the decimal value already matches.
+    """
+    if isinstance(value, str):
+        s = value.strip().lower()
+        try:
+            return [int(s, 8) if s.startswith(("0o", "0")) else int(s, 10)]
+        except ValueError:
+            return []
+    if not isinstance(value, int) or isinstance(value, bool):
+        return []
+    candidates = [value]
+    text = str(value)
+    if len(text) >= 3 and all(ch in "01234567" for ch in text):
+        candidates.append(int(text, 8))
+    return candidates
 
 
 def sca(checks: list[dict], host: str) -> list[dict]:
     """Security configuration assessment: verify file existence / mode.
 
     ``checks`` items look like ``{"path": "/etc/ssh/sshd_config", "mode": 600}``
-    (``mode`` is an octal integer; absent means "exists" only).
+    (``mode`` may be the octal digits as an int, the decimal mode, or a string
+    such as ``"0600"``; absent means "exists" only).
     """
     events = []
     for c in checks:
         p = Path(c.get("path", ""))
         if not p.exists():
-            events.append(_envelope("sca", "sca", host, {"path": str(p), "issue": "missing"}))
+            events.append(_envelope("sca", "sca", host, {
+                "path": str(p), "issue": "missing",
+                "message": f"missing: {p}",
+                "check": {"path": str(p), "issue": "missing"},
+                "file": {"path": str(p)},
+            }))
             continue
         if "mode" in c:
             actual = p.stat().st_mode & 0o777
-            if actual != c["mode"]:
+            candidates = _mode_candidates(c["mode"])
+            if not candidates or actual not in candidates:
+                expected = (" or ".join(oct(x) for x in candidates)
+                            if candidates else str(c["mode"]))
                 events.append(_envelope(
                     "sca", "sca", host,
                     {"path": str(p), "issue": "bad-mode",
-                     "expected": oct(c["mode"]), "actual": oct(actual)},
+                     "expected": expected, "actual": oct(actual),
+                     "message": f"bad mode: {p} is {oct(actual)}, expected {expected}",
+                     "check": {"path": str(p), "issue": "bad-mode",
+                               "expected": expected, "actual": oct(actual)},
+                     "file": {"path": str(p)}},
                 ))
     return events
 

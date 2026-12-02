@@ -93,11 +93,12 @@ def test_stream_factories_keep_their_own_path(monkeypatch):
     calls = []
     monkeypatch.setattr(
         agent.collectors, "suricata_stream",
-        lambda p, h: calls.append(("suricata", p)) or iter(()),
+        lambda p, h, checkpoint=None: calls.append(("suricata", p)) or iter(()),
     )
     monkeypatch.setattr(
         agent.collectors, "syslog_stream",
-        lambda p, h, include=None, exclude=None: calls.append(("rsyslog", p)) or iter(()),
+        lambda p, h, include=None, exclude=None, checkpoint=None:
+        calls.append(("rsyslog", p)) or iter(()),
     )
 
     streams = agent._build_streams(

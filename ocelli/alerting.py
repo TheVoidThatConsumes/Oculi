@@ -13,8 +13,53 @@ SOAR is a separate optional addon, not implied by alerting.
 from __future__ import annotations
 
 import json
+import os
+import queue
+import threading
 from pathlib import Path
 from urllib.request import Request, urlopen
+
+
+_webhook_queue: queue.Queue = queue.Queue(maxsize=1000)
+_webhook_started = False
+_webhook_lock = threading.Lock()
+
+
+def _webhook_worker() -> None:
+    while True:
+        url, alert, timeout = _webhook_queue.get()
+        try:
+            with urlopen(
+                Request(
+                    url,
+                    data=json.dumps(alert).encode(),
+                    headers={"Content-Type": "application/json"},
+                ),
+                timeout=timeout,
+            ):
+                pass
+        except Exception:
+            # Alerting is best-effort and must never block ingestion.
+            pass
+        finally:
+            _webhook_queue.task_done()
+
+
+def _enqueue_webhook(url: str, alert: dict, timeout: float) -> None:
+    global _webhook_started
+    if not _webhook_started:
+        with _webhook_lock:
+            if not _webhook_started:
+                threading.Thread(
+                    target=_webhook_worker, name="ocelli-alert-webhook", daemon=True
+                ).start()
+                _webhook_started = True
+    try:
+        _webhook_queue.put_nowait((url, alert, timeout))
+    except queue.Full:
+        # Local file output has already been written; under sustained overload
+        # dropping a webhook is preferable to blocking the ingest path.
+        pass
 
 
 def emit(alert: dict, cfg: dict, default_dir: Path | None = None) -> None:
@@ -28,6 +73,10 @@ def emit(alert: dict, cfg: dict, default_dir: Path | None = None) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a") as f:
                 f.write(json.dumps(alert) + "\n")
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
         except OSError:
             pass
 
@@ -35,7 +84,7 @@ def emit(alert: dict, cfg: dict, default_dir: Path | None = None) -> None:
         url = cfg.get("webhook_url")
         if url:
             try:
-                urlopen(Request(url, data=json.dumps(alert).encode(),
-                                headers={"Content-Type": "application/json"}), timeout=5)
-            except Exception:
-                pass  # alerting must never crash ingestion
+                timeout = float(cfg.get("webhook_timeout", 5))
+            except (TypeError, ValueError):
+                timeout = 5.0
+            _enqueue_webhook(str(url), alert, timeout)
