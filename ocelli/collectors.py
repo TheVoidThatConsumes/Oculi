@@ -844,8 +844,14 @@ def malware(paths: list[str], yara_rules: str | Path, host: str) -> list[dict]:
         except Exception:
             continue
         if matches:
+            rule_names = [m.rule for m in matches]
             events.append(_envelope(
                 "malware", "yara", host,
-                {"path": str(f), "rules": [m.rule for m in matches]},
+                {
+                    "path": str(f),
+                    "rules": rule_names,
+                    "message": "malware match: " + ", ".join(rule_names),
+                    "file": {"path": str(f)},
+                },
             ))
     return events

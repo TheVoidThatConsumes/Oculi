@@ -370,6 +370,9 @@ Continuous log collectors accept optional noise filters in `agent.json`:
 `journald_max_priority` (0 emerg … 7 debug). Without them, every syslog/journal
 line is shipped. A bad unit that logs bare strings can be excluded by unit name.
 
+The common-field mapping for every collector, including Wyrm producers, is in
+[`docs/NORMALIZATION.md`](docs/NORMALIZATION.md).
+
 
 ## Addons (most optional, all offline when pre-staged)
 
