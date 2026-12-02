@@ -1,10 +1,10 @@
 """User-level trust-store helpers for Ocelli's private CA.
 
-Ocelli generates a private CA.  Installing the CA is intentionally explicit:
-nothing is written into a browser or system trust store automatically.  This
-module makes the browser/NSS half reproducible and, importantly, replaces an
-older ``Ocelli Local CA`` entry instead of adding a second anchor with the same
-nickname (which causes Firefox ``SEC_ERROR_BAD_SIGNATURE`` after a rotation).
+Ocelli generates a private CA.  ``ocelli init``/``ocelli up`` install it for
+the current user automatically; ``--shared`` installs it for every user on a
+multi-user host.  This module keeps that reproducible and replaces older
+``Ocelli Local CA`` entries instead of adding a second anchor with the same
+name (which causes Firefox ``SEC_ERROR_BAD_SIGNATURE`` after a rotation).
 """
 from __future__ import annotations
 
@@ -55,6 +55,126 @@ def verify_pin(ca_path: str | Path, expected: str | None) -> str:
             f"{format_fingerprint(actual)}"
         )
     return actual
+
+
+def is_admin() -> bool:
+    """True when running with OS administrator/root privileges."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
+    return getattr(os, "geteuid", lambda: 1)() == 0
+
+
+def _copy_ca(ca_path: str | Path, dest: Path) -> Path:
+    cert = load_ca(ca_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    with os.fdopen(fd, "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.PEM))
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(dest, 0o644)
+    return dest
+
+
+def firefox_profile_dirs() -> list[Path]:
+    """Firefox profile directories on Linux, macOS, and Windows."""
+    home = Path.home()
+    roots = []
+    if sys.platform == "darwin":
+        roots.append(home / "Library" / "Application Support" / "Firefox"
+                     / "Profiles")
+    elif os.name == "nt":
+        for env in ("APPDATA", "LOCALAPPDATA"):
+            base = os.environ.get(env)
+            if base:
+                roots.append(Path(base) / "Mozilla" / "Firefox" / "Profiles")
+    else:
+        roots.extend([
+            home / ".mozilla" / "firefox",
+            home / "snap" / "firefox" / "common" / ".mozilla" / "firefox",
+            home / ".var" / "app" / "org.mozilla.firefox" / ".mozilla" / "firefox",
+        ])
+    profiles = []
+    for root in roots:
+        if root.is_dir():
+            profiles.extend(p for p in root.iterdir()
+                            if p.is_dir() and (p / "prefs.js").exists())
+    return sorted(set(profiles))
+
+
+def enable_firefox_enterprise_roots() -> list[Path]:
+    """Make Firefox read the OS trust store for this user.
+
+    Firefox on Windows/macOS supports enterprise roots; Linux uses NSS and is
+    handled by certutil instead.  ``user.js`` is idempotent and per-profile.
+    """
+    if sys.platform != "darwin" and os.name != "nt":
+        return []
+    line = 'user_pref("security.enterprise_roots.enabled", true);\n'
+    updated = []
+    for profile in firefox_profile_dirs():
+        user_js = profile / "user.js"
+        try:
+            old = user_js.read_text(errors="replace") if user_js.exists() else ""
+            if "security.enterprise_roots.enabled" not in old:
+                user_js.write_text(old + line, encoding="utf-8")
+                os.chmod(user_js, 0o644)
+            updated.append(user_js)
+        except OSError:
+            continue
+    return updated
+
+
+def trust_windows_user(ca_path: str | Path) -> list[tuple[str, str]]:
+    """Trust the CA in the Windows CurrentUser Root store (Chrome/Edge/IE)."""
+    exe = shutil.which("certutil") or "certutil"
+    label = "Windows CurrentUser Root"
+    # Remove old Ocelli roots by display name; ignore "not found".
+    _run([exe, "-user", "-delstore", "Root", "Ocelli Local CA"])
+    result = _run([exe, "-user", "-addstore", "Root", str(Path(ca_path))])
+    if result.returncode != 0:
+        raise RuntimeError(
+            "could not add CA to Windows CurrentUser Root: "
+            f"{(result.stderr or result.stdout).strip()}"
+        )
+    fp = fingerprint(load_ca(ca_path))
+    updated = [(label, fp)]
+    for path in enable_firefox_enterprise_roots():
+        updated.append((f"Firefox profile {path.parent}", fp))
+    return updated
+
+
+def trust_macos_user(ca_path: str | Path) -> list[tuple[str, str]]:
+    """Trust the CA in the macOS login keychain (Safari/Chrome/Edge)."""
+    security = shutil.which("security") or "/usr/bin/security"
+    keychain = Path.home() / "Library" / "Keychains" / "login.keychain-db"
+    _run([security, "delete-certificate", "-c", "Ocelli Local CA",
+          str(keychain)])
+    result = _run([security, "add-trusted-cert", "-r", "trustRoot",
+                   "-k", str(keychain), str(Path(ca_path))])
+    if result.returncode != 0:
+        raise RuntimeError(
+            "could not add CA to the macOS login keychain: "
+            f"{(result.stderr or result.stdout).strip()}"
+        )
+    fp = fingerprint(load_ca(ca_path))
+    updated = [("macOS login keychain", fp)]
+    for path in enable_firefox_enterprise_roots():
+        updated.append((f"Firefox profile {path.parent}", fp))
+    return updated
+
+
+def trust_user(ca_path: str | Path) -> list[tuple]:
+    """Install the CA for the current user on the current platform."""
+    if os.name == "nt":
+        return trust_windows_user(ca_path)
+    if sys.platform == "darwin":
+        return trust_macos_user(ca_path)
+    return trust_nss(ca_path)
 
 
 def nss_dirs() -> list[Path]:
@@ -198,8 +318,24 @@ def _write_json(path: Path, data: dict) -> None:
     os.chmod(path, 0o644)
 
 
+def check_user_trust(ca_path: str | Path) -> bool:
+    """Best-effort check that the current user's OS store has the Ocelli CA."""
+    if os.name == "nt":
+        exe = shutil.which("certutil") or "certutil"
+        out = _run([exe, "-user", "-store", "Root"])
+        return out.returncode == 0 and "Ocelli Local CA" in out.stdout
+    if sys.platform == "darwin":
+        security = shutil.which("security") or "/usr/bin/security"
+        keychain = Path.home() / "Library" / "Keychains" / "login.keychain-db"
+        out = _run([security, "find-certificate", "-a", "-c",
+                    "Ocelli Local CA", str(keychain)])
+        return out.returncode == 0
+    return False
+
+
 def install_firefox_policy(ca_path: str | Path,
-                           policy_path: str | Path) -> str:
+                           policy_path: str | Path,
+                           enterprise_roots: bool = False) -> str:
     """Merge ``Certificates.Install`` into a Firefox policies.json."""
     policy = Path(policy_path)
     data = {}
@@ -220,6 +356,8 @@ def install_firefox_policy(ca_path: str | Path,
     target = str(Path(ca_path).resolve())
     if target not in install:
         install.append(target)
+    if enterprise_roots:
+        certs["ImportEnterpriseRoots"] = True
     _write_json(policy, data)
     return target
 
@@ -251,25 +389,15 @@ def install_chrome_policy(ca_path: str | Path,
     return encoded
 
 
-def install_system(ca_path: str | Path,
-                   root: str | Path = "/",
-                   update_store: bool = True) -> list[str]:
+def _install_linux_system(ca_path: str | Path,
+                          root: str | Path = "/",
+                          update_store: bool = True) -> list[str]:
     """Install the CA and browser policies for every local user.
 
     Must run as root.  This is the shared/multi-user path: Firefox gets a
     profile policy, Chrome/Chromium get a managed CACertificates policy, and
     CLI clients get the system CA bundle.
     """
-    if not sys.platform.startswith("linux"):
-        raise RuntimeError(
-            "system CA/browser policy deployment is currently Linux-only; "
-            "use per-user trust or import the CA through the OS/browser policy"
-        )
-    if os.geteuid() != 0:
-        raise PermissionError(
-            "system-wide trust requires root; run `sudo ocelli tls trust "
-            "--system --config ...`"
-        )
     root = Path(root)
     cert = load_ca(ca_path)
     ca_dest = root / "usr/local/share/ca-certificates/ocelli.crt"
@@ -331,3 +459,60 @@ def install_system(ca_path: str | Path,
         install_chrome_policy(ca_dest, path)
         updated.append(str(path))
     return updated
+
+
+def _install_macos_system(ca_path: str | Path) -> list[str]:
+    security = shutil.which("security") or "/usr/bin/security"
+    ca_dest = Path("/Library/Application Support/Ocelli/ca.crt")
+    _copy_ca(ca_path, ca_dest)
+    result = _run([security, "add-trusted-cert", "-d", "-r", "trustRoot",
+                   "-k", "/Library/Keychains/System.keychain",
+                   str(ca_dest)])
+    if result.returncode != 0:
+        raise RuntimeError(
+            "could not add CA to the macOS System keychain: "
+            f"{(result.stderr or result.stdout).strip()}"
+        )
+    updated = [str(ca_dest), "macOS System keychain"]
+    ff = Path("/Applications/Firefox.app/Contents/Resources/distribution/policies.json")
+    if ff.parent.parent.exists():
+        install_firefox_policy(ca_dest, ff, enterprise_roots=True)
+        updated.append(str(ff))
+    return updated
+
+
+def _install_windows_system(ca_path: str | Path) -> list[str]:
+    exe = shutil.which("certutil") or "certutil"
+    ca_dest = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Ocelli" / "ca.crt"
+    _copy_ca(ca_path, ca_dest)
+    _run([exe, "-delstore", "Root", "Ocelli Local CA"])
+    result = _run([exe, "-addstore", "Root", str(ca_dest)])
+    if result.returncode != 0:
+        raise RuntimeError(
+            "could not add CA to the Windows LocalMachine Root store: "
+            f"{(result.stderr or result.stdout).strip()}"
+        )
+    updated = [str(ca_dest), "Windows LocalMachine Root"]
+    program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    ff = program_files / "Mozilla Firefox" / "distribution" / "policies.json"
+    if (program_files / "Mozilla Firefox").exists():
+        install_firefox_policy(ca_dest, ff, enterprise_roots=True)
+        updated.append(str(ff))
+    return updated
+
+
+def install_system(ca_path: str | Path,
+                   root: str | Path = "/",
+                   update_store: bool = True) -> list[str]:
+    """Install CA and browser policy for every user on this OS."""
+    if not is_admin():
+        raise PermissionError(
+            "system-wide trust requires administrator/root privileges"
+        )
+    if sys.platform.startswith("linux"):
+        return _install_linux_system(ca_path, root, update_store)
+    if sys.platform == "darwin":
+        return _install_macos_system(ca_path)
+    if os.name == "nt":
+        return _install_windows_system(ca_path)
+    raise RuntimeError(f"unsupported platform: {sys.platform}")

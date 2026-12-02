@@ -504,10 +504,11 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None,
     ``shared`` configures a multi-user host: the dashboard is TLS-only and the
     CA is deployed into system/browser policies, which requires root.
     """
-    if (shared or system_trust) and getattr(os, "geteuid", lambda: 1)() != 0:
+    from . import trust as trust_mod
+    if (shared or system_trust) and not trust_mod.is_admin():
         raise RuntimeError(
-            "shared/system trust installation requires root; run with sudo, "
-            "or use a single-user install and SSH tunneling"
+            "shared/system trust installation requires administrator/root "
+            "privileges"
         )
     if shared:
         system_trust = True
@@ -582,7 +583,6 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None,
     config.dump(out, final_cfg)
 
     if role == "server" and deploy_trust:
-        from . import trust as trust_mod
         try:
             if system_trust:
                 installed = trust_mod.install_system(ca_path)
@@ -590,7 +590,7 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None,
                 for item in installed:
                     print(f"  {item}", file=sys.stderr)
             else:
-                stores = trust_mod.trust_nss(ca_path)
+                stores = trust_mod.trust_user(ca_path)
                 if not stores:
                     raise RuntimeError(
                         "no user NSS browser store found; install the CA "

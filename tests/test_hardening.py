@@ -756,6 +756,45 @@ def test_explicit_rotation_replaces_ca_and_backs_up_public_certs(tmp_path: Path)
     verify_pin(cfg_dir / "ca.crt", result["new_ca_sha256"])
 
 
+def test_platform_user_trust_commands(tmp_path: Path, monkeypatch):
+    from ocelli import trust
+
+    cfg_dir = tmp_path / "cfg"
+    init.init("server", config_dir=cfg_dir, out=tmp_path / "server.json")
+    ca = cfg_dir / "ca.crt"
+    calls = []
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(trust.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(trust, "_run",
+                        lambda args: calls.append(args) or Result())
+
+    trust.trust_windows_user(ca)
+    assert any("-user" in c and "-addstore" in c for c in calls)
+
+    calls.clear()
+    trust.trust_macos_user(ca)
+    assert any("add-trusted-cert" in c for c in calls)
+
+
+def test_firefox_enterprise_roots_is_idempotent(tmp_path: Path, monkeypatch):
+    from ocelli import trust
+
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    (profile / "prefs.js").write_text("")
+    monkeypatch.setattr(trust.sys, "platform", "darwin")
+    monkeypatch.setattr(trust, "firefox_profile_dirs", lambda: [profile])
+    trust.enable_firefox_enterprise_roots()
+    trust.enable_firefox_enterprise_roots()
+    text = (profile / "user.js").read_text()
+    assert text.count("security.enterprise_roots.enabled") == 1
+
+
 def test_system_trust_layout_is_complete(tmp_path: Path, monkeypatch):
     from ocelli import trust
 

@@ -200,14 +200,15 @@ refused instead of silently creating a new CA.
 Browser-trust prerequisites:
 
 - **Linux:** `certutil` from `libnss3-tools` (Debian/Ubuntu), `nss-tools`
-  (Fedora/RHEL), or `nss` (Arch). `--shared` system policy deployment is
-  Linux-only.
-- **macOS:** `certutil` from `brew install nss` for per-user Firefox/NSS
-  trust. System-wide Firefox/Chrome policy deployment is not implemented yet.
-- **Windows:** automated NSS trust is not implemented; Ocelli fails closed
-  rather than serving a browser UI with an untrusted certificate. Use an
-  explicit system/browser policy import or an SSH tunnel until the native
-  deployment path lands.
+  (Fedora/RHEL), or `nss` (Arch). `--shared` installs system CA and
+  Firefox/Chrome policies.
+- **macOS:** per-user trust uses the login Keychain for Safari/Chrome/Edge and
+  Firefox enterprise roots. `--shared` uses the System Keychain plus a Firefox
+  policy. No certutil is required for the native path.
+- **Windows:** per-user trust uses `certutil -user -addstore Root` for
+  Chrome/Edge and Firefox enterprise roots. `--shared` uses the LocalMachine
+  Root store plus a Firefox policy. The built-in `certutil` is used; no NSS
+  tools are required.
 
 
 Repair only — missing/stale trust or a headless install:

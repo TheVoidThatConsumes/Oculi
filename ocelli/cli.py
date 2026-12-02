@@ -435,10 +435,16 @@ def _cmd_doctor(args) -> int:
                     print(f"web tls: FAILED — {exc}")
                     failed = True
                 import shutil as _shutil
-                if os.name == "nt" or sys.platform not in ("linux", "darwin"):
-                    print("tls trust: FAILED — automated browser trust is not "
-                          "available on this platform")
-                    failed = True
+                if os.name == "nt" or sys.platform == "darwin":
+                    from . import trust as _trust
+                    try:
+                        if _trust.check_user_trust(ca):
+                            print("tls trust: ok (platform store)")
+                        else:
+                            print("tls trust: WARNING — CA not found in the "
+                                  "current user's OS store")
+                    except Exception as exc:
+                        print(f"tls trust: WARNING — {exc}")
                 elif not _shutil.which("certutil"):
                     print("tls trust: WARNING — certutil missing; install "
                           "libnss3-tools / nss-tools / brew nss")
@@ -541,7 +547,7 @@ def _cmd_tls(args) -> int:
             if getattr(args, "system", False):
                 updated = [(Path(p), fp) for p in trust_mod.install_system(ca_path)]
             else:
-                updated = trust_mod.trust_nss(ca_path)
+                updated = trust_mod.trust_user(ca_path)
         except Exception as exc:
             print(f"trust: {exc}", file=sys.stderr)
             return 1
