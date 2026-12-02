@@ -362,8 +362,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._serve_static(path[len("/static/"):])
             return
         if path == "/health":
-            self._json(200, {"status": "ok", "counts": self.storage.counts(),
-                             "auth_enforced": self.auth.enforced})
+            # Liveness only. Counts and auth state can identify a SIEM without
+            # authentication, so they stay behind /api/status.
+            self._json(200, {"status": "ok"})
             return
         if path == "/auth/me":
             if not self.auth.enforced:
@@ -490,6 +491,11 @@ class _Handler(BaseHTTPRequestHandler):
         if self.agent_only and path != "/ingest":
             self._json(404, {"error": "not found"})
             return
+        if path == "/ingest":
+            ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
+                self._json(415, {"error": "ingest requires Content-Type: application/json"})
+                return
         if not self.tls and path == "/ingest":
             self._json(426, {"error": "event ingest requires the TLS listener"})
             return
@@ -1091,10 +1097,6 @@ def run(config_path: str) -> None:
     if http_listen is False or not web_cfg.get("enabled", True):
         http_listen = ""
     http_listen = str(http_listen or "").strip()
-    legacy_listen = cfg.get("legacy_listen", "")
-    if legacy_listen is False:
-        legacy_listen = ""
-    legacy_listen = str(legacy_listen or "").strip()
 
     auth_cfg = cfg.get("auth", {})
     try:
@@ -1109,16 +1111,26 @@ def run(config_path: str) -> None:
     if auth.startup_error:
         raise SystemExit(f"ocelli: refusing to start with unsafe auth state: {auth.startup_error}")
     bind_host = host.strip("[]")
-    if bind_host not in ("127.0.0.1", "::1", "localhost") and not auth.enforced:
+    loopback = bind_host in ("127.0.0.1", "::1", "localhost")
+    if not loopback and not auth.enforced:
         raise SystemExit(
             "ocelli: refusing a non-loopback bind without authentication; "
             "add a user (`ocelli user add`) or set auth.require_auth=true"
         )
-    if (bind_host not in ("127.0.0.1", "::1", "localhost")
-            and not ((cfg.get("tls") or {}).get("cert")
-                     and (cfg.get("tls") or {}).get("key"))):
-        print("ocelli: WARNING: non-loopback bind without TLS; "
-              "credentials and events travel in plaintext")
+    if not loopback:
+        tls_now = cfg.get("tls") or {}
+        if not (tls_now.get("cert") and tls_now.get("key")):
+            if not (cfg.get("server") or {}).get("allow_insecure_remote", False):
+                raise SystemExit(
+                    "ocelli: refusing a non-loopback bind without TLS; "
+                    "set tls.cert/tls.key, or explicitly set "
+                    "server.allow_insecure_remote=true behind a TLS proxy"
+                )
+            print("ocelli: WARNING: non-loopback HTTP allowed by explicit "
+                  "server.allow_insecure_remote; terminate TLS in front")
+    if not auth.enforced:
+        print("ocelli: WARNING: authentication is not enforced; create a "
+              "user before exposing this server")
 
     corr_cfg = cfg.get("correlation", {}) or {}
     bundled_sigma = Path(__file__).parent / "rules" / "sigma"
@@ -1238,6 +1250,8 @@ def run(config_path: str) -> None:
     tls_ctx = None
     if has_tls:
         tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls_ctx.options |= ssl.OP_NO_COMPRESSION
         tls_ctx.load_cert_chain(tls["cert"], tls["key"])
         if tls.get("client_auth") and tls.get("ca"):
             tls_ctx.load_verify_locations(tls["ca"])
@@ -1264,36 +1278,12 @@ def run(config_path: str) -> None:
                                       agent_only=False)
         http_server = ThreadingHTTPServer((http_host, http_port), http_handler)
 
-    legacy_server = None
-    if has_tls and legacy_listen:
-        legacy_host, legacy_port = _split_listen(legacy_listen, 8443)
-        used = {(host, port)}
-        if http_server:
-            used.add((http_host, http_port))
-        if (legacy_host, legacy_port) in used:
-            raise SystemExit(
-                "ocelli: legacy_listen must differ from listen/http_listen"
-            )
-        legacy_handler = _clone_handler(handler, tls_enabled=True,
-                                        agent_only=True)
-        legacy_server = ThreadingHTTPServer(
-            (legacy_host, legacy_port), legacy_handler
-        )
-        legacy_server.socket = tls_ctx.wrap_socket(
-            legacy_server.socket, server_side=True
-        )
-
     stop = threading.Event()
     t = threading.Thread(target=_retention_loop, args=(storage, stop), daemon=True)
     t.start()
     if http_server:
         threading.Thread(
             target=http_server.serve_forever, name="ocelli-local-web", daemon=True
-        ).start()
-    if legacy_server:
-        threading.Thread(
-            target=legacy_server.serve_forever, name="ocelli-legacy-tls",
-            daemon=True,
         ).start()
 
     print(f"ocelli server listening on "
@@ -1304,9 +1294,6 @@ def run(config_path: str) -> None:
                                                 "localhost") else http_host)
         print(f"  local Web: http://{web_name}:{http_port} (loopback HTTP, "
               f"no certificate warning)")
-    if legacy_server:
-        print(f"  legacy agent listener: https://{legacy_listen} "
-              f"(temporary; remove after clients migrate)")
     print(f"  web: {WEB_DIR}")
     print(f"  auth enforced: {auth.enforced}; corr rules: {len(correlator.rules)}; sigma: {len(sigma_rules)}; "
           f"retention_days: {storage.retention_days}; geoip: {bool(geoip_db)}")
@@ -1319,8 +1306,5 @@ def run(config_path: str) -> None:
         if http_server:
             http_server.shutdown()
             http_server.server_close()
-        if legacy_server:
-            legacy_server.shutdown()
-            legacy_server.server_close()
         server.server_close()
         storage.close()

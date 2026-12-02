@@ -72,8 +72,9 @@ def login(base: str, username: str) -> str:
 def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     base = http_server
 
-    status, _, headers = request(base, "/health")
+    status, body, headers = request(base, "/health")
     assert status == 200
+    assert "counts" not in json.loads(body)
     assert headers.get("X-Content-Type-Options") == "nosniff"
     assert headers.get("Cache-Control") == "no-store"
     # HSTS is off by default because it would poison the loopback HTTP port.
@@ -132,6 +133,8 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
         "id": "same-id",
         "data": {"src_ip": "1.2.3.4"},
     }
+    assert request(base, "/ingest", "POST", event, admin,
+                   extra={"Content-Type": "text/plain"})[0] == 415
     status, body, _ = request(base, "/ingest", "POST", event, admin)
     assert status == 200 and json.loads(body)["accepted"] == 1
     status, body, _ = request(base, "/ingest", "POST", event, admin)

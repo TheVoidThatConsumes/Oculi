@@ -226,6 +226,23 @@ exception; verify the fingerprint and replace the stale trust entry.
   deliberate cross-origin deployment must set `server.cors` to an exact list
   of origins; wildcard CORS is refused.
 
+Listener guardrails:
+
+- **7777 (dashboard HTTP)** — must bind loopback; validates `Host`,
+  `Origin`, and `Sec-Fetch-Site`; uses HttpOnly + SameSite=Strict cookies;
+  rejects `/ingest`; sets CSP/frame/referrer/no-sniff headers; rate-limits
+  requests and logins; never emits HSTS. Remote access is via SSH tunnel, not
+  a public HTTP bind.
+- **6969 (agent HTTPS)** — TLS 1.2+; serves only `/ingest`, `/health`, and
+  `/auth/me`; requires `Content-Type: application/json` for ingest; requires
+  an ingest-capable bearer token; optionally requires mTLS with
+  `tls.client_auth: true`; no dashboard, static assets, or analyst APIs. A
+  non-loopback bind requires TLS and authentication unless
+  `server.allow_insecure_remote` is explicitly set for a TLS-terminating
+  proxy.
+- Both listeners share the request/ingest rate limits, body cap, schema and
+  per-source contract validation, audit logging, and stable-ID dedupe.
+
 
 ### GeoIP (optional, offline after fetch)
 
