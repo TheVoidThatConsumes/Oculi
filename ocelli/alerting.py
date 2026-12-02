@@ -71,7 +71,16 @@ def emit(alert: dict, cfg: dict, default_dir: Path | None = None) -> None:
         path = Path(cfg.get("file", (default_dir or Path("/var/lib/ocelli")) / "alerts.jsonl"))
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a") as f:
+            try:
+                max_bytes = int(cfg.get("max_bytes", 64 * 1024 * 1024))
+            except (TypeError, ValueError):
+                max_bytes = 64 * 1024 * 1024
+            if max_bytes > 0 and path.exists() and path.stat().st_size >= max_bytes:
+                os.replace(path, path.with_name(path.name + ".1"))
+            # Create 0600 before writing so a permissive umask cannot expose
+            # generated alerts even for an instant.
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(json.dumps(alert) + "\n")
             try:
                 os.chmod(path, 0o600)

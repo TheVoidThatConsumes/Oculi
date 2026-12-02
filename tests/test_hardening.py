@@ -525,6 +525,21 @@ def test_zeek_normalizes_dns_for_network_views(tmp_path: Path):
     assert ev["data"]["dns"]["query"] == "example.com"
 
 
+# ---- alert file permissions / rotation ----
+
+def test_alert_file_is_private_and_rotates(tmp_path: Path):
+    from ocelli import alerting
+
+    path = tmp_path / "alerts.jsonl"
+    cfg = {"enabled": True, "outputs": ["file"], "file": str(path),
+           "max_bytes": 1}
+    alerting.emit({"event_type": "alert", "host": "h"}, cfg, tmp_path)
+    assert path.exists()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    alerting.emit({"event_type": "alert", "host": "h"}, cfg, tmp_path)
+    assert (tmp_path / "alerts.jsonl.1").exists()
+
+
 # ---- backup / retention ----
 
 def test_storage_backup_is_consistent_and_verifiable(tmp_path: Path):
