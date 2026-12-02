@@ -34,13 +34,19 @@ def _cmd_up(args) -> int:
     collectors) together with the server.
     """
     import json
+    import os
     import subprocess
     import time
     from pathlib import Path
+    from . import config as config_mod
     from . import init as _init
 
     cfg_dir = Path(args.config_dir) if args.config_dir else _init.default_config_dir()
     cfg_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(cfg_dir, 0o700)
+    except OSError:
+        pass
 
     server_cfg = Path(args.server_config) if args.server_config else Path.cwd() / "server.json"
     agent_cfg = Path(args.agent_config) if args.agent_config else Path.cwd() / "agent.json"
@@ -57,12 +63,12 @@ def _cmd_up(args) -> int:
     a["server_url"] = f"{scheme}://127.0.0.1:8443"
     if args.no_tls:
         a["tls"] = {}
-    agent_cfg.write_text(json.dumps(a, indent=2))
+    config_mod.dump(agent_cfg, a)
 
     if args.no_tls:
         s = json.loads(server_cfg.read_text())
         s["tls"] = {}
-        server_cfg.write_text(json.dumps(s, indent=2))
+        config_mod.dump(server_cfg, s)
 
     prefix = [sys.executable, "-m", "ocelli.cli"]
     server_proc = subprocess.Popen(prefix + ["server", "--config", str(server_cfg)])
