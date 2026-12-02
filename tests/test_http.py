@@ -120,3 +120,18 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert status == 200 and json.loads(body)["accepted"] == 1
     status, body, _ = request(base, "/ingest", "POST", event, admin)
     assert status == 200 and json.loads(body)["duplicates"] == 1
+
+    batch = [
+        {**event, "id": "batch-1"},
+        {**event, "id": "batch-2"},
+        {**event, "id": "batch-1"},
+        {**event, "id": ""},
+    ]
+    # Empty-string ids are allowed (no dedupe); a missing host is not.
+    del batch[3]["host"]
+    status, body, _ = request(base, "/ingest", "POST", batch, admin)
+    result = json.loads(body)
+    assert status == 200
+    assert result["accepted"] == 2
+    assert result["duplicates"] == 1
+    assert result["rejected"]
