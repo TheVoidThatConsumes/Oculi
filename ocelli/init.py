@@ -55,6 +55,9 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
             "cert": str(config_dir / "server.crt"),
             "key": str(config_dir / "server.key"),
             "ca_sha256": "",
+            # Do not enable HSTS while local Web uses loopback HTTP: HSTS is
+            # host-scoped and ignores ports, so it would force 8444 to HTTPS.
+            "hsts": False,
             "client_auth": False,
         },
         "storage": {

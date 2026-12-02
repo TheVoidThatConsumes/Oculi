@@ -167,8 +167,13 @@ event ingest; those are the DNS-rebinding and CSRF controls recommended for
 localhost services (https://github.blog/security/application-security/localhost-dangers-cors-and-dns-rebinding/).
 
 The agent/API listener is TLS by default (`ca.crt` / `server.crt` /
-`server.key`). If you expose the Web UI remotely, or use a browser against the
-TLS listener, trust **the current CA**:
+`server.key`). HSTS is **off** by default: it is host-scoped and ignores ports,
+so enabling it while the local Web is HTTP on the same host would force the
+Web port to HTTPS. `tls.hsts` is opt-in for a TLS-only remote deployment and is
+rejected when `http_listen` is active.
+
+If you expose the Web UI remotely, or use a browser against the TLS listener,
+trust **the current CA**:
 
 ```bash
 ocelli tls fingerprint --config server.json

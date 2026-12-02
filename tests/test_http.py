@@ -76,6 +76,8 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert status == 200
     assert headers.get("X-Content-Type-Options") == "nosniff"
     assert headers.get("Cache-Control") == "no-store"
+    # HSTS is off by default because it would poison the loopback HTTP port.
+    assert headers.get("Strict-Transport-Security") is None
 
     # CORS is an exact allowlist, not a wildcard.
     status, _, headers = request(base, "/health", origin="http://allowed.example")

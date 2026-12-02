@@ -131,6 +131,7 @@ class _Handler(BaseHTTPRequestHandler):
     mitre_map: list | None = None
     tls: bool = False
     health_stale_after: int = 900
+    hsts: bool = False
     started_at: float = 0.0
     ingest_stats: dict = {"accepted": 0, "rejected": 0, "alerts_generated": 0,
                           "last_reject": None, "last_reject_at": None}
@@ -161,7 +162,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         if html:
             self.send_header("Content-Security-Policy", self._CSP)
-        if self.tls:
+        # HSTS is host-scoped and ignores ports. Enabling it on the HTTPS
+        # listener while the local Web is HTTP on the same host would force
+        # http://host:8444 to https://host:8444 and break the UI. Off by
+        # default; opt in only for a TLS-only remote deployment.
+        if self.tls and self.hsts:
             self.send_header("Strict-Transport-Security", "max-age=31536000")
 
     def _body_ok(self) -> bool:
@@ -1012,7 +1017,7 @@ def _clone_handler(source, tls_enabled: bool,
         "storage", "auth", "correlator", "geoip_db", "cors",
         "alerting_cfg", "alerting_dir", "sigma_rules", "case_window_seconds",
         "request_limiter", "ingest_limiter", "health_stale_after", "mitre_map",
-        "started_at", "ingest_stats", "recent_rejects", "login_limiter",
+        "started_at", "ingest_stats", "recent_rejects", "login_limiter", "hsts",
     ):
         if hasattr(source, name):
             setattr(Handler, name, getattr(source, name))
@@ -1203,6 +1208,13 @@ def run(config_path: str) -> None:
             )
     tls = cfg.get("tls", {})
     has_tls = bool(tls.get("cert") and tls.get("key"))
+    handler.hsts = bool(tls.get("hsts", False))
+    if http_listen and handler.hsts:
+        raise SystemExit(
+            "ocelli: tls.hsts cannot be enabled while http_listen is active "
+            "on the same host; HSTS is host-scoped and would force the local "
+            "HTTP Web port to HTTPS"
+        )
     handler.tls = has_tls
     server = ThreadingHTTPServer((host, port), handler)
 
