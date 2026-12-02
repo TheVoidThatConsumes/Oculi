@@ -48,7 +48,7 @@ function query() {
 }
 
 async function load() {
-  if (s().view === 'cases') { try { store.set({ cases: await api.cases() }); } catch (e) { store.set({ error: e.message }); } return; }
+  if (s().view === 'cases') { try { store.set({ cases: await api.cases(s().caseWindow) }); } catch (e) { store.set({ error: e.message }); } return; }
   if (s().view === 'hunting') { await loadHunting(); return; }
   if (s().view === 'mitre') {
     try { store.set({ mitre: await api.mitre(), error: null }); }
@@ -702,6 +702,12 @@ async function boot() {
   applyHash();
   $('#search').addEventListener('input', debounce((e) => { store.set({ q: e.target.value.trim(), page: 0 }); load(); }, 300));
   $('#range').addEventListener('change', (e) => { store.set({ range: e.target.value, page: 0 }); load(); });
+  document.addEventListener('change', (e) => {
+    if (e.target && e.target.id === 'caseWindow') {
+      store.set({ caseWindow: parseInt(e.target.value, 10) || 0 });
+      load();
+    }
+  });
   $('#loadBtn').addEventListener('click', () => $('#file').click());
   $('#file').addEventListener('change', onFile);
   $('#exportBtn').addEventListener('click', exportCsv);

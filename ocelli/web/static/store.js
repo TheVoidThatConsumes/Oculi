@@ -24,6 +24,7 @@ export const state = {
   mitre: null,
   status: null,
   audit: [],
+  caseWindow: 86400,
   siemAvailable: true,
   live: null,
   error: null,

@@ -64,9 +64,11 @@ export async function counts() {
   catch (_) { return {}; }
 }
 
-export async function cases() {
-  try { const r = await req('/api/cases'); return r.ok ? (await r.json()).cases : []; }
-  catch (_) { return []; }
+export async function cases(windowSeconds = 86400) {
+  try {
+    const r = await req('/api/cases?window_seconds=' + encodeURIComponent(windowSeconds));
+    return r.ok ? (await r.json()).cases : [];
+  } catch (_) { return []; }
 }
 
 export async function reports() {
