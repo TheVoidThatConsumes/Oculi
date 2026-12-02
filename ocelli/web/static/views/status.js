@@ -70,7 +70,7 @@ export function renderStatus(state) {
     </div>
     <div class="panel"><h3>Recent ingest rejects</h3>
       ${(ingest.recent_rejects || []).length ? `<table><thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Error</th></tr></thead><tbody>${(ingest.recent_rejects || []).slice().reverse().map((r) => `<tr><td class="dim">${C.esc(ago(r.time))}</td><td>${C.esc(r.event_type || '')}</td><td class="dim">${C.esc(r.source || '')}</td><td class="dim">${C.esc(r.error || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No rejected events since this server started.</div>'}
-      <div class="mnote">Validation failures are kept in memory (last 100) and reset on restart.</div>
+      <div class="mnote">Validation failures are persisted (last 500) and the newest 100 are shown.</div>
     </div>
     <div class="panel"><h3>Audit trail</h3>
       ${audit.length ? `<table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody>${audit.map((a) => `<tr><td class="dim">${C.esc(a.ts || '')}</td><td>${C.esc(a.actor || '')}</td><td>${C.esc(a.action || '')}</td><td class="dim">${C.esc(a.target || '')}</td><td class="dim mono" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${C.esc(a.detail || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No audit entries visible (admin role required).</div>'}
