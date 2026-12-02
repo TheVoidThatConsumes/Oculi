@@ -778,12 +778,19 @@ async function boot() {
     e.preventDefault();
     const err = document.getElementById('loginErr');
     if (err) err.textContent = '';
-    const ok = await api.login(
+    const res = await api.login(
       document.getElementById('loginUser').value.trim(),
       document.getElementById('loginPass').value,
+      (document.getElementById('loginOtp').value || '').trim(),
     );
-    if (ok) { location.reload(); return; }
-    if (err) err.textContent = 'Invalid username or password';
+    if (res.ok) { location.reload(); return; }
+    if (res.error === 'mfa_required') {
+      if (err) err.textContent = 'Enter your authenticator or recovery code';
+      const otp = document.getElementById('loginOtp');
+      if (otp) otp.focus();
+      return;
+    }
+    if (err) err.textContent = 'Invalid username, password, or code';
   });
   const avatar = document.getElementById('avatar');
   const umenu = document.getElementById('userMenu');

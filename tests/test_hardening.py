@@ -131,6 +131,57 @@ def test_wyrm_contract_requires_id_and_shape():
         validate_event_contract(bad)
 
 
+def test_totp_vectors_and_recovery_matching():
+    from ocelli import mfa
+
+    secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    assert mfa.code_at(secret, 59) == "287082"
+    assert mfa.verify(secret, "287082", at=59) == 1
+    assert mfa.verify(secret, "287082", at=90) is None
+    assert mfa.verify("", "287082", at=59) is None
+    uri = mfa.provisioning_uri("alice", secret)
+    assert uri.startswith("otpauth://totp/Ocelli%3Aalice?") and secret in uri
+    codes = mfa.new_recovery_codes(3)
+    hashes = [mfa.hash_recovery(c) for c in codes]
+    assert mfa.match_recovery(hashes, codes[1]) == 1
+    assert mfa.match_recovery(hashes, "AAAAA-AAAAA") is None
+
+
+def test_mfa_login_requires_otp_and_blocks_replay(tmp_path: Path):
+    from ocelli import mfa
+    from ocelli.auth import Auth
+
+    users = tmp_path / "users.json"
+    a = Auth(users)
+    a.add_user("alice", "pw", role="admin")
+    secret, uri, codes = a.enable_mfa("alice")
+    assert uri.startswith("otpauth://totp/")
+    assert a.authenticate_ex("alice", "pw") == ("mfa_required", None)
+    assert a.authenticate_ex("alice", "wrong")[0] == "invalid_credentials"
+    assert a.authenticate_ex("alice", "pw", "000000")[0] == "invalid_otp"
+
+    code = mfa.code_at(secret)
+    status, token = a.authenticate_ex("alice", "pw", code)
+    assert status == "ok" and token
+    # A still-valid code cannot be replayed.
+    assert a.authenticate_ex("alice", "pw", code)[0] == "invalid_otp"
+
+    # Recovery codes are one-time and never stored in plaintext.
+    assert a.authenticate_ex("alice", "pw", codes[0])[0] == "ok"
+    assert a.authenticate_ex("alice", "pw", codes[0])[0] == "invalid_otp"
+    # Updating the MFA step rewrites users.json but must not log out the
+    # session created by that same successful login.
+    assert a.session(token)["username"] == "alice"
+    stored = users.read_text()
+    assert codes[0] not in stored
+    assert "sha256:" in stored
+    assert a.mfa_status("alice")["enabled"] is True
+    assert a.list_users()[0]["mfa"] is True
+
+    a.disable_mfa("alice")
+    assert a.authenticate_ex("alice", "pw")[0] == "ok"
+
+
 def test_sigma_timeframe_count_aggregation():
     from ocelli import sigma
 
@@ -475,11 +526,15 @@ def test_cli_user_changes_are_audited_without_secrets(tmp_path: Path):
     assert _cmd_user(SimpleNamespace(action="token", **base)) == 0
     assert _cmd_user(SimpleNamespace(action="revoke-token",
                                      **{**base, "all_tokens": True})) == 0
+    assert _cmd_user(SimpleNamespace(action="mfa", **base)) == 0
+    assert _cmd_user(SimpleNamespace(
+        action="mfa", **{**base, "disable_mfa": True})) == 0
     audit = tmp_path / "user-audit.jsonl"
     assert stat.S_IMODE(audit.stat().st_mode) == 0o600
     text = audit.read_text()
     assert "user_add" in text and "user_token_issue" in text
     assert "user_token_revoke" in text
+    assert "user_mfa_enable" in text and "user_mfa_disable" in text
     assert "pw" not in text
 
 

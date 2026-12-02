@@ -10,10 +10,14 @@ from pathlib import Path
 
 import pytest
 
+from ocelli import mfa
 from ocelli.auth import Auth, RateLimiter
 from ocelli.correlate import Correlator
 from ocelli.server import _build_handler
 from ocelli.storage import Storage
+
+TEST_MFA_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+TEST_RECOVERY = "AAAAA-BBBBB"
 
 
 @pytest.fixture()
@@ -22,6 +26,13 @@ def http_server(tmp_path: Path):
     auth = Auth(users)
     auth.add_user("admin", "pw", role="admin")
     auth.add_user("viewer", "pw", role="viewer")
+    auth.add_user("mfa", "pw", role="viewer")
+    auth._users["mfa"]["mfa"] = {
+        "enabled": True,
+        "secret": TEST_MFA_SECRET,
+        "last_step": -1,
+        "recovery": [mfa.hash_recovery(TEST_RECOVERY)],
+    }
     auth.save_users()
 
     storage = Storage(tmp_path / "events.db")
@@ -71,6 +82,40 @@ def login(base: str, username: str) -> str:
     assert "Secure" in cookie
     assert "Domain=" not in cookie
     return json.loads(body)["token"]
+
+
+def test_http_mfa_challenge_replay_and_recovery(http_server: str):
+    base = http_server
+    status, body, _ = request(base, "/auth/login", "POST",
+                              {"username": "mfa", "password": "pw"})
+    assert status == 401 and json.loads(body)["error"] == "mfa_required"
+    status, _, _ = request(base, "/auth/login", "POST",
+                           {"username": "mfa", "password": "pw",
+                            "otp": "000000"})
+    assert status == 401
+
+    code = mfa.code_at(TEST_MFA_SECRET)
+    status, body, headers = request(base, "/auth/login", "POST",
+                                    {"username": "mfa", "password": "pw",
+                                     "otp": code})
+    assert status == 200 and json.loads(body)["token"]
+    assert "HttpOnly" in headers.get("Set-Cookie", "")
+    token = json.loads(body)["token"]
+    # The MFA login rewrote users.json to persist the TOTP step; that must not
+    # invalidate the session on the next request.
+    assert request(base, "/events", token=token)[0] == 200
+    # Replaying the same TOTP step is rejected.
+    assert request(base, "/auth/login", "POST",
+                   {"username": "mfa", "password": "pw",
+                    "otp": code})[0] == 401
+
+    status, body, _ = request(base, "/auth/login", "POST",
+                              {"username": "mfa", "password": "pw",
+                               "otp": TEST_RECOVERY})
+    assert status == 200 and json.loads(body)["token"]
+    assert request(base, "/auth/login", "POST",
+                   {"username": "mfa", "password": "pw",
+                    "otp": TEST_RECOVERY})[0] == 401
 
 
 def test_http_auth_sqli_dedupe_and_headers(http_server: str):

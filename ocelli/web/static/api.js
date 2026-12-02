@@ -192,14 +192,15 @@ export async function me() {
   } catch (_) { return { username: 'local', role: 'admin', enforced: false }; }
 }
 
-export async function login(username, password) {
+export async function login(username, password, otp) {
   try {
     const r = await req('/auth/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, otp: otp || undefined }),
     });
-    return r.ok ? await r.json() : null;
-  } catch (_) { return null; }
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok, error: data.error || '', ...data };
+  } catch (_) { return { ok: false, error: 'network' }; }
 }
 
 export async function logout() {

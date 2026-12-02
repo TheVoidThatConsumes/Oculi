@@ -813,6 +813,9 @@ class _Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._json(400, {"error": "invalid JSON"})
             return
+        if not isinstance(body, dict):
+            self._json(400, {"error": "invalid JSON"})
+            return
         username = str(body.get("username", ""))[:200]
         ip = self.client_address[0] if self.client_address else "?"
         keys = (f"ip:{ip}", f"user:{ip}|{username.lower()}")
@@ -823,11 +826,19 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(429, {"error": "too many login attempts", "retry_after": retry},
                            {"Retry-After": str(retry)})
                 return
-        token = self.auth.authenticate(username, body.get("password", ""))
+        status, token = self.auth.authenticate_ex(
+            username, body.get("password", ""), body.get("otp"))
+        if status == "mfa_required":
+            # Password was correct; do not consume a failed-attempt slot.
+            self._audit("login_mfa_required", target=username, detail={"ip": ip},
+                        actor=username)
+            self._json(401, {"error": "mfa_required"})
+            return
         if not token:
             for key in keys:
                 limiter.fail(key)
-            self._audit("login_failed", target=username, detail={"ip": ip},
+            self._audit("login_failed", target=username,
+                        detail={"ip": ip, "mfa": status == "invalid_otp"},
                         actor=username or "anonymous")
             self._json(401, {"error": "invalid credentials"})
             return

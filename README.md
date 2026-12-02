@@ -75,6 +75,9 @@ ocelli user revoke-token --username agent --all    # revoke all persistent token
 ocelli user list
 ocelli user passwd --username admin
 ocelli user passwd --username admin --revoke-tokens  # password reset + token revoke
+ocelli user mfa --username admin                    # enroll TOTP, print secret + recovery codes once
+ocelli user mfa --username admin --new-recovery     # replace recovery codes
+ocelli user mfa --username admin --disable          # local recovery if the device is lost
 ```
 
 Put the agent token in `agent.json` as `"auth_token": "…"`. Token values are
@@ -82,6 +85,16 @@ shown once when issued and stored in `users.json` only as SHA-256 hashes.
 Legacy plaintext tokens are migrated on the next users-file save. The
 dashboard shows a sign-in panel on the first 401; `Ctrl-C`/restart invalidates
 browser sessions, not persistent tokens.
+
+TOTP MFA is optional per user. Enrollment prints the base32 secret, an
+`otpauth://` URI, and ten one-time recovery codes; they are shown only once.
+Login then requires the password plus a 6-digit code (or a recovery code).
+Codes are accepted for one 30-second step only and cannot be replayed;
+recovery codes are stored as SHA-256 hashes and removed when used. MFA applies
+to interactive dashboard logins, not persistent API/agent tokens. A local
+`ocelli user mfa --disable` remains available if the authenticator is lost.
+The TOTP secret is kept in the mode-0600 `users.json`, so protect that file
+like any other credential store.
 
 The dashboard's canonical origin is `https://localhost:7777`; other loopback
 names redirect to it. The session cookie is Secure and host-only. For

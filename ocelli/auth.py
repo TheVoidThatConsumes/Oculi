@@ -1,8 +1,10 @@
 """Authentication + role-based access control for ocelli-server.
 
-Stdlib-only, offline. Passwords are hashed with PBKDF2-HMAC-SHA256. Sessions
-are opaque random tokens (in-memory; optional persistence is not required for
-a self-hosted single-box deployment). Roles map to actions; ``admin`` is ``*``.
+Stdlib-only, offline. Passwords are hashed with PBKDF2-HMAC-SHA256. Optional
+per-user TOTP MFA adds a single-use code step after the password; recovery
+codes are hashed. Sessions are opaque random tokens (in-memory; optional
+persistence is not required for a self-hosted single-box deployment). Roles
+map to actions; ``admin`` is ``*``.
 
 Auth is only *enforced* when at least one user is configured (or `require_auth`
 is true); a single-user localhost box stays usable, and mTLS (`tls.client_auth`)
@@ -20,6 +22,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from . import mfa
 
 ROLES = ("admin", "analyst", "viewer", "agent")
 
@@ -76,8 +80,10 @@ class Auth:
         self.session_ttl = int(session_ttl)
         self._users: dict[str, dict[str, Any]] = {}
         self._sessions: dict[str, dict[str, Any]] = {}
+        self._mfa_lock = threading.Lock()
         self.load_error: str | None = None
         self._users_mtime_ns: int | None = None
+        self._credentials: dict[str, tuple] = {}
         self.reload_users()
 
     def reload_if_changed(self) -> None:
@@ -95,10 +101,18 @@ class Auth:
             return
         if self._users_mtime_ns == st.st_mtime_ns:
             return
+        before = dict(self._credentials)
         self.reload_users()
-        # A password reset/user edit must not leave older browser sessions
-        # authenticated against the previous credentials.
-        self._sessions.clear()
+        changed = {
+            name for name in before.keys() | self._credentials.keys()
+            if before.get(name) != self._credentials.get(name)
+        }
+        # A password/role/MFA change must not leave older browser sessions for
+        # that user authenticated against the previous credentials.  Internal
+        # MFA step updates also touch users.json but do not change identity.
+        for token, session in list(self._sessions.items()):
+            if session.get("username") in changed:
+                self._sessions.pop(token, None)
 
     def reload_users(self) -> None:
         """Load users, recording a configuration error instead of silently
@@ -109,6 +123,7 @@ class Auth:
         would disable RBAC and expose the SIEM.
         """
         self._users = {}
+        self._credentials = {}
         self.load_error = None
         self._users_mtime_ns = None
         if not self.users_file or not self.users_file.exists():
@@ -134,6 +149,14 @@ class Auth:
             for u in items:
                 if isinstance(u, dict) and u.get("username"):
                     self._users[str(u["username"])] = u
+            self._credentials = {
+                str(u["username"]): (
+                    u.get("hash"), u.get("salt"), u.get("iterations"),
+                    u.get("role", "viewer"),
+                    bool((u.get("mfa") or {}).get("enabled")),
+                )
+                for u in self._users.values()
+            }
         except (json.JSONDecodeError, OSError, ValueError) as exc:
             self.load_error = f"cannot load users file {self.users_file}: {exc}"
 
@@ -165,30 +188,119 @@ class Auth:
             )
         return None
 
-    def authenticate(self, username: str, password: str) -> str | None:
+    def authenticate(self, username: str, password: str,
+                     otp: str | None = None) -> str | None:
         """Return a session token on success, None on failure."""
+        return self.authenticate_ex(username, password, otp)[1]
+
+    def authenticate_ex(self, username: str, password: str,
+                        otp: str | None = None) -> tuple[str, str | None]:
+        """Authenticate and distinguish MFA states.
+
+        Returns ``(status, token)`` where status is ``ok``,
+        ``invalid_credentials``, ``mfa_required`` or ``invalid_otp``.
+        A missing OTP after a valid password is not a failed attempt.
+        """
         self.reload_if_changed()
         u = self._users.get(username)
         if not u:
-            return None
+            return "invalid_credentials", None
         current_iterations = int(u.get("iterations", _LEGACY_PBKDF2_ITERS))
         if not verify_password(
             password, u.get("hash", ""), u.get("salt", ""), current_iterations
         ):
-            return None
+            return "invalid_credentials", None
         if current_iterations < _PBKDF2_ITERS:
             # Transparently upgrade legacy hashes on successful login.
             digest, salt = hash_password(password)
             u["hash"], u["salt"] = digest, salt
             u["iterations"] = _PBKDF2_ITERS
             self.save_users()
+        record = u.get("mfa") or {}
+        if record.get("enabled"):
+            if not otp:
+                return "mfa_required", None
+            with self._mfa_lock:
+                # Re-read in case a CLI update replaced our cached user.
+                u = self._users.get(username) or u
+                record = u.get("mfa") or {}
+                try:
+                    step = mfa.verify(str(record.get("secret", "")), otp)
+                except Exception:
+                    step = None
+                if step is not None and step > int(record.get("last_step", -1)):
+                    record["last_step"] = step
+                    u["mfa"] = record
+                    self.save_users()
+                else:
+                    recovery = list(record.get("recovery") or [])
+                    index = mfa.match_recovery(recovery, otp)
+                    if index is None:
+                        return "invalid_otp", None
+                    recovery.pop(index)
+                    record["recovery"] = recovery
+                    u["mfa"] = record
+                    self.save_users()
         token = secrets.token_urlsafe(32)
         self._sessions[token] = {
             "username": username,
             "role": u.get("role", "viewer"),
             "created": time.time(),
+            "mfa": bool(record.get("enabled")),
         }
-        return token
+        return "ok", token
+
+    def enable_mfa(self, username: str) -> tuple[str, str, list[str]]:
+        """Enable TOTP for a user and return secret, URI and recovery codes."""
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        if (u.get("mfa") or {}).get("enabled"):
+            raise ValueError("MFA is already enabled for that user")
+        secret = mfa.new_secret()
+        codes = mfa.new_recovery_codes()
+        u["mfa"] = {
+            "enabled": True,
+            "secret": secret,
+            "last_step": -1,
+            "recovery": [mfa.hash_recovery(code) for code in codes],
+        }
+        self._clear_sessions(username)
+        self.save_users()
+        return secret, mfa.provisioning_uri(username, secret), codes
+
+    def disable_mfa(self, username: str) -> None:
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        if not (u.get("mfa") or {}).get("enabled"):
+            raise ValueError("MFA is not enabled for that user")
+        u.pop("mfa", None)
+        self._clear_sessions(username)
+        self.save_users()
+
+    def regenerate_recovery(self, username: str) -> list[str]:
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        record = u.get("mfa") or {}
+        if not record.get("enabled"):
+            raise ValueError("MFA is not enabled for that user")
+        codes = mfa.new_recovery_codes()
+        record["recovery"] = [mfa.hash_recovery(code) for code in codes]
+        u["mfa"] = record
+        self.save_users()
+        return codes
+
+    def mfa_status(self, username: str) -> dict[str, Any]:
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        record = u.get("mfa") or {}
+        return {
+            "enabled": bool(record.get("enabled")),
+            "recovery_codes": len(record.get("recovery") or []),
+        }
 
     def logout(self, token: str) -> None:
         self._sessions.pop(token, None)
@@ -236,12 +348,15 @@ class Auth:
         # A password change invalidates existing browser sessions for that
         # user.  Persistent agent/integration tokens are explicit credentials;
         # an operator can revoke them too when responding to compromise.
-        for token, session in list(self._sessions.items()):
-            if session.get("username") == username:
-                self._sessions.pop(token, None)
+        self._clear_sessions(username)
         if revoke_tokens:
             u["tokens"] = []
         self.save_users()
+
+    def _clear_sessions(self, username: str) -> None:
+        for token, session in list(self._sessions.items()):
+            if session.get("username") == username:
+                self._sessions.pop(token, None)
 
     def revoke_token(self, username: str, token: str | None = None) -> int:
         """Remove one token, or all tokens when token is None."""
@@ -273,7 +388,8 @@ class Auth:
     def list_users(self) -> list[dict[str, Any]]:
         return [
             {"username": u["username"], "role": u.get("role", "viewer"),
-             "tokens": len(u.get("tokens") or [])}
+             "tokens": len(u.get("tokens") or []),
+             "mfa": bool((u.get("mfa") or {}).get("enabled"))}
             for u in self._users.values()
         ]
 

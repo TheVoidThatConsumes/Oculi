@@ -212,13 +212,44 @@ def _cmd_user(args) -> int:
         print(token)
         return 0
 
+    if args.action == "mfa":
+        try:
+            if getattr(args, "disable_mfa", False):
+                auth.disable_mfa(args.username)
+                audit("user_mfa_disable", args.username)
+                print(f"MFA disabled for {args.username!r}")
+                return 0
+            if getattr(args, "new_recovery", False):
+                codes = auth.regenerate_recovery(args.username)
+                audit("user_mfa_recovery", args.username,
+                      {"count": len(codes)})
+                print("New recovery codes (shown once):")
+                for code in codes:
+                    print(f"  {code}")
+                return 0
+            secret, uri, codes = auth.enable_mfa(args.username)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        audit("user_mfa_enable", args.username,
+              {"recovery_codes": len(codes)})
+        print(f"MFA enabled for {args.username!r}. Add this secret to an "
+              "authenticator (shown once):")
+        print(f"  secret: {secret}")
+        print(f"  uri:    {uri}")
+        print("Recovery codes (each works once; shown only now):")
+        for code in codes:
+            print(f"  {code}")
+        return 0
+
     if args.action == "list":
         users = auth.list_users()
         if not users:
             print(f"no users in {users_file}")
             return 0
         for u in users:
-            print(f"{u['username']}\t{u['role']}\t{u['tokens']} token(s)")
+            print(f"{u['username']}\t{u['role']}\t{u['tokens']} token(s)"
+                  f"\tmfa={'yes' if u['mfa'] else 'no'}")
         return 0
 
     print(f"unknown user action: {args.action}", file=sys.stderr)
@@ -818,6 +849,7 @@ def build_parser() -> argparse.ArgumentParser:
                               ("passwd", "change a password"),
                               ("token", "issue a persistent API token"),
                               ("revoke-token", "revoke persistent API tokens"),
+                              ("mfa", "enroll or manage TOTP MFA"),
                               ("list", "list users")):
         p = usub.add_parser(action, help=help_text)
         p.add_argument("--users-file", default=None)
@@ -834,6 +866,11 @@ def build_parser() -> argparse.ArgumentParser:
         if action == "revoke-token":
             p.add_argument("--token", default=None)
             p.add_argument("--all", dest="all_tokens", action="store_true")
+        if action == "mfa":
+            p.add_argument("--disable", dest="disable_mfa", action="store_true",
+                           help="disable MFA for the user")
+            p.add_argument("--new-recovery", action="store_true",
+                           help="replace recovery codes (MFA stays enabled)")
         p.set_defaults(func=_cmd_user)
 
     p_report = sub.add_parser("report", help="import/list supply-chain reports")
