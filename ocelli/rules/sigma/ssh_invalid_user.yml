@@ -1,0 +1,12 @@
+title: SSH invalid user
+id: SIGMA-SSH-INVALID-USER
+tags: [attack.initial_access, attack.t1110]
+level: low
+description: An SSH daemon rejected an unknown username.
+detection:
+  selection:
+    event_type: syslog
+    message|contains: 'Invalid user'
+  condition: selection
+falsepositives:
+  - Misconfigured automation or inventory

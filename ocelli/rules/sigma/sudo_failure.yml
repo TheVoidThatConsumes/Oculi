@@ -1,0 +1,13 @@
+title: Sudo authentication failure
+id: SIGMA-SUDO-FAIL
+tags: [attack.privilege_escalation, attack.t1548.003]
+level: medium
+description: A sudo authentication failure was logged.
+detection:
+  selection:
+    event_type: [syslog, journald]
+    program: sudo
+    message|contains: 'authentication failure'
+  condition: selection
+falsepositives:
+  - Mistyped administrator password

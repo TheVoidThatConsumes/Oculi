@@ -175,6 +175,26 @@ def test_sigma_loads_nested_rule_directories(tmp_path: Path):
     assert [r["id"] for r in rules] == ["NESTED-1"]
 
 
+def test_bundled_sigma_pack_loads_and_matches():
+    from pathlib import Path
+    from ocelli import sigma
+
+    rules = sigma.load_rules(
+        Path(__file__).resolve().parents[1] / "ocelli" / "rules" / "sigma"
+    )
+    by_id = {r.get("id"): r for r in rules}
+    assert "SIGMA-SUDO-FAIL" in by_id
+    assert "SIGMA-SSH-INVALID-USER" in by_id
+    ev = {
+        "event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z",
+        "source": "rsyslog", "host": "h",
+        "data": {"program": "sudo", "message": "authentication failure"},
+    }
+    assert sigma.evaluate(by_id["SIGMA-SUDO-FAIL"], ev) is True
+    ev["data"] = {"message": "Invalid user admin"}
+    assert sigma.evaluate(by_id["SIGMA-SSH-INVALID-USER"], ev) is True
+
+
 def test_bundled_correlation_pack_loads():
     from pathlib import Path
     from ocelli.correlate import Correlator
