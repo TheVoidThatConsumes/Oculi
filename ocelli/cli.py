@@ -61,7 +61,7 @@ def _cmd_up(args) -> int:
 
     # make sure the agent ships to the local server
     a = json.loads(agent_cfg.read_text())
-    a["server_url"] = f"{scheme}://127.0.0.1:8443"
+    a["server_url"] = f"{scheme}://127.0.0.1:6969"
     if args.no_tls:
         a["tls"] = {}
     config_mod.dump(agent_cfg, a)
@@ -71,7 +71,7 @@ def _cmd_up(args) -> int:
         config_mod.dump(server_cfg, s)
 
     local_http = s.get("http_listen") if not args.no_tls else ""
-    web_url = f"{scheme}://127.0.0.1:8443/"
+    web_url = f"{scheme}://127.0.0.1:6969/"
     if local_http:
         port = str(local_http).rsplit(":", 1)[-1]
         web_url = f"http://localhost:{port}/"
@@ -84,7 +84,7 @@ def _cmd_up(args) -> int:
     print("\nocelli up")
     print(f"  Web    : {web_url}   (local; no certificate warning)")
     if not args.no_tls:
-        print(f"  agents : https://127.0.0.1:8443/")
+        print(f"  agents : https://127.0.0.1:6969/")
         print(f"  CA     : {cfg_dir / 'ca.crt'}  (only needed for remote clients)")
     print(f"  config : {server_cfg}  ,  {agent_cfg}")
     print("  Ctrl-C to stop.\n")
@@ -315,7 +315,7 @@ def _cmd_doctor(args) -> int:
                     failed = True
                 else:
                     print("auth: ok")
-                    listen = str(cfg.get("listen") or "127.0.0.1:8443")
+                    listen = str(cfg.get("listen") or "127.0.0.1:6969")
                     bind = listen.rsplit(":", 1)[0].strip("[]")
                     if (bind not in ("127.0.0.1", "::1", "localhost")
                             and not auth.enforced):

@@ -44,11 +44,11 @@ def default_data_dir() -> Path:
 def _server_example(config_dir: Path, data_dir: Path) -> dict:
     return {
         "role": "server",
-        "listen": "127.0.0.1:8443",
+        "listen": "127.0.0.1:6969",
         # Local Web is served over loopback HTTP, so browsers never need to
         # trust a private CA. Agents and remote clients still use `listen`
         # over HTTPS. Set to false to disable the local HTTP listener.
-        "http_listen": "127.0.0.1:8444",
+        "http_listen": "127.0.0.1:7777",
         "data_dir": str(data_dir),
         "tls": {
             "ca": str(config_dir / "ca.crt"),
@@ -56,7 +56,7 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
             "key": str(config_dir / "server.key"),
             "ca_sha256": "",
             # Do not enable HSTS while local Web uses loopback HTTP: HSTS is
-            # host-scoped and ignores ports, so it would force 8444 to HTTPS.
+            # host-scoped and ignores ports, so it would force 7777 to HTTPS.
             "hsts": False,
             "client_auth": False,
         },
@@ -77,7 +77,7 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
         "correlation": {"sagan": False, "sagan_config": "/etc/sagan/sagan.conf"},
         "alerting": {"enabled": True, "outputs": ["file"],
                      "max_bytes": 67108864},
-        "web": {"enabled": True, "bind": "127.0.0.1:8443"},
+        "web": {"enabled": True, "bind": "127.0.0.1:6969"},
     }
 
 
@@ -86,7 +86,7 @@ def _agent_example(config_dir: Path) -> dict:
     # they are examples and are overridden per-endpoint (and on Windows).
     return {
         "role": "agent",
-        "server_url": "https://127.0.0.1:8443",
+        "server_url": "https://127.0.0.1:6969",
         "host": socket.gethostname() or "localhost",
         "tls": {
             "ca": str(config_dir / "ca.crt"),
@@ -450,7 +450,7 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None) -> 
 
     print(f"CA SHA-256: {tls_update['ca_sha256']}", file=sys.stderr)
     if role == "server":
-        print("Local Web: http://localhost:8444/ (loopback HTTP, no CA trust)",
+        print("Local Web: http://localhost:7777/ (loopback HTTP, no CA trust)",
               file=sys.stderr)
         print("Optional for remote/HTTPS clients: "
               f"ocelli tls trust --config {out}", file=sys.stderr)

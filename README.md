@@ -46,9 +46,9 @@ ocelli agent  --config agent.json &
 *(run agent on other client machines as well if you have more than one to monitor)*
 
 
-Then open the bundled dashboard: **`http://localhost:8444`** (loopback HTTP,
+Then open the bundled dashboard: **`http://localhost:7777`** (loopback HTTP,
 no certificate warning). The agent/API listener remains
-`https://127.0.0.1:8443` for local agents and remote clients. The agent tails
+`https://127.0.0.1:6969` for local agents and remote clients. The agent tails
 `/var/log/suricata/eve.json` and `/var/log/syslog`, normalizes each event to
 the Ocelli envelope, and POSTs it over TLS to `/ingest`. The server stores it
 in SQLite and serves the query API + dashboard from the same origin.
@@ -213,9 +213,13 @@ exception; verify the fingerprint and replace the stale trust entry.
 ### TLS model
 
 - **Local Web** — loopback HTTP on `http_listen` (default
-  `127.0.0.1:8444`, opened as `localhost:8444`); no browser trust required.
-- **Remote Web / TLS listener** — server-TLS on `listen`; the browser must
-  trust the current CA.
+  `127.0.0.1:7777`, opened as `localhost:7777`); no browser trust required.
+- **Agent/API TLS listener** — server-TLS on `listen` (default
+  `127.0.0.1:6969`); serves only `/ingest`, `/health`, and `/auth/me`. It does
+  **not** serve the dashboard or analyst APIs.
+- **Remote dashboard** — use an SSH tunnel to the loopback HTTP port
+  (`ssh -L 7777:127.0.0.1:7777 host`), not public HTTP. The TLS listener is not
+  a Web surface.
 - **Agent → `/ingest`** — server TLS; enable mTLS with `tls.client_auth: true`
   (the agent already presents its client cert when configured).
 - CORS is off by default because the dashboard is served same-origin. A

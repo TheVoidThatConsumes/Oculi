@@ -576,8 +576,8 @@ def test_alert_file_is_private_and_rotates(tmp_path: Path):
 def test_split_listen_handles_ipv4_ipv6_and_bare_port():
     from ocelli.server import _split_listen
 
-    assert _split_listen("127.0.0.1:8443") == ("127.0.0.1", 8443)
-    assert _split_listen("[::1]:8443") == ("::1", 8443)
+    assert _split_listen("127.0.0.1:6969") == ("127.0.0.1", 6969)
+    assert _split_listen("[::1]:6969") == ("::1", 6969)
     assert _split_listen("8443") == ("127.0.0.1", 8443)
 
 

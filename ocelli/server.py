@@ -125,6 +125,7 @@ class _Handler(BaseHTTPRequestHandler):
     geoip_db: str | None = None
     cors: list[str] = []
     allowed_hosts: set[str] | None = None
+    agent_only: bool = False
     alerting_cfg: dict | None = None
     alerting_dir: Path | None = None
     sigma_rules: list | None = None
@@ -164,7 +165,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Security-Policy", self._CSP)
         # HSTS is host-scoped and ignores ports. Enabling it on the HTTPS
         # listener while the local Web is HTTP on the same host would force
-        # http://host:8444 to https://host:8444 and break the UI. Off by
+        # http://host:7777 to https://host:7777 and break the UI. Off by
         # default; opt in only for a TLS-only remote deployment.
         if self.tls and self.hsts:
             self.send_header("Strict-Transport-Security", "max-age=31536000")
@@ -255,6 +256,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             self._json(403, {"error": "host not allowed"})
             return
+        if self.agent_only:
+            self._json(404, {"error": "not found"})
+            return
         origin = self.headers.get("Origin")
         if not origin or origin not in (self.cors or []):
             self._json(403, {"error": "origin not allowed"})
@@ -344,6 +348,9 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._host_ok():
             self._json(403, {"error": "host not allowed"})
+            return
+        if self.agent_only and path not in ("/health", "/auth/me"):
+            self._json(404, {"error": "not found"})
             return
         if not self._rate_ok(path):
             return
@@ -479,6 +486,9 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._host_ok():
             self._json(403, {"error": "host not allowed"})
+            return
+        if self.agent_only and path != "/ingest":
+            self._json(404, {"error": "not found"})
             return
         if not self.tls and path == "/ingest":
             self._json(426, {"error": "event ingest requires the TLS listener"})
@@ -991,7 +1001,7 @@ th{{color:#6b7280;font-weight:600;}}
         pass
 
 
-def _split_listen(value: str, default_port: int = 8443) -> tuple[str, int]:
+def _split_listen(value: str, default_port: int = 6969) -> tuple[str, int]:
     """Split ``host:port`` including bracketed IPv6 forms."""
     value = str(value)
     if value.startswith("["):
@@ -1008,11 +1018,13 @@ def _split_listen(value: str, default_port: int = 8443) -> tuple[str, int]:
 
 
 def _clone_handler(source, tls_enabled: bool,
-                   allowed_hosts: set[str] | None = None):
-    """Create a handler class sharing server state but with its own TLS flag."""
+                   allowed_hosts: set[str] | None = None,
+                   agent_only: bool = False):
+    """Create a handler class sharing server state but with its own surface."""
     class Handler(_Handler):
         pass
     Handler.allowed_hosts = allowed_hosts
+    Handler.agent_only = bool(agent_only)
     for name in (
         "storage", "auth", "correlator", "geoip_db", "cors",
         "alerting_cfg", "alerting_dir", "sigma_rules", "case_window_seconds",
@@ -1073,12 +1085,16 @@ def run(config_path: str) -> None:
             "headless server"
         )
 
-    listen = str(cfg.get("listen", "127.0.0.1:8443"))
+    listen = str(cfg.get("listen", "127.0.0.1:6969"))
     host, port = _split_listen(listen)
-    http_listen = cfg.get("http_listen", "127.0.0.1:8444")
+    http_listen = cfg.get("http_listen", "127.0.0.1:7777")
     if http_listen is False or not web_cfg.get("enabled", True):
         http_listen = ""
     http_listen = str(http_listen or "").strip()
+    legacy_listen = cfg.get("legacy_listen", "")
+    if legacy_listen is False:
+        legacy_listen = ""
+    legacy_listen = str(legacy_listen or "").strip()
 
     auth_cfg = cfg.get("auth", {})
     try:
@@ -1209,6 +1225,7 @@ def run(config_path: str) -> None:
     tls = cfg.get("tls", {})
     has_tls = bool(tls.get("cert") and tls.get("key"))
     handler.hsts = bool(tls.get("hsts", False))
+    handler.agent_only = True
     if http_listen and handler.hsts:
         raise SystemExit(
             "ocelli: tls.hsts cannot be enabled while http_listen is active "
@@ -1218,17 +1235,18 @@ def run(config_path: str) -> None:
     handler.tls = has_tls
     server = ThreadingHTTPServer((host, port), handler)
 
+    tls_ctx = None
     if has_tls:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(tls["cert"], tls["key"])
+        tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls_ctx.load_cert_chain(tls["cert"], tls["key"])
         if tls.get("client_auth") and tls.get("ca"):
-            ctx.load_verify_locations(tls["ca"])
-            ctx.verify_mode = ssl.CERT_REQUIRED
-        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+            tls_ctx.load_verify_locations(tls["ca"])
+            tls_ctx.verify_mode = ssl.CERT_REQUIRED
+        server.socket = tls_ctx.wrap_socket(server.socket, server_side=True)
 
     http_server = None
     if has_tls and http_listen:
-        http_host, http_port = _split_listen(http_listen, 8444)
+        http_host, http_port = _split_listen(http_listen, 7777)
         if http_host not in ("127.0.0.1", "::1", "localhost"):
             raise SystemExit(
                 "ocelli: http_listen must stay on loopback; use the TLS "
@@ -1242,8 +1260,28 @@ def run(config_path: str) -> None:
             "localhost", "localhost", "127.0.0.1", "[::1]",
         }
         http_handler = _clone_handler(handler, tls_enabled=False,
-                                      allowed_hosts=allowed_hosts)
+                                      allowed_hosts=allowed_hosts,
+                                      agent_only=False)
         http_server = ThreadingHTTPServer((http_host, http_port), http_handler)
+
+    legacy_server = None
+    if has_tls and legacy_listen:
+        legacy_host, legacy_port = _split_listen(legacy_listen, 8443)
+        used = {(host, port)}
+        if http_server:
+            used.add((http_host, http_port))
+        if (legacy_host, legacy_port) in used:
+            raise SystemExit(
+                "ocelli: legacy_listen must differ from listen/http_listen"
+            )
+        legacy_handler = _clone_handler(handler, tls_enabled=True,
+                                        agent_only=True)
+        legacy_server = ThreadingHTTPServer(
+            (legacy_host, legacy_port), legacy_handler
+        )
+        legacy_server.socket = tls_ctx.wrap_socket(
+            legacy_server.socket, server_side=True
+        )
 
     stop = threading.Event()
     t = threading.Thread(target=_retention_loop, args=(storage, stop), daemon=True)
@@ -1251,6 +1289,11 @@ def run(config_path: str) -> None:
     if http_server:
         threading.Thread(
             target=http_server.serve_forever, name="ocelli-local-web", daemon=True
+        ).start()
+    if legacy_server:
+        threading.Thread(
+            target=legacy_server.serve_forever, name="ocelli-legacy-tls",
+            daemon=True,
         ).start()
 
     print(f"ocelli server listening on "
@@ -1261,6 +1304,9 @@ def run(config_path: str) -> None:
                                                 "localhost") else http_host)
         print(f"  local Web: http://{web_name}:{http_port} (loopback HTTP, "
               f"no certificate warning)")
+    if legacy_server:
+        print(f"  legacy agent listener: https://{legacy_listen} "
+              f"(temporary; remove after clients migrate)")
     print(f"  web: {WEB_DIR}")
     print(f"  auth enforced: {auth.enforced}; corr rules: {len(correlator.rules)}; sigma: {len(sigma_rules)}; "
           f"retention_days: {storage.retention_days}; geoip: {bool(geoip_db)}")
@@ -1273,5 +1319,8 @@ def run(config_path: str) -> None:
         if http_server:
             http_server.shutdown()
             http_server.server_close()
+        if legacy_server:
+            legacy_server.shutdown()
+            legacy_server.server_close()
         server.server_close()
         storage.close()

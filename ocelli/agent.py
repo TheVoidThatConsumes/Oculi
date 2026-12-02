@@ -366,7 +366,7 @@ def run(config_path: str) -> None:
                 f"ocelli agent: refusing to start with a changed CA: {exc}. "
                 "Restore the CA or update the pin after an explicit rotation."
             )
-    shipper = Shipper(cfg.get("server_url", "https://127.0.0.1:8443"),
+    shipper = Shipper(cfg.get("server_url", "https://127.0.0.1:6969"),
                       agent_tls, cfg.get("auth_token"),
                       dead_letter_path=failed_file)
     c = cfg.get("collectors", {})
