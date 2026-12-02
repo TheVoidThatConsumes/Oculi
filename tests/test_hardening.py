@@ -410,6 +410,23 @@ def test_require_auth_without_users_fails_closed(tmp_path: Path):
     assert a.startup_error
 
 
+def test_auth_reloads_users_after_external_password_change(tmp_path: Path):
+    users = tmp_path / "users.json"
+    a = Auth(users)
+    a.add_user("admin", "old-pw", role="admin")
+    a.save_users()
+    token = a.authenticate("admin", "old-pw")
+    assert token and a.session(token)
+
+    b = Auth(users)
+    b.set_password("admin", "new-pw")
+    b.save_users()
+
+    assert a.authenticate("admin", "old-pw") is None
+    assert a.authenticate("admin", "new-pw")
+    assert a.session(token) is None
+
+
 def test_persistent_tokens_can_be_revoked(tmp_path: Path):
     a = Auth(tmp_path / "users.json")
     a.add_user("wyrm", "pw", role="agent")

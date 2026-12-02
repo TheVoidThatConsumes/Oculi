@@ -67,7 +67,28 @@ class Auth:
         self._users: dict[str, dict[str, Any]] = {}
         self._sessions: dict[str, dict[str, Any]] = {}
         self.load_error: str | None = None
+        self._users_mtime_ns: int | None = None
         self.reload_users()
+
+    def reload_if_changed(self) -> None:
+        """Reload users.json after a CLI password/user/token change.
+
+        The server is long-running while `ocelli user` edits the file from a
+        separate process.  Without this, a just-reset password keeps failing
+        until the service is restarted.
+        """
+        if not self.users_file:
+            return
+        try:
+            st = self.users_file.stat()
+        except OSError:
+            return
+        if self._users_mtime_ns == st.st_mtime_ns:
+            return
+        self.reload_users()
+        # A password reset/user edit must not leave older browser sessions
+        # authenticated against the previous credentials.
+        self._sessions.clear()
 
     def reload_users(self) -> None:
         """Load users, recording a configuration error instead of silently
@@ -79,8 +100,13 @@ class Auth:
         """
         self._users = {}
         self.load_error = None
+        self._users_mtime_ns = None
         if not self.users_file or not self.users_file.exists():
             return
+        try:
+            self._users_mtime_ns = self.users_file.stat().st_mtime_ns
+        except OSError:
+            pass
         try:
             os.chmod(self.users_file, 0o600)
         except OSError:
@@ -131,6 +157,7 @@ class Auth:
 
     def authenticate(self, username: str, password: str) -> str | None:
         """Return a session token on success, None on failure."""
+        self.reload_if_changed()
         u = self._users.get(username)
         if not u:
             return None
@@ -159,6 +186,7 @@ class Auth:
     def session(self, token: str | None) -> dict[str, Any] | None:
         if not token:
             return None
+        self.reload_if_changed()
         s = self._sessions.get(token)
         if s:
             if (self.session_ttl > 0
