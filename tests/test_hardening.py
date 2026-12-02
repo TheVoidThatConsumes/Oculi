@@ -183,7 +183,38 @@ def test_bundled_correlation_pack_loads():
         Path(__file__).resolve().parents[1] / "ocelli" / "rules" / "correlate"
     )
     assert any(r.get("id") == "OCELLI-SSH-BRUTE-001" for r in rules)
+    assert any(r.get("id") == "OCELLI-HONEYPOT-AUTH-001" for r in rules)
     assert all(r.get("type") in ("match", "threshold", "sequence") for r in rules)
+
+
+def test_bundled_honeypot_rule_fires_on_repeated_attempts():
+    from pathlib import Path
+    from ocelli.correlate import Correlator
+
+    rules = Correlator._load_rules_dir(
+        Path(__file__).resolve().parents[1] / "ocelli" / "rules" / "correlate"
+    )
+    rule = next(r for r in rules if r["id"] == "OCELLI-HONEYPOT-AUTH-001")
+    c = Correlator([rule])
+
+    def event(i):
+        return {
+            "event_type": "alert",
+            "timestamp": f"2026-12-01T00:00:{i:02d}Z",
+            "source": "wyrm-honeypot",
+            "host": "gateway",
+            "data": {
+                "alert": {"signature": "HP AUTH", "category": "honeypot",
+                          "severity": 4},
+                "honeypot": {"outcome": "auth_attempt", "peer_ip": "203.0.113.5"},
+            },
+        }
+
+    for i in range(4):
+        assert c.evaluate(event(i), now=1000 + i) == []
+    alerts = c.evaluate(event(4), now=1004)
+    assert len(alerts) == 1
+    assert alerts[0]["data"]["ocelli"]["threshold"]["count"] == 5
 
 
 def test_sigma_condition_parser():
