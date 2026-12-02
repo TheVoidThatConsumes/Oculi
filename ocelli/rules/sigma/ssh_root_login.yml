@@ -1,0 +1,15 @@
+title: Successful SSH login as root
+id: SIGMA-SSH-ROOT-LOGIN
+tags: [attack.initial_access, attack.t1078.003]
+level: medium
+description: An SSH daemon accepted a password or key for the root account.
+detection:
+  accepted:
+    event_type: syslog
+    message|contains: 'Accepted '
+  root:
+    event_type: syslog
+    message|contains: ' for root'
+  condition: accepted and root
+falsepositives:
+  - Deliberate administrative access on hosts that permit root SSH

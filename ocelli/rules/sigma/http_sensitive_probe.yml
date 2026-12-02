@@ -1,0 +1,21 @@
+title: Web probe for sensitive paths
+id: SIGMA-HTTP-SENSITIVE-PROBE
+tags: [attack.discovery, attack.t1595]
+level: medium
+description: An HTTP request targeted a common secret, admin, or VCS path.
+detection:
+  env:
+    event_type: http
+    data.http.url|contains: '/.env'
+  git:
+    event_type: http
+    data.http.url|contains: '/.git/'
+  wp:
+    event_type: http
+    data.http.url|contains: '/wp-login.php'
+  phpmyadmin:
+    event_type: http
+    data.http.url|contains: '/phpmyadmin'
+  condition: env or git or wp or phpmyadmin
+falsepositives:
+  - Authorized penetration tests and internet-wide scanners

@@ -1,0 +1,12 @@
+title: Local user account created
+id: SIGMA-AUDIT-USER-ADD
+tags: [attack.persistence, attack.t1136.001]
+level: medium
+description: auditd recorded a local user-account creation event.
+detection:
+  selection:
+    event_type: auditd
+    type: ADD_USER
+  condition: selection
+falsepositives:
+  - Configuration management or legitimate onboarding

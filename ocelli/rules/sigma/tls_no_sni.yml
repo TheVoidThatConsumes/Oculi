@@ -1,0 +1,20 @@
+title: TLS client without SNI
+id: SIGMA-TLS-NO-SNI
+tags: [attack.command_and_control, attack.t1071.001]
+level: medium
+description: >
+  TLS ClientHello without SNI, excluding the known Mullvad API fingerprint.
+  Browsers send SNI; no-SNI TLS to a bare IP is typical of fronted APIs,
+  custom clients, proxies, and command-and-control channels.
+detection:
+  tls_event:
+    event_type: tls
+  # Ocelli's Sigma subset has no `exists` modifier: this selection matches
+  # only when the SNI field is present, so `not sni_present` means "no SNI".
+  sni_present:
+    data.tls.sni|re: '.+'
+  mullvad_api:
+    data.tls.ja4: t13i090900_f91f431d341e_d4929ced8316
+  condition: tls_event and not sni_present and not mullvad_api
+falsepositives:
+  - Fronted/API clients that legitimately connect by IP without SNI

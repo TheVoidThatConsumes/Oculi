@@ -1,0 +1,11 @@
+title: YARA malware match
+id: SIGMA-YARA-MATCH
+tags: [attack.execution, attack.t1204]
+level: high
+description: The malware collector reported at least one YARA rule match.
+detection:
+  selection:
+    event_type: malware
+  condition: selection
+falsepositives:
+  - Test files and security tooling

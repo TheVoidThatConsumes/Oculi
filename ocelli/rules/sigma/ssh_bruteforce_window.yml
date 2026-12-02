@@ -1,0 +1,13 @@
+title: SSH brute force in a short window
+id: SIGMA-SSH-BRUTE-WINDOW
+tags: [attack.credential_access, attack.t1110]
+level: high
+description: More than five failed SSH passwords from one source in five minutes.
+detection:
+  selection:
+    event_type: syslog
+    message|contains: 'Failed password'
+  timeframe: 5m
+  condition: selection | count() by data.src_ip > 5
+falsepositives:
+  - Vulnerability scanners or misconfigured automation

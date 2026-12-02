@@ -182,6 +182,48 @@ def test_mfa_login_requires_otp_and_blocks_replay(tmp_path: Path):
     assert a.authenticate_ex("alice", "pw")[0] == "ok"
 
 
+def test_bundled_sigma_content_matches_common_events():
+    from ocelli import sigma
+
+    rules = sigma.load_rules(Path(sigma.__file__).parent / "rules" / "sigma")
+    by_id = {r.get("id"): r for r in rules}
+    for rule_id in ("SIGMA-SSH-BRUTE-WINDOW", "SIGMA-SSH-ROOT-LOGIN",
+                    "SIGMA-AUDIT-USER-ADD", "SIGMA-HTTP-SENSITIVE-PROBE",
+                    "SIGMA-YARA-MATCH"):
+        assert rule_id in by_id
+
+    def ev(event_type, data, second=0):
+        return {
+            "event_type": event_type,
+            "timestamp": f"2026-12-01T00:00:{second:02d}Z",
+            "source": "test", "host": "h", "data": data,
+        }
+
+    assert sigma.evaluate(by_id["SIGMA-SSH-ROOT-LOGIN"],
+                          ev("syslog", {"message": "Accepted publickey for root from 1.2.3.4"}))
+    assert not sigma.evaluate(by_id["SIGMA-SSH-ROOT-LOGIN"],
+                              ev("syslog", {"message": "Accepted publickey for alice"}))
+    assert sigma.evaluate(by_id["SIGMA-AUDIT-USER-ADD"],
+                          ev("auditd", {"type": "ADD_USER", "message": "..."}))
+    assert sigma.evaluate(by_id["SIGMA-HTTP-SENSITIVE-PROBE"],
+                          ev("http", {"http": {"url": "/.env"}}))
+    assert not sigma.evaluate(by_id["SIGMA-HTTP-SENSITIVE-PROBE"],
+                              ev("http", {"http": {"url": "/index.html"}}))
+    assert sigma.evaluate(by_id["SIGMA-YARA-MATCH"],
+                          ev("malware", {"path": "/tmp/x", "rules": ["test"]}))
+
+    engine = sigma.AggregationEngine()
+    window = by_id["SIGMA-SSH-BRUTE-WINDOW"]
+    for second in range(5):
+        assert engine.matches(window, ev(
+            "syslog", {"message": "Failed password", "src_ip": "1.2.3.4"},
+            second)) is False
+    assert engine.matches(window, ev(
+        "syslog", {"message": "Failed password", "src_ip": "1.2.3.4"}, 5)) is True
+    assert engine.matches(window, ev(
+        "syslog", {"message": "Failed password", "src_ip": "5.6.7.8"}, 6)) is False
+
+
 def test_sigma_timeframe_count_aggregation():
     from ocelli import sigma
 
