@@ -203,7 +203,8 @@ class Storage:
                 self._conn.execute(f"ALTER TABLE case_state ADD COLUMN {column} TEXT")
             except sqlite3.OperationalError:
                 pass  # already present
-        for table in ("saved_objects", "saved_searches", "reports"):
+        for table in ("saved_objects", "saved_searches", "reports",
+                      "audit_log", "ingest_rejects"):
             try:
                 self._conn.execute(
                     f"ALTER TABLE {table} ADD COLUMN tenant TEXT NOT NULL "
@@ -244,7 +245,8 @@ class Storage:
                 event_type TEXT,
                 source     TEXT,
                 host       TEXT,
-                error      TEXT NOT NULL
+                error      TEXT NOT NULL,
+                tenant     TEXT NOT NULL DEFAULT 'default'
             )
             """
         )
@@ -267,7 +269,8 @@ class Storage:
                 actor   TEXT NOT NULL,
                 action  TEXT NOT NULL,
                 target  TEXT,
-                detail  TEXT
+                detail  TEXT,
+                tenant  TEXT NOT NULL DEFAULT 'default'
             )
             """
         )
@@ -892,18 +895,21 @@ class Storage:
         except (TypeError, ValueError):
             return None
 
-    def source_health(self, limit: int = 200, stale_after: int = 900) -> list[dict]:
+    def source_health(self, limit: int = 200, stale_after: int = 900,
+                      tenant: str | None = None) -> list[dict]:
         """Last-seen and volume per (source, host), ordered by recency.
 
         ``stale`` is informational: low-volume collectors (FIM/inventory) can
         legitimately exceed the threshold, while heartbeat sources should not.
         """
         limit = max(1, min(int(limit), 1000))
+        where, params = ("", []) if not tenant else ("WHERE tenant=?", [tenant])
         with self._lock:
             rows = self._conn.execute(
                 "SELECT source, host, COUNT(*) AS n, MAX(ts) AS last "
-                "FROM events GROUP BY source, host ORDER BY last DESC LIMIT ?",
-                (limit,),
+                f"FROM events {where} GROUP BY source, host "
+                "ORDER BY last DESC LIMIT ?",
+                [*params, limit],
             ).fetchall()
         out = []
         for r in rows:
@@ -1203,9 +1209,12 @@ class Storage:
     def record_reject(self, rec: dict) -> None:
         with self._lock:
             self._conn.execute(
-                "INSERT INTO ingest_rejects (ts, event_type, source, host, error) VALUES (?,?,?,?,?)",
+                "INSERT INTO ingest_rejects "
+                "(ts, event_type, source, host, error, tenant) "
+                "VALUES (?,?,?,?,?,?)",
                 (rec.get("time"), rec.get("event_type"), rec.get("source"),
-                 rec.get("host"), rec.get("error", "")),
+                 rec.get("host"), rec.get("error", ""),
+                 str(rec.get("tenant") or "default")[:64]),
             )
             self._conn.execute(
                 "DELETE FROM ingest_rejects WHERE id NOT IN "
@@ -1213,25 +1222,31 @@ class Storage:
             )
             self._conn.commit()
 
-    def recent_rejects(self, limit: int = 100) -> list[dict]:
+    def recent_rejects(self, limit: int = 100,
+                       tenant: str | None = None) -> list[dict]:
+        where, params = ("", []) if not tenant else ("WHERE tenant=?", [tenant])
         with self._lock:
             rows = self._conn.execute(
-                "SELECT ts AS time, event_type, source, host, error "
-                "FROM ingest_rejects ORDER BY id DESC LIMIT ?", (int(limit),)
+                "SELECT ts AS time, event_type, source, host, error, tenant "
+                f"FROM ingest_rejects {where} ORDER BY id DESC LIMIT ?",
+                [*params, int(limit)],
             ).fetchall()
         return [dict(r) for r in rows]
 
     # ---- audit trail ----
     def audit(self, actor: str, action: str, target: str | None = None,
-              detail=None) -> None:
+              detail=None, tenant: str = "default") -> None:
         if isinstance(detail, (dict, list)):
             detail = json.dumps(detail, sort_keys=True)
         elif detail is not None:
             detail = str(detail)
         with self._lock:
             self._conn.execute(
-                "INSERT INTO audit_log (actor, action, target, detail) VALUES (?,?,?,?)",
-                (str(actor), str(action), target, detail[:2000] if detail else None),
+                "INSERT INTO audit_log (actor, action, target, detail, tenant) "
+                "VALUES (?,?,?,?,?)",
+                (str(actor), str(action), target,
+                 detail[:2000] if detail else None,
+                 str(tenant or "default")[:64]),
             )
             self._conn.execute(
                 "DELETE FROM audit_log WHERE id NOT IN "
@@ -1239,13 +1254,15 @@ class Storage:
             )
             self._conn.commit()
 
-    def list_audit(self, limit: int = 500) -> list[dict]:
+    def list_audit(self, limit: int = 500,
+                   tenant: str | None = None) -> list[dict]:
         limit = max(1, min(int(limit), 5000))
+        where, params = ("", []) if not tenant else ("WHERE tenant=?", [tenant])
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, ts, actor, action, target, detail "
-                "FROM audit_log ORDER BY id DESC LIMIT ?",
-                (limit,),
+                "SELECT id, ts, actor, action, target, detail, tenant "
+                f"FROM audit_log {where} ORDER BY id DESC LIMIT ?",
+                [*params, limit],
             ).fetchall()
         return [dict(r) for r in rows]
 

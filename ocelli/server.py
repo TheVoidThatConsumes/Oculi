@@ -421,7 +421,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _audit(self, action: str, target: str | None = None, detail=None,
                actor: str | None = None) -> None:
         try:
-            self.storage.audit(actor or self._actor(), action, target, detail)
+            self.storage.audit(actor or self._actor(), action, target, detail,
+                               tenant=self._tenant_filter() or "default")
         except Exception:
             pass
 
@@ -758,7 +759,8 @@ class _Handler(BaseHTTPRequestHandler):
                 limit = int(qs.get("limit", ["500"])[0])
             except (TypeError, ValueError):
                 self._json(400, {"error": "limit must be an integer"}); return
-            self._json(200, {"audit": self.storage.list_audit(limit)})
+            self._json(200, {"audit": self.storage.list_audit(
+                limit, tenant=self._tenant_filter())})
         elif path == "/api/alerts":
             self._json(200, self.storage.alert_summary(
                 tenant=self._tenant_filter()))
@@ -1280,6 +1282,7 @@ class _Handler(BaseHTTPRequestHandler):
                             "event_type": ev.get("event_type"),
                             "source": ev.get("source"),
                             "host": ev.get("host"),
+                            "tenant": tenant or "default",
                         })
                         continue
                     ev["tenant"] = tenant
@@ -1295,6 +1298,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "event_type": ev.get("event_type") if isinstance(ev, dict) else type(ev).__name__,
                     "source": ev.get("source") if isinstance(ev, dict) else None,
                     "host": ev.get("host") if isinstance(ev, dict) else None,
+                    "tenant": tenant or "default",
                 }
                 reject_records.append(rec)
                 continue
@@ -1406,14 +1410,16 @@ class _Handler(BaseHTTPRequestHandler):
         from . import __version__
         host, port = self.server.server_address[:2]
         ingest = self.storage.ingest_stats()
-        ingest["recent_rejects"] = self.storage.recent_rejects(100)
+        ingest["recent_rejects"] = self.storage.recent_rejects(
+            100, tenant=self._tenant_filter())
         return {
             "version": __version__,
             "status": "ok",
             "uptime_seconds": int(time.time() - self.started_at) if self.started_at else 0,
             "counts": self.storage.counts(tenant=self._tenant_filter()),
             "sources": self.storage.source_health(
-                stale_after=self.health_stale_after
+                stale_after=self.health_stale_after,
+                tenant=self._tenant_filter(),
             ),
             "ingest": ingest,
             "config": {

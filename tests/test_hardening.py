@@ -1338,6 +1338,18 @@ def test_export_parquet_is_optional(tmp_path: Path):
         assert stat.S_IMODE(out.stat().st_mode) == 0o600
 
 
+def test_tenant_audit_and_source_health_scoping(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    s.audit("alice", "case_view", tenant="tenant-a")
+    s.audit("bob", "case_view", tenant="tenant-b")
+    assert [a["actor"] for a in s.list_audit(tenant="tenant-a")] == ["alice"]
+    assert {a["actor"] for a in s.list_audit()} == {"alice", "bob"}
+    s.insert({**_event(id="a1"), "tenant": "tenant-a"})
+    s.insert({**_event(id="b1", host="h2"), "tenant": "tenant-b"})
+    assert s.source_health(tenant="tenant-a")[0]["host"] == "h"
+    assert len(s.source_health()) == 2
+
+
 def test_case_related_finds_shared_entities(tmp_path: Path):
     s = Storage(tmp_path / "e.db")
     ts = "2026-12-01T00:00:00Z"
