@@ -108,7 +108,7 @@ export function histBars(buckets) {
   return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${bars}</svg>`;
 }
 
-function shade(t) { t = Math.max(0.14, Math.min(1, t)); const a = [214, 191, 87], b = [231, 102, 76]; const m = a.map((v, i) => Math.round(v + (b[i] - v) * t)); return `rgb(${m[0]},${m[1]},${m[2]})`; }
+function shade(t) { t = Math.max(0.14, Math.min(1, t)); const a = [0, 212, 255], b = [255, 59, 141]; const m = a.map((v, i) => Math.round(v + (b[i] - v) * t)); return `rgb(${m[0]},${m[1]},${m[2]})`; }
 
 export function worldMap(geo, src, dst) {
   const W = 760, H = 360, P = (lon, lat) => [((lon + 180) / 360) * W, ((90 - lat) / 180) * H];
@@ -119,22 +119,26 @@ export function worldMap(geo, src, dst) {
   geo.forEach((c) => {
     let d = '';
     rings(c).forEach((ring) => { ring.forEach((pt, i) => { const [x, y] = P(pt[0], pt[1]); d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }); d += 'Z'; });
-    land += `<path d="${d}" fill="url(#earthTex)" stroke="#31506f" stroke-width="0.55"/>`;
+    land += `<path d="${d}" fill="#04070b" stroke="#18344a" stroke-width="0.65"/>`;
   });
-  const earthDefs = `<defs><pattern id="earthTex" patternUnits="userSpaceOnUse" width="${W}" height="${H}"><image href="/static/textures/earth-night-1024.webp" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.78"/></pattern></defs>`;
+  let grid = '';
+  for (let x = 0; x <= W; x += 38) grid += `<line x1="${x}" y1="0" x2="${x}" y2="${H}" stroke="#0a1520" stroke-width="0.6"/>`;
+  for (let y = 0; y <= H; y += 38) grid += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#0a1520" stroke-width="0.6"/>`;
+  const frame = `<g fill="none" stroke="#1d5d78" stroke-width="1.2"><path d="M10 28V10h18M${W - 28} 10h18v18M${W - 10} ${H - 28}v18h-18M28 ${H - 10}H10v-18"/></g>`;
+  const radar = `<g fill="none" stroke="#0e3a4d" stroke-width="0.8" opacity="0.8"><circle cx="${W / 2}" cy="${H / 2}" r="70"/><circle cx="${W / 2}" cy="${H / 2}" r="130"/><circle cx="${W / 2}" cy="${H / 2}" r="190"/><line x1="${W / 2}" y1="12" x2="${W / 2}" y2="${H - 12}" stroke-dasharray="3 8"/><line x1="12" y1="${H / 2}" x2="${W - 12}" y2="${H / 2}" stroke-dasharray="3 8"/></g>`;
   const conts = [['NORTH AMERICA', -100, 45], ['SOUTH AMERICA', -60, -15], ['EUROPE', 18, 52], ['AFRICA', 20, 3], ['ASIA', 95, 45], ['OCEANIA', 140, -25]];
-  const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#a7b6cc" font-size="9" font-weight="700" letter-spacing="1" text-anchor="middle" pointer-events="none">${t}</text>`; }).join('');
+  const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#38627a" font-size="8" font-weight="800" letter-spacing="2" text-anchor="middle" pointer-events="none">${t}</text>`; }).join('');
   let dbs = '';
   geo.forEach((c) => { const n = dst[c.iso]; if (!n) return; const [x, y] = P(c.c[0], c.c[1]); const r = (3 + (n / maxD) * 10).toFixed(1);
-    dbs += `<circle class="mapnode" data-pivot-field="data.geoip.dest_ip.iso" data-pivot-value="${esc(c.iso)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="var(--info)" fill-opacity="0.22" stroke="var(--info)" stroke-width="1.4"><title>${esc(c.name)} — destination ×${n} (click to hunt)</title></circle>`; });
+    dbs += `<circle data-pivot-field="data.geoip.dest_ip.iso" data-pivot-value="${esc(c.iso)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="none" stroke="#ff3b8d" stroke-width="1.5" opacity="0.95"><title>${esc(c.name)} — destination ×${n} (click to hunt)</title></circle><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(Number(r) + 4).toFixed(1)}" fill="none" stroke="#ff3b8d" stroke-width="0.7" opacity="0.28" pointer-events="none"/>`; });
   let sbs = '';
   geo.forEach((c) => { const n = src[c.iso]; if (!n) return; const [x, y] = P(c.c[0], c.c[1]); const r = (2.5 + (n / maxS) * 9).toFixed(1); const col = shade(n / maxS);
-    sbs += `<circle class="mapnode" data-pivot-field="data.geoip.src_ip.iso" data-pivot-value="${esc(c.iso)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${col}" fill-opacity="0.8" stroke="${col}"><title>${esc(c.name)} — source ×${n} (click to hunt)</title></circle>`; });
+    sbs += `<circle data-pivot-field="data.geoip.src_ip.iso" data-pivot-value="${esc(c.iso)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${col}" fill-opacity="0.9" stroke="#020406" stroke-width="1"><title>${esc(c.name)} — source ×${n} (click to hunt)</title></circle><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(Number(r) + 4).toFixed(1)}" fill="none" stroke="${col}" stroke-width="0.65" opacity="0.25" pointer-events="none"/>`; });
   const has = Object.keys(src).length || Object.keys(dst).length;
-  const legend = `<div class="maplegend"><div class="lg"><span class="sw" style="background:var(--v9)"></span>source</div><div class="lg"><span class="sw" style="border:1.4px solid var(--info);background:transparent"></span>destination</div></div>`;
+  const legend = `<div class="maplegend"><div class="lg"><span class="sw" style="background:var(--primary)"></span>source</div><div class="lg"><span class="sw" style="border:1.4px solid #ff3b8d;background:transparent"></span>destination</div></div>`;
   const tools = `<div class="maptools"><button class="mz" data-z="1" title="Zoom in">+</button><button class="mz" data-z="-1" title="Zoom out">−</button><button class="mz" data-z="0" title="Reset">⌂</button></div>`;
   const overlay = has ? '' : '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;pointer-events:none;text-align:center">GeoIP not configured — run <span class="mono" style="margin:0 4px">ocelli geoip fetch</span></div>';
-  return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="cursor:grab">${earthDefs}${land}${clabels}${dbs}${sbs}</svg>${legend}${overlay}</div>`;
+  return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="cursor:grab">${grid}${radar}${frame}${land}${clabels}${dbs}${sbs}</svg>${legend}${overlay}</div>`;
 }
 
 export function severityBadge(sev) { return `<span class="badge s-${esc(sev)}"><span class="d"></span>${esc(sev)}</span>`; }
