@@ -237,6 +237,11 @@ ocelli rules test --config server.json --limit 20000 --json
   --output-dir /var/lib/ocelli/cold --format parquet --yes` writes a verified
   cold file first, then removes those events from hot SQLite. `--dry-run`
   previews the move.
+- **Read-only replica** — `ocelli replica --config server.json --peer
+  https://primary:6969 --token … --once` pulls events into a local SQLite
+  node. Use `OCELLI_REPLICA_TOKEN` instead of argv for long-running service
+  use. This is replication, not a multi-writer consensus cluster; failover and
+  write forwarding are not implemented.
 - **Retention** — `storage.retention_days` is enforced every five minutes with
   a WAL checkpoint; case attachments follow the same window.
   `storage.vacuum_interval_days` reclaims deleted pages periodically (`0`

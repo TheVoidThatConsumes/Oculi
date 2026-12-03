@@ -962,6 +962,42 @@ def _cmd_export(args) -> int:
     return 0
 
 
+def _cmd_replica(args) -> int:
+    """Pull events into a read-only replica (not a multi-writer cluster)."""
+    import os
+    from pathlib import Path
+
+    from . import config as config_mod
+    from .replica import ReplicaError, run as replica_run
+    from .storage import Storage
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    db = (cfg.get("storage") or {}).get("path")
+    if not db:
+        print("config has no storage.path", file=sys.stderr)
+        return 1
+    token = args.token or os.environ.get("OCELLI_REPLICA_TOKEN", "")
+    if not token:
+        print("replica: provide --token or OCELLI_REPLICA_TOKEN", file=sys.stderr)
+        return 1
+    storage = Storage(Path(db).expanduser())
+    try:
+        replica_run(storage, args.peer, token, interval=args.interval,
+                    limit=args.limit, cafile=args.cafile,
+                    allow_http=args.allow_http, once=args.once)
+    except ReplicaError as exc:
+        print(f"replica: {exc}", file=sys.stderr)
+        return 1
+    storage.audit(os.environ.get("USER") or "cli", "replica_pull",
+                  target=args.peer,
+                  detail={"once": bool(args.once), "limit": args.limit})
+    return 0
+
+
 def _cmd_archive(args) -> int:
     """Move hot events older than a cutoff into a cold archive file."""
     import os
@@ -1175,6 +1211,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_archive.add_argument("--yes", action="store_true",
                            help="confirm removal from hot storage")
     p_archive.set_defaults(func=_cmd_archive)
+
+    p_replica = sub.add_parser(
+        "replica", help="pull events into a read-only replica")
+    p_replica.add_argument("--config", default="server.json")
+    p_replica.add_argument("--peer", required=True,
+                           help="primary base URL, e.g. https://primary:6969")
+    p_replica.add_argument("--token", default=None,
+                           help="bearer token (or OCELLI_REPLICA_TOKEN)")
+    p_replica.add_argument("--interval", type=float, default=10)
+    p_replica.add_argument("--limit", type=int, default=1000)
+    p_replica.add_argument("--cafile", default=None,
+                           help="CA bundle for the primary's TLS certificate")
+    p_replica.add_argument("--allow-http", action="store_true",
+                           help="allow loopback HTTP only (explicit)")
+    p_replica.add_argument("--once", action="store_true")
+    p_replica.set_defaults(func=_cmd_replica)
 
     return parser
 
