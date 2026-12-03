@@ -133,6 +133,30 @@ lazily, so an IdP outage does not prevent the server from starting or local
 password login from working. Endpoints must be HTTPS; plain HTTP is allowed
 only for loopback providers with `allow_insecure_http`.
 
+SAML 2.0 SP-initiated login is available with `pip install ocelli[saml]`:
+
+```json
+"saml": {
+  "enabled": true,
+  "sp_entity_id": "urn:ocelli:sp",
+  "acs_url": "https://localhost:7777/auth/saml/acs",
+  "sso_url": "https://idp.example/saml/sso",
+  "idp_entity_id": "https://idp.example",
+  "idp_cert": "~/.config/ocelli/idp-signing.pem",
+  "username_attribute": "uid",
+  "role_attribute": "role",
+  "tenant_attribute": "tenant",
+  "default_role": "viewer",
+  "admin_emails": ["soc-admin@example.com"]
+}
+```
+
+The SP metadata is at `https://localhost:7777/auth/saml/metadata`. The ACS
+verifies the XML signature against the pinned IdP certificate with `signxml`,
+then checks issuer, audience, destination, recipient, `InResponseTo`, and
+NotOnOrAfter conditions before creating a session. Unsigned or
+signature-invalid assertions are rejected.
+
 ### Tenancy
 
 `tenancy.enabled` (default on) scopes events, queries, cases, comments,
@@ -394,6 +418,8 @@ fetch only — nothing is downloaded automatically.
 | `POST` | `/auth/login` · `/auth/logout` | session token; accepts `otp` when MFA is enabled |
 | `GET` | `/api/auth` | public login-method discovery (local/OIDC) |
 | `GET` | `/auth/oidc/start` · `/auth/oidc/callback` | OIDC PKCE login flow |
+| `GET` | `/auth/saml/metadata` | SAML SP metadata |
+| `GET/POST` | `/auth/saml/start` · `/auth/saml/acs` | SAML SP-initiated login |
 | `GET` | `/api/cases/<id>` | case state, comments, evidence |
 | `POST` | `/api/cases/<id>/comments` | append an investigation comment |
 | `POST` | `/api/cases/<id>/evidence` | append structured evidence |

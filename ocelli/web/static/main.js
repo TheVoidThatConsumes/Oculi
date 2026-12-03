@@ -985,14 +985,22 @@ async function boot() {
   if (!currentUser) showLogin('');
   const authCfg = await api.authConfig();
   const loginForm = document.getElementById('loginForm');
-  if (loginForm && authCfg && authCfg.oidc && authCfg.oidc.enabled) {
-    const sso = document.createElement('a');
-    sso.className = 'btn pri';
-    sso.style.cssText = 'display:block;text-align:center;margin:8px 0;text-decoration:none';
-    sso.textContent = 'Sign in with ' + (authCfg.oidc.name || 'SSO');
-    sso.href = '/auth/oidc/start?next=' + encodeURIComponent('/');
+  if (loginForm && authCfg) {
+    const providers = [
+      ['oidc', '/auth/oidc/start'],
+      ['saml', '/auth/saml/start'],
+    ];
     const err = document.getElementById('loginErr');
-    loginForm.insertBefore(sso, err);
+    providers.forEach(([key, href]) => {
+      const p = authCfg[key];
+      if (!p || !p.enabled) return;
+      const sso = document.createElement('a');
+      sso.className = 'btn pri';
+      sso.style.cssText = 'display:block;text-align:center;margin:8px 0;text-decoration:none';
+      sso.textContent = 'Sign in with ' + (p.name || key.toUpperCase());
+      sso.href = href + '?next=' + encodeURIComponent('/');
+      loginForm.insertBefore(sso, err);
+    });
   }
   if (loginForm && authCfg && authCfg.local === false) {
     ['loginUser', 'loginPass', 'loginOtp'].forEach((id) => {

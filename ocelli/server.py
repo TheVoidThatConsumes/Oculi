@@ -46,6 +46,7 @@ from .contracts import validate_event_contract
 from .storage import Storage, MAX_ATTACHMENT_BYTES
 from .auth import Auth, RateLimiter, TokenBucketLimiter
 from .oidc import OIDCClient, OIDCError
+from .saml import SAMLClient, SAMLError
 from .correlate import Correlator
 from .enrich import enrich
 from .alerting import emit as emit_alert
@@ -148,6 +149,7 @@ class _Handler(BaseHTTPRequestHandler):
     ingest_limiter: TokenBucketLimiter | None = None
     tenancy_enabled: bool = False
     oidc: OIDCClient | None = None
+    saml: SAMLClient | None = None
     last_reject_alert_at: float = 0.0
     _ingest_lock = threading.Lock()
 
@@ -478,11 +480,33 @@ class _Handler(BaseHTTPRequestHandler):
 
         if path == "/api/auth":
             self._json(200, {
-                "local": not bool(self.oidc and
-                                  self.oidc.cfg.get("disable_local")),
+                "local": not bool((self.oidc and
+                                   self.oidc.cfg.get("disable_local"))
+                                  or (self.saml and
+                                      self.saml.cfg.get("disable_local"))),
                 "oidc": self.oidc.public_config() if self.oidc else
                         {"enabled": False},
+                "saml": self.saml.public_config() if self.saml else
+                        {"enabled": False},
             })
+        elif path == "/auth/saml/metadata":
+            if not self.saml:
+                self._json(404, {"error": "SAML is not configured"}); return
+            body = self.saml.metadata().encode()
+            self._bytes(200, body, "application/samlmetadata+xml")
+        elif path == "/auth/saml/start":
+            if not self.saml:
+                self._json(404, {"error": "SAML is not configured"}); return
+            qs = parse_qs(urlparse(self.path).query)
+            next_path = qs.get("next", ["/"])[0]
+            if not next_path.startswith("/") or next_path.startswith("//"):
+                next_path = "/"
+            flow = self.saml.start(next_path)
+            cookie = (f"ocelli_saml={flow['state']}; HttpOnly; "
+                      "SameSite=Lax; Path=/; Max-Age=600")
+            if self.tls:
+                cookie += "; Secure"
+            self._redirect(flow["url"], {"Set-Cookie": cookie})
         elif path == "/auth/oidc/start":
             if not self.oidc:
                 self._json(404, {"error": "OIDC is not configured"}); return
@@ -762,6 +786,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(403, {"error": "cross-origin request rejected"})
             return
         if not self._rate_ok(path) or not self._body_ok():
+            return
+
+        if path == "/auth/saml/acs":
+            self._saml_acs()
             return
 
         if path == "/api/search":
@@ -1080,8 +1108,51 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     # ---- handlers ----
+    def _saml_acs(self) -> None:
+        if not self.saml:
+            self._json(404, {"error": "SAML is not configured"}); return
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b""
+        try:
+            form = parse_qs(raw.decode())
+        except UnicodeDecodeError:
+            self._json(400, {"error": "invalid SAML form"}); return
+        state = (form.get("RelayState") or [""])[0]
+        cookie_state = ""
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == "ocelli_saml":
+                cookie_state = value
+        if not state or not hmac.compare_digest(cookie_state, state):
+            self._json(401, {"error": "SAML state mismatch"}); return
+        try:
+            pending = self.saml.consume(state)
+            encoded = (form.get("SAMLResponse") or [""])[0]
+            xml_bytes = base64.b64decode(encoded, validate=True)
+            claims = self.saml.verify_response(
+                xml_bytes, pending["request_id"])
+            identity = self.saml.identity(claims)
+        except (SAMLError, binascii.Error, ValueError) as exc:
+            self._audit("login_saml_failed", target="saml",
+                        detail={"error": str(exc)[:200]},
+                        actor="anonymous")
+            self._json(401, {"error": "SAML login failed"}); return
+        token = self.auth.external_login(
+            identity["username"], identity["role"], identity["tenant"])
+        max_age = self.auth.session_ttl if self.auth.session_ttl > 0 else 86400
+        cookie = (f"ocelli_session={token}; HttpOnly; SameSite=Strict; "
+                  f"Path=/; Max-Age={max_age}")
+        if self.tls:
+            cookie += "; Secure"
+        self._audit("login_saml", target=identity["username"],
+                    detail={"ip": self.client_address[0]
+                            if self.client_address else "?"},
+                    actor=identity["username"])
+        self._redirect(pending["next"], {"Set-Cookie": cookie})
+
     def _login(self) -> None:
-        if self.oidc and self.oidc.cfg.get("disable_local"):
+        if ((self.oidc and self.oidc.cfg.get("disable_local"))
+                or (self.saml and self.saml.cfg.get("disable_local"))):
             self._json(403, {"error": "local login is disabled; use SSO"})
             return
         length = int(self.headers.get("Content-Length", "0"))
@@ -1475,6 +1546,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    alerting_cfg: dict | None = None, alerting_dir=None,
                    sigma_rules=None, case_window_seconds: int = 86400,
                    oidc: OIDCClient | None = None,
+                   saml: SAMLClient | None = None,
                    tenancy_enabled: bool = False):
     class Handler(_Handler):
         pass
@@ -1489,6 +1561,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.sigma_agg = sigma_engine.AggregationEngine()
     Handler.case_window_seconds = max(0, min(int(case_window_seconds), 30 * 86400))
     Handler.oidc = oidc
+    Handler.saml = saml
     Handler.tenancy_enabled = bool(tenancy_enabled)
     return Handler
 
@@ -1587,13 +1660,20 @@ def run(config_path: str) -> None:
             oidc_client = OIDCClient(oidc_cfg)
         except OIDCError as exc:
             raise SystemExit(f"ocelli: invalid OIDC configuration: {exc}")
+    saml_client = None
+    saml_cfg = auth_cfg.get("saml") or {}
+    if saml_cfg.get("enabled"):
+        try:
+            saml_client = SAMLClient(saml_cfg)
+        except SAMLError as exc:
+            raise SystemExit(f"ocelli: invalid SAML configuration: {exc}")
     auth = Auth(
         users_file=auth_cfg.get("users_file"),
         require_auth=bool(auth_cfg.get("rbac", False)
                           or auth_cfg.get("require_auth", False)
-                          or oidc_client),
+                          or oidc_client or saml_client),
         session_ttl=session_ttl,
-        allow_external=bool(oidc_client),
+        allow_external=bool(oidc_client or saml_client),
     )
     if auth.startup_error:
         raise SystemExit(f"ocelli: refusing to start with unsafe auth state: {auth.startup_error}")
@@ -1673,7 +1753,7 @@ def run(config_path: str) -> None:
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
                              alerting_cfg, alerting_dir, sigma_rules,
                              case_window_seconds=case_window,
-                             oidc=oidc_client,
+                             oidc=oidc_client, saml=saml_client,
                              tenancy_enabled=tenancy_enabled)
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}
     if rate_cfg.get("enabled", True):
