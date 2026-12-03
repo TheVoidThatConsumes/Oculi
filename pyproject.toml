@@ -51,8 +51,9 @@ yara     = ["yara-python>=4.5"]
 geoip    = ["geoip2>=4.8"]
 parquet  = ["pyarrow>=15"]
 saml     = ["signxml>=4.2,<5"]
-full     = ["ocelli[suricata,zeek,rsyslog,sagan,sigma,yara,geoip,parquet,saml]"]
-dev      = ["pytest>=8.0", "signxml>=4.2,<5"]
+postgres = ["psycopg[binary]>=3.2"]
+full     = ["ocelli[suricata,zeek,rsyslog,sagan,sigma,yara,geoip,parquet,saml,postgres]"]
+dev      = ["pytest>=8.0", "signxml>=4.2,<5", "psycopg[binary]>=3.2"]
 
 [project.scripts]
 ocelli = "ocelli.cli:main"

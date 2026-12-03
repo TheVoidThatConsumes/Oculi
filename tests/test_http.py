@@ -132,7 +132,7 @@ def login(base: str, username: str) -> str:
                                     {"username": username, "password": "pw"})
     assert status == 200
     cookie = headers.get("Set-Cookie", "")
-    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    assert "HttpOnly" in cookie and "SameSite=Lax" in cookie
     assert "Secure" in cookie
     assert "Domain=" not in cookie
     return json.loads(body)["token"]
@@ -348,16 +348,17 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
         {**event, "id": "batch-1"},
         {**event, "id": "batch-2"},
         {**event, "id": "batch-1"},
-        {**event, "id": ""},
+        {**event, "id": "bad-1"},
     ]
-    # Empty-string ids are allowed (no dedupe); a missing host is not.
+    # A missing host is rejected; the response identifies the failed event id
+    # so a producer can dead-letter exactly that row.
     del batch[3]["host"]
     status, body, _ = request(base, "/ingest", "POST", batch, admin)
     result = json.loads(body)
     assert status == 200
     assert result["accepted"] == 2
     assert result["duplicates"] == 1
-    assert result["rejected"]
+    assert result["rejected"][0]["id"] == "bad-1"
 
     # Duplicate cases can be merged without losing investigation history.
     assert request(base, "/api/cases/case-2/merge", "POST",

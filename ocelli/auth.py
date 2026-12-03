@@ -256,24 +256,103 @@ class Auth:
         return "ok", token
 
     def external_login(self, username: str, role: str = "viewer",
-                       tenant: str = "default") -> str:
+                       tenant: str = "default", *, subject: str | None = None,
+                       sid: str | None = None) -> str:
         """Create an in-memory session for an externally authenticated user.
 
         OIDC/SAML users are not written to users.json; the identity provider
-        owns their credentials and lifecycle.
+        owns their credentials and lifecycle.  If SCIM has provisioned the
+        user locally, its role/tenant/disabled state is authoritative so
+        deprovisioning takes effect immediately.
         """
+        username = str(username)[:200]
+        local = self._users.get(username)
+        if local:
+            if local.get("disabled"):
+                raise ValueError("user is disabled")
+            role = local.get("role", role)
+            tenant = local.get("tenant", tenant)
         if role not in ROLES:
             role = "viewer"
         token = secrets.token_urlsafe(32)
         self._sessions[token] = {
-            "username": str(username)[:200],
+            "username": username,
             "role": role,
             "tenant": str(tenant or "default")[:64],
             "created": time.time(),
             "mfa": False,
             "external": True,
+            "subject": str(subject)[:200] if subject else None,
+            "sid": str(sid)[:200] if sid else None,
         }
         return token
+
+    def logout_external(self, *, subject: str | None = None,
+                        sid: str | None = None) -> int:
+        """Revoke external sessions by OIDC subject or session id."""
+        if not subject and not sid:
+            return 0
+        removed = 0
+        for token, session in list(self._sessions.items()):
+            if not session.get("external"):
+                continue
+            if ((subject and session.get("subject") == subject)
+                    or (sid and session.get("sid") == sid)):
+                self._sessions.pop(token, None)
+                removed += 1
+        return removed
+
+    def upsert_scim_user(self, username: str, role: str = "viewer",
+                         tenant: str = "default", *, active: bool = True,
+                         email: str | None = None) -> dict[str, Any]:
+        """Create/update a SCIM-provisioned user without a usable password.
+
+        SSO remains the credential path; the random hash makes local password
+        login impossible until an operator sets one explicitly.
+        """
+        username = str(username or "").strip()[:200]
+        if not username or any(ord(c) < 32 for c in username):
+            raise ValueError("invalid userName")
+        if role not in ROLES:
+            raise ValueError(f"role must be one of {ROLES}")
+        tenant = str(tenant or "default")[:64] or "default"
+        email = (str(email).strip()[:320] if email else None)
+        u = self._users.get(username)
+        if u is None:
+            digest, salt = hash_password(secrets.token_urlsafe(32))
+            u = {
+                "username": username, "hash": digest, "salt": salt,
+                "iterations": _PBKDF2_ITERS, "role": role,
+                "tenant": tenant, "source": "scim",
+            }
+            self._users[username] = u
+        u["role"] = role
+        u["tenant"] = tenant
+        u["email"] = email
+        u["disabled"] = not active
+        u["source"] = "scim"
+        self._credentials[username] = (
+            u.get("hash"), u.get("salt"), u.get("iterations"),
+            u.get("role", "viewer"), u.get("tenant", "default"),
+            bool(u.get("disabled")),
+            bool((u.get("mfa") or {}).get("enabled")),
+        )
+        if not active:
+            self._clear_sessions(username)
+        self.save_users()
+        return self.scim_user(username)
+
+    def scim_user(self, username: str) -> dict[str, Any]:
+        u = self._users.get(username)
+        if not u:
+            raise KeyError(username)
+        return {
+            "username": u["username"],
+            "role": u.get("role", "viewer"),
+            "tenant": u.get("tenant", "default"),
+            "active": not bool(u.get("disabled")),
+            "email": u.get("email"),
+        }
 
     def enable_mfa(self, username: str) -> tuple[str, str, list[str]]:
         """Enable TOTP for a user and return secret, URI and recovery codes."""

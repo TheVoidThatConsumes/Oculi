@@ -201,27 +201,27 @@ class OIDCClient:
             raise OIDCError("provider did not return an id_token")
         return self.verify_id_token(id_token, nonce)
 
-    def verify_id_token(self, token: str, nonce: str,
-                        _retry: bool = True) -> dict:
+    def _verify_jwt(self, token: str, *, nonce: str | None = None,
+                    require_exp: bool = True, _retry: bool = True) -> dict:
         parts = token.split(".")
         if len(parts) != 3:
-            raise OIDCError("malformed ID token")
+            raise OIDCError("malformed JWT")
         try:
             header = json.loads(_b64decode(parts[0]))
             claims = json.loads(_b64decode(parts[1]))
             signature = _b64decode(parts[2])
         except Exception as exc:
-            raise OIDCError("malformed ID token") from exc
+            raise OIDCError("malformed JWT") from exc
         alg = header.get("alg")
         if alg not in ("RS256", "ES256"):
-            raise OIDCError(f"unsupported ID-token algorithm: {alg}")
+            raise OIDCError(f"unsupported JWT algorithm: {alg}")
         keys = self.jwks().get("keys") or []
         kid = header.get("kid")
         candidates = [k for k in keys if not kid or k.get("kid") == kid]
         if not candidates and len(keys) == 1:
             candidates = keys
         if not candidates:
-            raise OIDCError("no matching JWKS key for ID token")
+            raise OIDCError("no matching JWKS key for JWT")
         signing_input = (parts[0] + "." + parts[1]).encode()
         verified = False
         for jwk in candidates:
@@ -240,26 +240,57 @@ class OIDCClient:
         if not verified and _retry:
             # Key rotation is common; refresh JWKS once before failing.
             self._jwks = None
-            return self.verify_id_token(token, nonce, _retry=False)
+            return self._verify_jwt(token, nonce=nonce,
+                                    require_exp=require_exp, _retry=False)
         if not verified:
-            raise OIDCError("ID-token signature verification failed")
+            raise OIDCError("JWT signature verification failed")
         now = time.time()
         if str(claims.get("iss", "")).rstrip("/") != self.issuer:
-            raise OIDCError("ID-token issuer mismatch")
+            raise OIDCError("JWT issuer mismatch")
         aud = claims.get("aud")
         auds = aud if isinstance(aud, list) else [aud]
         if self.client_id not in [str(x) for x in auds]:
-            raise OIDCError("ID-token audience mismatch")
+            raise OIDCError("JWT audience mismatch")
         try:
-            if float(claims.get("exp", 0)) + 60 < now:
-                raise OIDCError("ID token has expired")
-            if float(claims.get("nbf", 0)) - 60 > now:
-                raise OIDCError("ID token is not yet valid")
+            if require_exp and claims.get("exp") is None:
+                raise OIDCError("JWT is missing exp")
+            if claims.get("exp") is not None and float(claims["exp"]) + 60 < now:
+                raise OIDCError("JWT has expired")
+            if claims.get("nbf") is not None and float(claims["nbf"]) - 60 > now:
+                raise OIDCError("JWT is not yet valid")
         except (TypeError, ValueError) as exc:
-            raise OIDCError("ID token has invalid time claims") from exc
-        if not claims.get("nonce") or not secrets.compare_digest(
-                str(claims["nonce"]), str(nonce)):
-            raise OIDCError("ID-token nonce mismatch")
+            raise OIDCError("JWT has invalid time claims") from exc
+        if nonce is not None:
+            if not claims.get("nonce") or not secrets.compare_digest(
+                    str(claims["nonce"]), str(nonce)):
+                raise OIDCError("JWT nonce mismatch")
+        return claims
+
+    def verify_id_token(self, token: str, nonce: str,
+                        _retry: bool = True) -> dict:
+        return self._verify_jwt(token, nonce=nonce, require_exp=True,
+                                _retry=_retry)
+
+    def verify_logout_token(self, token: str) -> dict:
+        """Validate an OIDC back-channel logout token."""
+        claims = self._verify_jwt(token, nonce=None, require_exp=False)
+        if "nonce" in claims:
+            raise OIDCError("logout token must not contain a nonce")
+        events = claims.get("events")
+        if not isinstance(events, dict) or (
+                "http://schemas.openid.net/event/backchannel-logout"
+                not in events):
+            raise OIDCError("logout token is missing the back-channel event")
+        if not claims.get("sub") and not claims.get("sid"):
+            raise OIDCError("logout token has neither sub nor sid")
+        if not claims.get("jti"):
+            raise OIDCError("logout token is missing jti")
+        try:
+            iat = float(claims.get("iat", 0))
+        except (TypeError, ValueError) as exc:
+            raise OIDCError("logout token has invalid iat") from exc
+        if iat + 600 < time.time():
+            raise OIDCError("logout token is too old")
         return claims
 
     # ---- identity mapping -------------------------------------------------

@@ -50,11 +50,14 @@ class Storage:
     """
 
     def __init__(self, path: str | Path, retention_days: int = 90,
-                 vacuum_interval_days: int = 30):
+                 vacuum_interval_days: int = 30, envelope=None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.retention_days = retention_days
         self.vacuum_interval_days = max(0, int(vacuum_interval_days))
+        # Optional per-tenant envelope cipher.  When set, case attachments are
+        # encrypted at rest; legacy plaintext attachments remain readable.
+        self.envelope = envelope
         self._lock = threading.Lock()
         self._fts = False
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
@@ -1443,13 +1446,18 @@ class Storage:
         if len(data) > MAX_ATTACHMENT_BYTES:
             raise ValueError(f"attachment exceeds {MAX_ATTACHMENT_BYTES} bytes")
         digest = hashlib.sha256(data).hexdigest()
+        stored = data
+        if self.envelope is not None:
+            tenant = self._case_tenant(case_id)
+            stored = self.envelope.encrypt_bytes(
+                data, tenant, purpose=b"attachment")
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO case_attachments "
                 "(case_id, actor, filename, sha256, size, note, data) "
                 "VALUES (?,?,?,?,?,?,?)",
                 (case_id, str(actor)[:200], filename, digest, len(data),
-                 (str(note)[:5000] if note else None), data),
+                 (str(note)[:5000] if note else None), stored),
             )
             self._conn.commit()
             row = self._conn.execute(
@@ -1468,6 +1476,14 @@ class Storage:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def _case_tenant(self, case_id: str) -> str:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT tenant FROM case_state WHERE id=?",
+                (str(case_id)[:64],),
+            ).fetchone()
+        return (str(row["tenant"]) if row and row["tenant"] else "default")
+
     def get_case_attachment(self, case_id: str, attachment_id: int) -> dict | None:
         with self._lock:
             row = self._conn.execute(
@@ -1475,7 +1491,14 @@ class Storage:
                 "FROM case_attachments WHERE id=? AND case_id=?",
                 (int(attachment_id), str(case_id)[:64]),
             ).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        out = dict(row)
+        data = out.get("data")
+        if self.envelope is not None and isinstance(data, bytes) and data[:4] == b"OCL1":
+            out["data"] = self.envelope.decrypt_bytes(
+                data, self._case_tenant(case_id), purpose=b"attachment")
+        return out
 
     def merge_cases(self, target: str, source: str) -> dict:
         """Move comments/evidence from source into target and close source."""
@@ -1564,6 +1587,23 @@ class Storage:
     def _event_entities(ev: dict) -> set[tuple[str, str]]:
         data = ev.get("data") or {}
         out: set[tuple[str, str]] = set()
+
+        def add(value, kind: str) -> None:
+            if isinstance(value, str) and value.strip():
+                out.add((kind, value.strip()[:200]))
+
+        # Producers such as Wyrm put normalized identity fields in the
+        # envelope's top-level ``entities`` object.  Older events only had
+        # them under ``data``; support both so case correlation does not
+        # silently miss wireless/VPN/honeypot entities.
+        entities = ev.get("entities")
+        if isinstance(entities, dict):
+            for field, kind in (
+                    ("src_ip", "ip"), ("dest_ip", "ip"), ("peer", "peer"),
+                    ("user", "user"), ("mac", "mac"), ("bssid", "mac"),
+                    ("session_id", "session")):
+                add(entities.get(field), kind)
+
         mapping = (
             ("src_ip", "ip"), ("dest_ip", "ip"), ("src_user", "user"),
             ("user", "user"), ("mac", "mac"), ("bssid", "mac"),
@@ -1571,19 +1611,22 @@ class Storage:
             ("remote_gateway", "ip"), ("peer", "ip"),
         )
         for field, kind in mapping:
-            value = data.get(field)
-            if isinstance(value, str) and value.strip():
-                out.add((kind, value.strip()[:200]))
+            add(data.get(field), kind)
+        wifi = data.get("wifi")
+        if isinstance(wifi, dict):
+            for field in ("src_mac", "dest_mac", "bssid"):
+                add(wifi.get(field), "mac")
+        honeypot = data.get("honeypot")
+        if isinstance(honeypot, dict):
+            add(honeypot.get("peer_ip"), "ip")
         vpn = data.get("vpn")
         if isinstance(vpn, dict):
-            for field, kind in (("remote_gateway", "ip"), ("peer", "ip"),
-                                ("connection", "vpn")):
-                value = vpn.get(field)
-                if isinstance(value, str) and value.strip():
-                    out.add((kind, value.strip()[:200]))
+            for field, kind in (("remote_gateway", "ip"), ("peer", "vpn_peer"),
+                                ("connection", "vpn"),
+                                ("session_id", "session")):
+                add(vpn.get(field), kind)
         host = ev.get("host")
-        if isinstance(host, str) and host.strip():
-            out.add(("host", host.strip()[:200]))
+        add(host, "host")
         return out
 
     def case_related(self, case_id: str, window_seconds: int = 86400,

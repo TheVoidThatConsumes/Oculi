@@ -1,0 +1,95 @@
+# Disposable Patroni/etcd HA drill. Not a production deployment.
+services:
+  etcd1:
+    image: quay.io/coreos/etcd:v3.5.15
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd1
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd1:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd1:2380
+      - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+      - --initial-cluster-token=ocelli-etcd
+      - --initial-cluster-state=new
+    volumes:
+      - etcd1:/etcd-data
+
+  etcd2:
+    image: quay.io/coreos/etcd:v3.5.15
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd2
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd2:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd2:2380
+      - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+      - --initial-cluster-token=ocelli-etcd
+      - --initial-cluster-state=new
+    volumes:
+      - etcd2:/etcd-data
+
+  etcd3:
+    image: quay.io/coreos/etcd:v3.5.15
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd3
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd3:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd3:2380
+      - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+      - --initial-cluster-token=ocelli-etcd
+      - --initial-cluster-state=new
+    volumes:
+      - etcd3:/etcd-data
+
+  patroni1:
+    build:
+      context: .
+      dockerfile: Dockerfile.patroni
+    environment:
+      PATRONI_NAME: patroni1
+      PATRONI_RESTAPI_CONNECT_ADDRESS: patroni1:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: patroni1:5432
+    ports:
+      - "127.0.0.1:8008:8008"
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - patroni1:/data/patroni
+    depends_on: [etcd1, etcd2, etcd3]
+
+  patroni2:
+    build:
+      context: .
+      dockerfile: Dockerfile.patroni
+    environment:
+      PATRONI_NAME: patroni2
+      PATRONI_RESTAPI_CONNECT_ADDRESS: patroni2:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: patroni2:5432
+    ports:
+      - "127.0.0.1:8009:8008"
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - patroni2:/data/patroni
+    depends_on: [etcd1, etcd2, etcd3]
+
+  haproxy:
+    image: haproxy:2.9-alpine
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "127.0.0.1:15432:5432"
+      - "127.0.0.1:8404:8404"
+    depends_on: [patroni1, patroni2]
+
+volumes:
+  etcd1:
+  etcd2:
+  etcd3:
+  patroni1:
+  patroni2:

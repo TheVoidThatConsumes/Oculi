@@ -1,10 +1,12 @@
 # Ocelli enterprise reference stack (phase 1)
 
-Status: **reference design, not wired into the runtime yet.**
+Status: **phase 1 migrations and security controls implemented; the live
+runtime remains SQLite-backed.**
 
-The production SQLite path remains the edge/single-node tier. This directory is
-the starting point for the PostgreSQL enterprise tier described in
-[`../docs/ENTERPRISE-ARCH.md`](../docs/ENTERPRISE-ARCH.md).
+The production SQLite path remains the edge/single-node tier. PostgreSQL now
+has a tested migration path, RLS verification in CI, envelope encryption, and
+SCIM/back-channel logout. Query/search API parity and the PostgreSQL storage
+runtime are the remaining cutover work.
 
 ## What is here
 
@@ -55,12 +57,26 @@ network HSM; the local compose stack does not provide an HSM.
 - Connected release workstation for Apple notarization/Windows timestamping;
   air-gapped sites consume verified artifacts through an internal mirror.
 
-## Not implemented yet
+## Implemented phase 1
 
-- Python PostgreSQL storage adapter and migration from SQLite.
-- Application-side envelope encryption and key rotation.
-- Partition maintenance automation.
-- Query/search API parity.
-- HA/failover automation and backup/restore drills.
-- SCIM/back-channel logout integration.
-- Parquet writer/query integration in Ocelli.
+- `ocelli migrate postgres` copies events, audit, cases, comments, and rejects
+  from SQLite; event payloads are encrypted and partitions are created on
+  demand for migrated timestamps.
+- `ocelli/envelope.py`: per-tenant DEKs, local/Vault Transit providers,
+  rotation, tenant-bound AEAD, and attachment encryption at rest.
+- `verify.sql` + CI: cross-tenant reads, blocked cross-tenant writes, unset
+  tenant context, and admin bypass are executable checks.
+- SCIM 2.0 users plus OIDC back-channel logout (see
+  [`../docs/IDENTITY.md`](../docs/IDENTITY.md)).
+- GPG release signing with verified CI signatures (see
+  [`../docs/RELEASE-SIGNING.md`](../docs/RELEASE-SIGNING.md)).
+
+## Remaining cutover
+
+- PostgreSQL storage adapter with query/search/case API parity; the migration
+  is a one-way copy, not a dual-write runtime.
+- Patroni/etcd failover and backup/restore drills.
+- Vault + PKCS#11 HSM deployment (the provider and rotation logic exist).
+- S3/Parquet cold-tier query integration and Valkey caching.
+- True multi-writer clustering/sharding; the current design is a single
+  writer with read replicas.

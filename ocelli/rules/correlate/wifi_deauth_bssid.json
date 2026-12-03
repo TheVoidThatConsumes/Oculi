@@ -1,0 +1,25 @@
+{
+  "id": "OCELLI-WIFI-DEAUTH-BSSID-001",
+  "type": "threshold",
+  "title": "Wireless deauth/disassoc pressure against one BSSID",
+  "severity": "HIGH",
+  "category": "wireless-ids",
+  "description": "Aggregates deauth/disassoc evidence by target BSSID so source-MAC randomisation does not hide a sustained attack.",
+  "match": {
+    "event_type": "alert",
+    "all": [
+      {"field": "data.alert.category", "equals": "wireless-ids"},
+      {"field": "data.wifi.bssid", "exists": true}
+    ],
+    "any": [
+      {"field": "data.alert.signature", "contains": "DEAUTH"},
+      {"field": "data.alert.signature", "contains": "DISASSOC"}
+    ]
+  },
+  "threshold": {
+    "count": 20,
+    "window_seconds": 60,
+    "group_by": "data.wifi.bssid"
+  },
+  "throttle_seconds": 60
+}

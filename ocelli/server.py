@@ -44,9 +44,11 @@ from .init import secure_tls_permissions
 from .schema import validate_event, ValidationError
 from .contracts import validate_event_contract
 from .storage import Storage, MAX_ATTACHMENT_BYTES
+from .envelope import EnvelopeCipher, EnvelopeError
 from .auth import Auth, RateLimiter, TokenBucketLimiter
 from .oidc import OIDCClient, OIDCError
 from .saml import SAMLClient, SAMLError
+from .scim import SCIM, SCIMError, BASE as SCIM_BASE
 from .correlate import Correlator
 from .enrich import enrich
 from .alerting import emit as emit_alert
@@ -154,6 +156,7 @@ class _Handler(BaseHTTPRequestHandler):
     tenant_quotas: dict = {}
     oidc: OIDCClient | None = None
     saml: SAMLClient | None = None
+    scim: SCIM | None = None
     last_reject_alert_at: float = 0.0
     _ingest_lock = threading.Lock()
 
@@ -445,6 +448,49 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _scim(self, method: str) -> None:
+        """Dispatch a SCIM 2.0 request after bearer-token authentication."""
+        if not self.scim or not self.scim.authorized(self.headers):
+            self._json(401, {
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+                "detail": "unauthorized", "status": "401",
+            }, {"WWW-Authenticate": "Bearer"})
+            return
+        path = urlparse(self.path).path
+        body = None
+        if method in ("POST", "PUT", "PATCH"):
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            raw = self.rfile.read(length) if length else b""
+            try:
+                body = json.loads(raw or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+                    "detail": "invalid JSON", "status": "400",
+                })
+                return
+        try:
+            status, payload, headers = self.scim.handle(
+                method, path, parse_qs(urlparse(self.path).query), body)
+        except SCIMError as exc:
+            err = {
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+                "detail": exc.detail,
+                "status": str(exc.status),
+            }
+            if exc.scim_type:
+                err["scimType"] = exc.scim_type
+            self._json(exc.status, err)
+            return
+        if status == 204:
+            self.send_response(204)
+            self.send_header("Cache-Control", "no-store")
+            self._security_headers()
+            self._cors()
+            self.end_headers()
+            return
+        self._json(status, payload, headers)
+
     def do_GET(self):  # noqa: N802
         path = urlparse(self.path).path
         if not self._host_ok():
@@ -463,6 +509,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
         if not self._rate_ok(path):
+            return
+        if path.startswith(SCIM_BASE):
+            self._scim("GET")
             return
 
         if path in ("/", "/index.html"):
@@ -566,11 +615,19 @@ class _Handler(BaseHTTPRequestHandler):
                             detail={"error": str(exc)[:200]},
                             actor="anonymous")
                 self._json(401, {"error": "OIDC login failed"}); return
-            token = self.auth.external_login(
-                identity["username"], identity["role"], identity["tenant"])
+            try:
+                token = self.auth.external_login(
+                    identity["username"], identity["role"], identity["tenant"],
+                    subject=str(claims.get("sub") or "") or None,
+                    sid=str(claims.get("sid") or "") or None)
+            except ValueError:
+                self._audit("login_oidc_disabled",
+                            target=identity["username"], actor="anonymous")
+                self._json(403, {"error": "user is disabled"})
+                return
             session = self.auth.session(token) or {}
             max_age = self.auth.session_ttl if self.auth.session_ttl > 0 else 86400
-            cookie = (f"ocelli_session={token}; HttpOnly; SameSite=Strict; "
+            cookie = (f"ocelli_session={token}; HttpOnly; SameSite=Lax; "
                       f"Path=/; Max-Age={max_age}")
             if self.tls:
                 cookie += "; Secure"
@@ -830,16 +887,24 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.tls and path == "/ingest":
             self._json(426, {"error": "event ingest requires the TLS listener"})
             return
-        # SAML ACS is a cross-site POST from the IdP; its RelayState cookie,
-        # one-time state, and signed assertion are the CSRF/replay controls.
-        if path != "/auth/saml/acs" and not self._origin_ok():
+        # SAML ACS and OIDC back-channel logout are cross-site POSTs from the
+        # IdP; their signed assertion/logout token is the authenticity control.
+        # SCIM is server-to-server and uses its own bearer token.
+        if path not in ("/auth/saml/acs", "/auth/oidc/logout",
+                        "/auth/backchannel-logout") and not self._origin_ok():
             self._json(403, {"error": "cross-origin request rejected"})
             return
         if not self._rate_ok(path) or not self._body_ok():
             return
+        if path.startswith(SCIM_BASE):
+            self._scim("POST")
+            return
 
         if path == "/auth/saml/acs":
             self._saml_acs()
+            return
+        if path in ("/auth/oidc/logout", "/auth/backchannel-logout"):
+            self._oidc_logout()
             return
 
         if path == "/api/search":
@@ -878,7 +943,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._audit("logout")
             self.auth.logout(self._token() or "")
             self._json(200, {"status": "ok"},
-                       {"Set-Cookie": "ocelli_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+                       {"Set-Cookie": "ocelli_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
                                       + ("; Secure" if self.tls else "")})
             return
 
@@ -1094,6 +1159,9 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._rate_ok(path) or not self._body_ok():
             return
+        if path.startswith(SCIM_BASE):
+            self._scim("PUT")
+            return
         if path.startswith("/api/objects/"):
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -1114,9 +1182,21 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._json(404, {"error": "not found"})
 
+    def do_PATCH(self):  # noqa: N802
+        path = urlparse(self.path).path
+        if not self._rate_ok(path) or not self._body_ok():
+            return
+        if path.startswith(SCIM_BASE):
+            self._scim("PATCH")
+            return
+        self._json(404, {"error": "not found"})
+
     def do_DELETE(self):  # noqa: N802
         path = urlparse(self.path).path
         if not self._rate_ok(path):
+            return
+        if path.startswith(SCIM_BASE):
+            self._scim("DELETE")
             return
         if path.startswith("/api/objects/"):
             if not self._ok("save_search"):
@@ -1158,6 +1238,40 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     # ---- handlers ----
+    def _oidc_logout(self) -> None:
+        """OIDC back-channel logout endpoint (IdP -> Ocelli)."""
+        if not self.oidc:
+            self._json(404, {"error": "OIDC is not configured"})
+            return
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw = self.rfile.read(length) if length else b""
+        ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        token = ""
+        if ctype == "application/x-www-form-urlencoded":
+            token = (parse_qs(raw.decode("utf-8", "replace"))
+                     .get("logout_token", [""])[0])
+        elif ctype == "application/json":
+            try:
+                payload = json.loads(raw or b"{}")
+                token = str((payload or {}).get("logout_token") or "")
+            except json.JSONDecodeError:
+                token = ""
+        try:
+            claims = self.oidc.verify_logout_token(token)
+        except OIDCError as exc:
+            self._audit("logout_oidc_backchannel_failed", target="oidc",
+                        detail={"error": str(exc)[:200]}, actor="idp")
+            self._json(400, {"error": "invalid logout token"})
+            return
+        removed = self.auth.logout_external(
+            subject=str(claims.get("sub") or "") or None,
+            sid=str(claims.get("sid") or "") or None)
+        self._audit(
+            "logout_oidc_backchannel",
+            target=str(claims.get("sub") or claims.get("sid") or "oidc"),
+            detail={"sessions": removed}, actor="idp")
+        self._json(200, {"status": "ok", "sessions": removed})
+
     def _saml_acs(self) -> None:
         if not self.saml:
             self._json(404, {"error": "SAML is not configured"}); return
@@ -1190,7 +1304,7 @@ class _Handler(BaseHTTPRequestHandler):
         token = self.auth.external_login(
             identity["username"], identity["role"], identity["tenant"])
         max_age = self.auth.session_ttl if self.auth.session_ttl > 0 else 86400
-        cookie = (f"ocelli_session={token}; HttpOnly; SameSite=Strict; "
+        cookie = (f"ocelli_session={token}; HttpOnly; SameSite=Lax; "
                   f"Path=/; Max-Age={max_age}")
         if self.tls:
             cookie += "; Secure"
@@ -1249,7 +1363,7 @@ class _Handler(BaseHTTPRequestHandler):
             200,
             {"token": token, "username": session.get("username"),
              "role": session.get("role")},
-            {"Set-Cookie": f"ocelli_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
+            {"Set-Cookie": f"ocelli_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
                            + ("; Secure" if self.tls else "")},
         )
 
@@ -1277,7 +1391,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if tenant is not None and not is_admin:
                     event_tenant = str(ev.get("tenant") or tenant)[:64]
                     if event_tenant != tenant:
-                        rejected.append({"error": "tenant mismatch"})
+                        rejected.append({"error": "tenant mismatch",
+                                         "id": ev.get("id")})
                         reject_records.append({
                             "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                             "error": "tenant mismatch",
@@ -1293,7 +1408,10 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 validate_event_contract(ev)
             except (ValidationError, TypeError) as exc:
-                rejected.append({"error": str(exc)})
+                rejected.append({
+                    "error": str(exc),
+                    "id": ev.get("id") if isinstance(ev, dict) else None,
+                })
                 rec = {
                     "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "error": str(exc)[:300],
@@ -1615,7 +1733,8 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    sigma_rules=None, case_window_seconds: int = 86400,
                    oidc: OIDCClient | None = None,
                    saml: SAMLClient | None = None,
-                   tenancy_enabled: bool = False):
+                   tenancy_enabled: bool = False,
+                   scim: SCIM | None = None):
     class Handler(_Handler):
         pass
     Handler.storage = storage
@@ -1630,6 +1749,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.case_window_seconds = max(0, min(int(case_window_seconds), 30 * 86400))
     Handler.oidc = oidc
     Handler.saml = saml
+    Handler.scim = scim
     Handler.tenancy_enabled = bool(tenancy_enabled)
     return Handler
 
@@ -1687,10 +1807,18 @@ def _case_sla_loop(storage: Storage, alerting_cfg: dict | None,
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
     storage_cfg = cfg.get("storage", {})
+    envelope = None
+    enc_cfg = storage_cfg.get("encryption") or {}
+    if enc_cfg.get("enabled"):
+        try:
+            envelope = EnvelopeCipher.from_config(enc_cfg)
+        except (EnvelopeError, OSError, ValueError) as exc:
+            raise SystemExit(f"ocelli: encryption configuration failed: {exc}") from exc
     storage = Storage(
         storage_cfg.get("path", "/var/lib/ocelli/events.db"),
         storage_cfg.get("retention_days", 90),
         storage_cfg.get("vacuum_interval_days", 30),
+        envelope=envelope,
     )
 
     global WEB_DIR, STATIC_DIR, DASHBOARD
@@ -1743,6 +1871,13 @@ def run(config_path: str) -> None:
         session_ttl=session_ttl,
         allow_external=bool(oidc_client or saml_client),
     )
+    scim_client = None
+    scim_cfg = auth_cfg.get("scim") or {}
+    if scim_cfg.get("enabled"):
+        try:
+            scim_client = SCIM(auth, scim_cfg)
+        except ValueError as exc:
+            raise SystemExit(f"ocelli: invalid SCIM configuration: {exc}")
     if auth.startup_error:
         raise SystemExit(f"ocelli: refusing to start with unsafe auth state: {auth.startup_error}")
     bind_host = host.strip("[]")
@@ -1837,7 +1972,8 @@ def run(config_path: str) -> None:
                              alerting_cfg, alerting_dir, sigma_rules,
                              case_window_seconds=case_window,
                              oidc=oidc_client, saml=saml_client,
-                             tenancy_enabled=tenancy_enabled)
+                             tenancy_enabled=tenancy_enabled,
+                             scim=scim_client)
     handler.tenant_max_events = tenant_max_events
     handler.tenant_quotas = tenant_quotas
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}

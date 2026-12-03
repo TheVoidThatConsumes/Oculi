@@ -68,8 +68,26 @@ def _server_example(config_dir: Path, data_dir: Path) -> dict:
             "retention_days": 90,
             "vacuum_interval_days": 30,
             "wal": True,
+            # Per-tenant envelope encryption for sensitive payloads. Disabled
+            # by default so existing deployments keep their current format.
+            "encryption": {
+                "enabled": False,
+                "provider": "local",
+                "key_file": str(data_dir / "encryption-kek.bin"),
+                "key_store": str(data_dir / "tenant-keys.json"),
+            },
         },
-        "auth": {"rbac": False, "users_file": str(config_dir / "users.json")},
+        "auth": {
+            "rbac": False,
+            "users_file": str(config_dir / "users.json"),
+            "scim": {
+                "enabled": False,
+                "token_env": "OCELLI_SCIM_TOKEN",
+                "default_role": "viewer",
+                "default_tenant": "default",
+                "group_roles": {},
+            },
+        },
         # Alerts with the same signature + host inside this window form one
         # case. 0 groups across all retained alerts.
         "cases": {"window_seconds": 86400},

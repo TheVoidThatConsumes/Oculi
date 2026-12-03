@@ -1,0 +1,81 @@
+# Identity lifecycle
+
+Ocelli supports local users, OIDC, SAML, TOTP MFA, SCIM provisioning, and OIDC
+back-channel logout.
+
+## OIDC
+
+```json
+"auth": {
+  "oidc": {
+    "enabled": true,
+    "issuer": "https://keycloak.example/realms/ocelli",
+    "client_id": "ocelli",
+    "client_secret": "…",
+    "redirect_uri": "https://ocelli.example/auth/oidc/callback",
+    "scopes": "openid profile email",
+    "username_claim": "preferred_username",
+    "role_claim": "role",
+    "role_map": {"ocelli-admin": "admin", "ocelli-analyst": "analyst"},
+    "tenant_claim": "tenant",
+    "admin_emails": ["soc-lead@example.com"],
+    "disable_local": true
+  }
+}
+```
+
+If a user exists in `users.json` (for example, provisioned by SCIM), its role,
+tenant, and disabled state are authoritative at login. Deprovisioning therefore
+takes effect even if the IdP still issues a token.
+
+## SCIM 2.0
+
+```json
+"auth": {
+  "scim": {
+    "enabled": true,
+    "token_env": "OCELLI_SCIM_TOKEN",
+    "default_role": "viewer",
+    "default_tenant": "default",
+    "group_roles": {
+      "ocelli-admins": "admin",
+      "ocelli-analysts": "analyst"
+    }
+  }
+}
+```
+
+Endpoints (bearer token in `Authorization: Bearer …`):
+
+- `GET/POST /scim/v2/Users`
+- `GET/PUT/PATCH/DELETE /scim/v2/Users/{id}`
+- `GET /scim/v2/ServiceProviderConfig`
+- `GET /scim/v2/ResourceTypes`
+- filter: `GET /scim/v2/Users?filter=userName eq "alice@example.com"`
+
+SCIM-created users get an unusable random password hash; SSO is their login
+path. `DELETE` deactivates the user and revokes active sessions.
+
+Keycloak: create a realm, a confidential/public OIDC client, and a SCIM
+bearer token. Use the same token in the Keycloak SCIM user federation/provider.
+
+## Back-channel logout
+
+The IdP posts a signed `logout_token` as
+`application/x-www-form-urlencoded` to:
+
+- `POST /auth/oidc/logout`
+- `POST /auth/backchannel-logout` (alias)
+
+Ocelli verifies the signature against JWKS, issuer, audience, `jti`, `iat`,
+the back-channel `events` claim, rejects a `nonce`, and revokes sessions by
+`sub` and/or `sid`. This endpoint is deliberately exempt from browser CSRF
+checks because the IdP is cross-site; the signed token is the control.
+
+## Keycloak local validation
+
+`enterprise/docker-compose.yml` runs Keycloak on `127.0.0.1:18080`.
+`enterprise/keycloak/validate_flow.py` provisions a disposable realm/client/
+user, runs a real authorization-code browser flow against a test Ocelli
+server, verifies the ID token through Keycloak JWKS, and tests back-channel
+logout. It uses Docker and is not part of the default unit suite.

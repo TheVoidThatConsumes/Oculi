@@ -926,6 +926,88 @@ def _write_export(storage, out, fmt: str, index: str,
     return counted
 
 
+def _cmd_keys(args) -> int:
+    """Inspect or rotate tenant data-encryption keys."""
+    import json
+
+    from . import config as config_mod
+    from .envelope import EnvelopeCipher
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    enc_cfg = dict((cfg.get("storage") or {}).get("encryption") or {})
+    if not enc_cfg.get("enabled"):
+        print("keys: storage.encryption.enabled is false", file=sys.stderr)
+        return 1
+    try:
+        cipher = EnvelopeCipher.from_config(enc_cfg)
+        if args.action == "rotate":
+            tenant = str(args.tenant or "default")
+            key_id = cipher.rotate(tenant)
+            print(json.dumps({"tenant": tenant, "active_key_id": key_id}))
+            return 0
+        store = cipher.store
+        out = {
+            "provider": getattr(cipher.provider, "key_prefix", None)
+                        or type(cipher.provider).__name__,
+            "tenants": {
+                tenant: {
+                    "active": store.active_key_id(tenant),
+                    "keys": store.key_ids(tenant),
+                }
+                for tenant in store.tenants()
+            },
+        }
+    except Exception as exc:
+        print(f"keys: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2, sort_keys=True))
+    return 0
+
+
+def _cmd_migrate(args) -> int:
+    """Copy SQLite data into the enterprise PostgreSQL schema."""
+    import json
+
+    from . import config as config_mod
+    from .envelope import EnvelopeCipher
+    from .pgmigrate import migrate, verify
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    storage_cfg = cfg.get("storage", {})
+    sqlite_path = args.sqlite or storage_cfg.get("path")
+    enc_cfg = dict(storage_cfg.get("encryption") or {})
+    if args.key_file:
+        enc_cfg["key_file"] = args.key_file
+    if args.key_store:
+        enc_cfg["key_store"] = args.key_store
+    if not sqlite_path or not enc_cfg.get("key_file") or not enc_cfg.get("key_store"):
+        print("migrate: storage.path plus encryption key-file/key-store are required",
+              file=sys.stderr)
+        return 1
+    enc_cfg["enabled"] = True
+    try:
+        cipher = EnvelopeCipher.from_config(enc_cfg)
+        result = migrate(sqlite_path, args.dsn, cipher, dry_run=args.dry_run)
+        out = {"counts": result}
+        if args.verify and not args.dry_run:
+            out["verify"] = verify(sqlite_path, args.dsn, cipher)
+            if not out["verify"]["match"]:
+                out["warning"] = "source and target counts differ"
+    except Exception as exc:
+        print(f"migrate: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2, sort_keys=True))
+    return 0
+
+
 def _cmd_export(args) -> int:
     """Stream stored events to JSONL, OpenSearch bulk, or Parquet."""
     import os
@@ -1182,6 +1264,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_restore.add_argument("--yes", action="store_true",
                            help="confirm replacement; stop ocelli-server first")
     p_restore.set_defaults(func=_cmd_restore)
+
+    p_keys = sub.add_parser("keys", help="inspect/rotate tenant DEKs")
+    ksub = p_keys.add_subparsers(dest="action", required=True)
+    p_kstatus = ksub.add_parser("status", help="list tenant key ids")
+    p_kstatus.add_argument("--config", default="server.json")
+    p_kstatus.set_defaults(func=_cmd_keys)
+    p_krotate = ksub.add_parser("rotate", help="generate a new active tenant DEK")
+    p_krotate.add_argument("--config", default="server.json")
+    p_krotate.add_argument("--tenant", default="default")
+    p_krotate.set_defaults(func=_cmd_keys)
+
+    p_migrate = sub.add_parser(
+        "migrate", help="copy SQLite data to enterprise PostgreSQL")
+    msub = p_migrate.add_subparsers(dest="action", required=True)
+    p_pg = msub.add_parser("postgres", help="migrate events/cases/audit to PostgreSQL")
+    p_pg.add_argument("--config", default="server.json")
+    p_pg.add_argument("--dsn", required=True,
+                      help="PostgreSQL DSN (use the admin role for migration)")
+    p_pg.add_argument("--sqlite", default=None,
+                      help="source database; defaults to storage.path")
+    p_pg.add_argument("--key-file", default=None,
+                      help="envelope KEK file; defaults to storage.encryption")
+    p_pg.add_argument("--key-store", default=None,
+                      help="wrapped tenant key store; defaults to storage.encryption")
+    p_pg.add_argument("--dry-run", action="store_true")
+    p_pg.add_argument("--verify", action="store_true",
+                      help="compare source/target counts and decrypt a sample")
+    p_pg.set_defaults(func=_cmd_migrate)
 
     p_export = sub.add_parser(
         "export", help="stream events as JSONL or OpenSearch bulk NDJSON")
