@@ -785,7 +785,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.tls and path == "/ingest":
             self._json(426, {"error": "event ingest requires the TLS listener"})
             return
-        if not self._origin_ok():
+        # SAML ACS is a cross-site POST from the IdP; its RelayState cookie,
+        # one-time state, and signed assertion are the CSRF/replay controls.
+        if path != "/auth/saml/acs" and not self._origin_ok():
             self._json(403, {"error": "cross-origin request rejected"})
             return
         if not self._rate_ok(path) or not self._body_ok():

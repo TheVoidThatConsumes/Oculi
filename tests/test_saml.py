@@ -171,6 +171,7 @@ def test_http_saml_metadata_start_and_acs(tmp_path: Path):
                                          "Content-Type":
                                          "application/x-www-form-urlencoded",
                                          "Cookie": f"ocelli_saml={state}",
+                                         "Origin": "https://idp.example",
                                      })
         try:
             with opener.open(req, timeout=5) as resp:
