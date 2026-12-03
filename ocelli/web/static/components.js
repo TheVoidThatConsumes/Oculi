@@ -137,30 +137,51 @@ export function worldMap(geo, src, dst) {
   src = src || {}; dst = dst || {};
   const maxS = Math.max(1, ...Object.values(src)), maxD = Math.max(1, ...Object.values(dst));
   const rings = (c) => (typeof c.g[0][0][0] === 'number') ? c.g : c.g.flat();
-  let land = '';
-  geo.forEach((c) => {
-    let d = '';
-    rings(c).forEach((ring) => { ring.forEach((pt, i) => { const [x, y] = P(pt[0], pt[1]); d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }); d += 'Z'; });
-    land += `<path d="${d}" fill="#04070b" stroke="#18344a" stroke-width="0.65"/>`;
-  });
   let grid = '';
   for (let x = 0; x <= W; x += 38) grid += `<line x1="${x}" y1="0" x2="${x}" y2="${H}" stroke="#0a1520" stroke-width="0.6"/>`;
   for (let y = 0; y <= H; y += 38) grid += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#0a1520" stroke-width="0.6"/>`;
   const frame = `<g fill="none" stroke="#1d5d78" stroke-width="1.2"><path d="M10 28V10h18M${W - 28} 10h18v18M${W - 10} ${H - 28}v18h-18M28 ${H - 10}H10v-18"/></g>`;
-  const radar = `<g fill="none" stroke="#0e3a4d" stroke-width="0.8" opacity="0.8"><circle cx="${W / 2}" cy="${H / 2}" r="70"/><circle cx="${W / 2}" cy="${H / 2}" r="130"/><circle cx="${W / 2}" cy="${H / 2}" r="190"/><line x1="${W / 2}" y1="12" x2="${W / 2}" y2="${H - 12}" stroke-dasharray="3 8"/><line x1="12" y1="${H / 2}" x2="${W - 12}" y2="${H / 2}" stroke-dasharray="3 8"/></g>`;
+  const axes = `<g stroke="#0e3a4d" stroke-width="0.8" opacity="0.7"><line x1="${W / 2}" y1="12" x2="${W / 2}" y2="${H - 12}" stroke-dasharray="3 8"/><line x1="12" y1="${H / 2}" x2="${W - 12}" y2="${H / 2}" stroke-dasharray="3 8"/></g>`;
+  const hatch = `<defs><pattern id="destHatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#f990c0" stroke-width="1" opacity="0.55"/></pattern></defs>`;
   const conts = [['NORTH AMERICA', -100, 45], ['SOUTH AMERICA', -60, -15], ['EUROPE', 18, 52], ['AFRICA', 20, 3], ['ASIA', 95, 45], ['OCEANIA', 140, -25]];
   const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#38627a" font-size="8" font-weight="800" letter-spacing="2" text-anchor="middle" pointer-events="none">${t}</text>`; }).join('');
-  let dbs = '';
-  geo.forEach((c) => { const n = dst[c.iso]; if (!n) return; const [x, y] = P(c.c[0], c.c[1]); const r = (3 + (n / maxD) * 10).toFixed(1);
-    dbs += `<circle data-pivot-field="data.geoip.dest_ip.iso" data-pivot-value="${esc(c.iso)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="none" stroke="#ff3b8d" stroke-width="1.5" opacity="0.95"><title>${esc(c.name)} — destination ×${n} (click to hunt)</title></circle><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(Number(r) + 4).toFixed(1)}" fill="none" stroke="#ff3b8d" stroke-width="0.7" opacity="0.28" pointer-events="none"/>`; });
-  let sbs = '';
-  geo.forEach((c) => { const n = src[c.iso]; if (!n) return; const [x, y] = P(c.c[0], c.c[1]); const r = (2.5 + (n / maxS) * 9).toFixed(1); const col = shade(n / maxS);
-    sbs += `<circle data-pivot-field="data.geoip.src_ip.iso" data-pivot-value="${esc(c.iso)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${col}" fill-opacity="0.9" stroke="#020406" stroke-width="1"><title>${esc(c.name)} — source ×${n} (click to hunt)</title></circle><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(Number(r) + 4).toFixed(1)}" fill="none" stroke="${col}" stroke-width="0.65" opacity="0.25" pointer-events="none"/>`; });
+  const byIso = {};
+  geo.forEach((c) => { if (c.iso) byIso[c.iso] = c; });
+  let countries = '';
+  geo.forEach((c) => {
+    let d = '';
+    rings(c).forEach((ring) => { ring.forEach((pt, i) => { const [x, y] = P(pt[0], pt[1]); d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }); d += 'Z'; });
+    const n = Number(src[c.iso] || 0), m = Number(dst[c.iso] || 0);
+    if (!n && !m) {
+      countries += `<path d="${d}" fill="#030508" stroke="#101c28" stroke-width="0.55"/>`;
+      return;
+    }
+    const t = Math.max(n / maxS, m / maxD);
+    const source = n > 0;
+    const fill = source ? `rgba(27,169,245,${(0.14 + t * 0.58).toFixed(2)})` : 'rgba(249,144,192,0.14)';
+    const stroke = source ? '#4fc3ff' : '#f990c0';
+    const pivot = source ? 'src_ip' : 'dest_ip';
+    countries += `<path class="mapcountry" d="${d}" data-pivot-field="data.geoip.${pivot}.iso" data-pivot-value="${esc(c.iso)}" fill="${fill}" stroke="${stroke}" stroke-width="${(0.7 + t * 0.8).toFixed(1)}"><title>${esc(c.name)} — source ×${n} · destination ×${m} (click to hunt)</title></path>`;
+    if (m) countries += `<path d="${d}" fill="url(#destHatch)" stroke="none" pointer-events="none"/>`;
+  });
+  let labels = '';
+  const topSrc = Object.entries(src).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  topSrc.forEach(([iso, n]) => {
+    const c = byIso[iso]; if (!c) return;
+    const [x, y] = P(c.c[0], c.c[1]);
+    labels += `<g class="maplabel"><path d="M${x.toFixed(1)} ${(y - 4).toFixed(1)}l-4 8h8z" fill="#1ba9f5"/><text x="${(x + 7).toFixed(1)}" y="${(y + 1).toFixed(1)}" fill="#8fd8ff" font-size="8" font-weight="800">${esc(iso)} ${n}</text></g>`;
+  });
+  const topDst = Object.entries(dst).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  topDst.forEach(([iso, n]) => {
+    const c = byIso[iso]; if (!c) return;
+    const [x, y] = P(c.c[0], c.c[1]);
+    labels += `<g class="maplabel"><rect x="${(x - 3).toFixed(1)}" y="${(y + 4).toFixed(1)}" width="6" height="6" fill="none" stroke="#f990c0" stroke-width="1.2" transform="rotate(45 ${x.toFixed(1)} ${(y + 7).toFixed(1)})"/><text x="${(x + 7).toFixed(1)}" y="${(y + 10).toFixed(1)}" fill="#ffb4d6" font-size="8" font-weight="800">${esc(iso)} ${n}</text></g>`;
+  });
   const has = Object.keys(src).length || Object.keys(dst).length;
-  const legend = `<div class="maplegend"><div class="lg"><span class="sw" style="background:var(--primary)"></span>source</div><div class="lg"><span class="sw" style="border:1.4px solid #ff3b8d;background:transparent"></span>destination</div></div>`;
+  const legend = `<div class="maplegend"><div class="lg"><span class="sw" style="background:var(--primary)"></span>source</div><div class="lg"><span class="sw" style="background:repeating-linear-gradient(45deg,#f990c0 0 1px,transparent 1px 3px);border:1px solid #f990c0"></span>destination</div></div>`;
   const tools = `<div class="maptools"><button class="mz" data-z="1" title="Zoom in">+</button><button class="mz" data-z="-1" title="Zoom out">−</button><button class="mz" data-z="0" title="Reset">⌂</button></div>`;
-  const overlay = has ? '' : '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;pointer-events:none;text-align:center">GeoIP not configured — run <span class="mono" style="margin:0 4px">ocelli geoip fetch</span></div>';
-  return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="cursor:grab">${grid}${radar}${frame}${land}${clabels}${dbs}${sbs}</svg>${legend}${overlay}</div>`;
+  const overlay = has ? '' : '<div class="mapempty">GeoIP not configured · run <span class="mono">ocelli geoip fetch</span></div>';
+  return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="cursor:grab">${hatch}${grid}${axes}${frame}${countries}${clabels}${labels}</svg>${legend}${overlay}</div>`;
 }
 
 export function severityBadge(sev) { return `<span class="badge s-${esc(sev)}"><span class="d"></span>${esc(sev)}</span>`; }
