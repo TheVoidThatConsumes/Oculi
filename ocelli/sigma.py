@@ -8,8 +8,9 @@ Supported subset: ``detection.selection`` maps with field modifiers
 ``contains|startswith|endswith|re|all``, and ``condition`` of the forms
 ``selection``, ``a and b``, ``a and not b``, ``any of prefix*``,
 ``all of prefix*``. Stateful ``timeframe`` rules with
-``selection | count() > N`` (optionally ``by field``) are handled by
-``AggregationEngine``. Unknown constructs skip the rule (graceful).
+``selection | count() > N`` or ``sum/avg/min/max(field)`` (optionally
+``by field``) are handled by ``AggregationEngine``. Unknown constructs skip
+the rule (graceful).
 """
 from __future__ import annotations
 
@@ -285,9 +286,10 @@ def to_alert(rule: dict, event: dict) -> dict:
 
 
 _AGG_RE = re.compile(
-    r"^\s*(?P<sel>[A-Za-z0-9_]+)\s*\|\s*count\(\s*(?P<field>[A-Za-z0-9_.]*)?\s*\)"
+    r"^\s*(?P<sel>[A-Za-z0-9_]+)\s*\|\s*"
+    r"(?P<func>count|sum|avg|min|max)\(\s*(?P<field>[A-Za-z0-9_.]*)?\s*\)"
     r"(?:\s+by\s+(?P<group>[A-Za-z0-9_.]+))?\s*"
-    r"(?P<op>>=|<=|==|=|>|<)\s*(?P<n>\d+)\s*$",
+    r"(?P<op>>=|<=|==|=|>|<)\s*(?P<n>\d+(?:\.\d+)?)\s*$",
     re.I,
 )
 _DURATION_RE = re.compile(r"^(\d+)([smhd])$", re.I)
@@ -310,16 +312,22 @@ def _event_epoch(event: dict, fallback: float) -> float:
 
 
 class AggregationEngine:
-    """Stateful subset of Sigma ``timeframe``/``count()`` rules.
+    """Stateful subset of Sigma ``timeframe`` aggregation rules.
 
-    Supported condition shape::
+    Supported condition shapes::
 
         selection | count() > 5
-        selection | count(field) by data.src_ip >= 10
+        selection | count() by data.src_ip >= 10
+        selection | sum(data.bytes) by data.src_ip > 1000000
+        selection | avg(data.duration) > 30
+        selection | min(data.score) < 5
+        selection | max(data.score) >= 90
 
-    The rule must have ``detection.timeframe`` such as ``5m``. Unsupported
-    conditions fall back to per-event evaluation (which correctly returns
-    ``False`` for timeframe rules).
+    ``count()`` ignores its optional field. ``sum``/``avg``/``min``/``max``
+    require a numeric field; non-numeric samples are ignored. The rule must
+    have ``detection.timeframe`` such as ``5m``. Unsupported conditions fall
+    back to per-event evaluation (which correctly returns ``False`` for
+    timeframe rules).
     """
 
     def __init__(self):
@@ -339,11 +347,17 @@ class AggregationEngine:
         selection = det.get(m.group("sel"))
         if not isinstance(selection, (dict, list)):
             return None
+        func = m.group("func").lower()
+        field = (m.group("field") or "").lower() or None
+        if func != "count" and not field:
+            return None
         return {
             "selection": selection,
             "group": (m.group("group") or "").lower() or None,
+            "func": func,
+            "field": field,
             "op": m.group("op"),
-            "threshold": int(m.group("n")),
+            "threshold": float(m.group("n")),
             "timeframe": timeframe,
         }
 
@@ -361,20 +375,36 @@ class AggregationEngine:
         if not hit:
             return False
         now = _event_epoch(event, time.time() if now is None else now)
+        value = 1.0
+        if agg["func"] != "count":
+            try:
+                value = float(flat.get(agg["field"]))
+            except (TypeError, ValueError):
+                return False
         group = (str(flat.get(agg["group"], "")) if agg["group"] else "")
         key = (rule.get("id") or rule.get("title") or "sigma", group)
         with self._lock:
             bucket = self._buckets.setdefault(key, deque())
-            bucket.append(now)
+            bucket.append((now, value))
             cutoff = now - agg["timeframe"]
-            while bucket and bucket[0] < cutoff:
+            while bucket and bucket[0][0] < cutoff:
                 bucket.popleft()
-            count = len(bucket)
+            values = [v for _, v in bucket]
+            if agg["func"] == "count":
+                metric = float(len(values))
+            elif agg["func"] == "sum":
+                metric = sum(values)
+            elif agg["func"] == "avg":
+                metric = sum(values) / len(values)
+            elif agg["func"] == "min":
+                metric = min(values)
+            else:
+                metric = max(values)
             op, n = agg["op"], agg["threshold"]
             fired = {
-                ">": count > n, ">=": count >= n,
-                "<": count < n, "<=": count <= n,
-                "=": count == n, "==": count == n,
+                ">": metric > n, ">=": metric >= n,
+                "<": metric < n, "<=": metric <= n,
+                "=": metric == n, "==": metric == n,
             }[op]
             if not fired:
                 return False

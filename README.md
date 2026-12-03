@@ -132,8 +132,9 @@ timestamp (falling back to evaluation time), and throttle after firing. Sigma
 rules are loaded from `rules.sigma_dir` plus the bundled rules; the supported
 condition subset includes `and`, `or`, `not`, parentheses,
 `N of prefix*`/`all of them`, and stateful `timeframe` rules using
-`selection | count() > N` (optionally grouped `by field`). Aggregation windows
-are process-local and reset when the server restarts.
+`selection | count() > N` (optionally grouped `by field`) or
+`sum`/`avg`/`min`/`max` over a numeric field. Aggregation windows are
+process-local and reset when the server restarts.
 
 Replay stored events through the bundled and configured rules without writing
 generated alerts:

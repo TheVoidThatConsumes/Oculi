@@ -182,6 +182,49 @@ def test_mfa_login_requires_otp_and_blocks_replay(tmp_path: Path):
     assert a.authenticate_ex("alice", "pw")[0] == "ok"
 
 
+def test_sigma_timeframe_sum_avg_min_max():
+    from ocelli import sigma
+
+    def rule(condition):
+        return {
+            "id": "SIGMA-AGG-" + condition,
+            "detection": {
+                "selection": {"event_type": "metric"},
+                "timeframe": "60s",
+                "condition": condition,
+            },
+        }
+
+    def ev(second, **data):
+        return {
+            "event_type": "metric",
+            "timestamp": f"2026-12-01T00:00:{second:02d}Z",
+            "source": "test", "host": "h", "data": data,
+        }
+
+    total = sigma.AggregationEngine()
+    r = rule("selection | sum(data.bytes) by data.src_ip > 100")
+    assert total.matches(r, ev(0, bytes=40, src_ip="a")) is False
+    assert total.matches(r, ev(1, bytes=40, src_ip="a")) is False
+    assert total.matches(r, ev(2, bytes=40, src_ip="a")) is True
+    assert total.matches(r, ev(3, bytes="bad", src_ip="b")) is False
+
+    avg = sigma.AggregationEngine()
+    r = rule("selection | avg(data.duration) > 12")
+    assert avg.matches(r, ev(0, duration=10)) is False
+    assert avg.matches(r, ev(1, duration=20)) is True
+
+    maximum = sigma.AggregationEngine()
+    r = rule("selection | max(data.score) >= 90")
+    assert maximum.matches(r, ev(0, score=50)) is False
+    assert maximum.matches(r, ev(1, score=95)) is True
+
+    minimum = sigma.AggregationEngine()
+    r = rule("selection | min(data.score) < 5")
+    assert minimum.matches(r, ev(0, score=10)) is False
+    assert minimum.matches(r, ev(1, score=3)) is True
+
+
 def test_bundled_sigma_content_matches_common_events():
     from ocelli import sigma
 
