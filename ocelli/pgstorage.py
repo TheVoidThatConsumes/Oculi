@@ -1,0 +1,1458 @@
+"""PostgreSQL runtime storage for Ocelli.
+
+This is the enterprise backend. Event payloads are envelope-encrypted and
+searched through the clear ``payload_meta`` allowlist; arbitrary encrypted
+fields are intentionally not searchable. Case/report/object metadata lives in
+the same tenant-scoped Postgres database, so there is no SQLite sidecar.
+"""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import re
+import subprocess
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from .storage import (
+    Storage, MAX_ATTACHMENT_BYTES, _SOURCE_STALE_AFTER,
+)
+from .envelope import EnvelopeCipher, EnvelopeError
+
+# Metadata field paths exposed to the SIEM search UI.  Keep this explicit:
+# anything not in this map is not searchable in encrypted Postgres mode.
+_FIELD_META: dict[str, str] = {
+    "id": "event_id",
+    "event_id": "event_id",
+    "event_type": "event_type",
+    "source": "source",
+    "host": "host",
+    "timestamp": "ts",
+    "ts": "ts",
+    "data.src_ip": "src_ip",
+    "data.dest_ip": "dst_ip",
+    "data.dst_ip": "dst_ip",
+    "data.src_port": "src_port",
+    "data.dest_port": "dst_port",
+    "data.dst_port": "dst_port",
+    "data.proto": "proto",
+    "data.app": "app",
+    "data.message": "message",
+    "data.user": "user",
+    "data.process": "process",
+    "data.parent_process": "parent_process",
+    "data.file_hash": "file_hash",
+    "data.hash": "hash",
+    "data.file.path": "file_path",
+    "data.path": "file_path",
+    "data.rule": "rule",
+    "data.action": "action",
+    "data.status": "status",
+    "data.country": "country",
+    "data.country_dst": "country_dst",
+    "data.community_id": "community_id",
+    "data.dns.query": "dns_query",
+    "data.http.host": "http_host",
+    "data.http.url": "http_url",
+    "data.http.method": "http_method",
+    "data.tls.sni": "tls_sni",
+    "data.ja3": "ja3",
+    "data.alert.signature": "signature",
+    "data.alert.signature_id": "signature_id",
+    "data.alert.category": "category",
+    "data.alert.severity": "alert_severity",
+    "data.alert.severity_label": "severity_label",
+    "data.vpn.event": "vpn_event",
+    "data.vpn.remote_gateway": "remote_gateway",
+    "data.honeypot.outcome": "honeypot_outcome",
+    "data.honeypot.peer_ip": "peer_ip",
+    "data.rf.event": "rf_event",
+    "data.wifi.bssid": "wifi_bssid",
+    "data.wifi.vendor": "wifi_vendor",
+    "data.wifi.src_mac": "wifi_src_mac",
+    "data.wifi.dest_mac": "wifi_dest_mac",
+}
+_TOP_COLUMNS = {"event_type", "source", "host", "event_id", "ts", "timestamp"}
+_META_INVERSE = {
+    meta: field for field, meta in _FIELD_META.items()
+    if field.startswith("data.") or field in ("event_type", "source", "host",
+                                              "timestamp", "event_id", "id")
+}
+
+
+def _dt(value: Any, default_now: bool = True) -> datetime.datetime:
+    if isinstance(value, datetime.datetime):
+        dt = value
+    elif value in (None, ""):
+        return datetime.datetime.now(datetime.timezone.utc)
+    else:
+        try:
+            dt = datetime.datetime.fromisoformat(
+                str(value).replace("Z", "+00:00"))
+        except ValueError:
+            if default_now:
+                return datetime.datetime.now(datetime.timezone.utc)
+            raise
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def _iso(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime.datetime):
+        return value.astimezone(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+    return str(value)
+
+
+def _row(row, *keys):
+    return {key: row.get(key) for key in keys} if row else {}
+
+
+def _serialize(row: dict) -> dict:
+    out = dict(row)
+    for key in ("ts", "created", "updated", "due", "last"):
+        value = out.get(key)
+        if isinstance(value, datetime.datetime):
+            out[key] = _iso(value)
+        elif isinstance(value, datetime.date):
+            out[key] = value.isoformat()
+    return out
+
+
+class PostgresStorage(Storage):
+    """A tenant-scoped Postgres implementation of the Ocelli storage API."""
+
+    def __init__(self, dsn: str, retention_days: int = 90,
+                 vacuum_interval_days: int = 30, envelope=None,
+                 tenant: str = "default"):
+        try:
+            import psycopg  # type: ignore
+            from psycopg.rows import dict_row  # type: ignore
+        except ImportError as exc:  # pragma: no cover
+            raise RuntimeError(
+                "PostgreSQL support requires psycopg: pip install 'ocelli[postgres]'"
+            ) from exc
+        if envelope is None:
+            raise ValueError(
+                "PostgreSQL backend requires storage.encryption.enabled")
+        self.dsn = str(dsn)
+        self.retention_days = int(retention_days)
+        self.vacuum_interval_days = 0
+        self.envelope = envelope
+        self.default_tenant = str(tenant or "default")[:64]
+        self._lock = threading.RLock()
+        self._subscribers: list = []
+        self._conn = psycopg.connect(self.dsn, row_factory=dict_row)
+        self._conn.autocommit = False
+        self.path = Path("postgres")
+        self._partitions: set[str] = set()
+
+    # ---- connection helpers ------------------------------------------------
+    def _tenant(self, tenant: str | None) -> str:
+        return str(tenant or self.default_tenant or "default")[:64]
+
+    @contextmanager
+    def _cur(self, tenant: str | None = None):
+        with self._lock:
+            with self._conn.transaction():
+                self._conn.execute(
+                    "SELECT set_config('ocelli.tenant_id', %s, true)",
+                    (self._tenant(tenant),))
+                with self._conn.cursor() as cur:
+                    yield cur
+
+    def _ensure_tenant(self, cur, tenant: str) -> None:
+        cur.execute(
+            "INSERT INTO tenants(id, name) VALUES (%s, %s) "
+            "ON CONFLICT (id) DO NOTHING", (tenant, tenant))
+
+    def _ensure_partition(self, cur, ts: datetime.datetime) -> None:
+        start = ts.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        if start.month == 12:
+            end = start.replace(year=start.year + 1, month=1)
+        else:
+            end = start.replace(month=start.month + 1)
+        name = "events_" + start.strftime("%Y_%m")
+        if name in self._partitions:
+            return
+        cur.execute("SELECT to_regclass(%s) AS t", (name,))
+        if cur.fetchone()["t"]:
+            self._partitions.add(name)
+            return
+        cur.execute(
+            f"CREATE TABLE IF NOT EXISTS {name} PARTITION OF events "
+            f"FOR VALUES FROM ('{start.date().isoformat()}') "
+            f"TO ('{end.date().isoformat()}')")
+        self._partitions.add(name)
+
+    def _decode(self, payload: bytes, tenant: str) -> dict[str, Any] | None:
+        try:
+            return self.envelope.decrypt_event(bytes(payload), tenant)
+        except (EnvelopeError, TypeError, ValueError):
+            return None
+
+    # ---- events ------------------------------------------------------------
+    def _prepare_event(self, event: dict[str, Any]):
+        tenant = str(event.get("tenant") or self.default_tenant)[:64]
+        # Key creation uses a second connection inside PostgresKeyStore. Do it
+        # before the event transaction so its tenant/key INSERT is committed
+        # and cannot deadlock against the event transaction's tenant row.
+        payload, meta = self.envelope.encrypt_event(event, tenant)
+        event_id = event.get("id")
+        event_id = str(event_id)[:512] if event_id not in (None, "") else None
+        ts = _dt(event.get("timestamp"))
+        severity = meta.get("alert_severity", meta.get("severity"))
+        try:
+            severity = int(severity) if severity is not None else None
+        except (TypeError, ValueError):
+            severity = None
+        meta.setdefault("tenant", tenant)
+        return tenant, event, event_id, ts, severity, payload, meta
+
+    def _insert_prepared(self, cur, prepared) -> int:
+        (tenant, event, event_id, ts, severity, payload,
+         meta) = prepared
+        self._ensure_tenant(cur, tenant)
+        self._ensure_partition(cur, ts)
+        cur.execute(
+            """INSERT INTO events
+                 (tenant_id, event_id, event_type, source, host, ts, severity,
+                  key_id, payload_enc, payload_meta)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
+               ON CONFLICT DO NOTHING
+               RETURNING id""",
+            (tenant, event_id, str(event.get("event_type") or "unknown"),
+             str(event.get("source") or "unknown"),
+             str(event.get("host") or "unknown"), ts, severity,
+             self.envelope.key_id_for(payload), payload,
+             json.dumps(meta, sort_keys=True)),
+        )
+        row = cur.fetchone()
+        return int(row["id"]) if row else 0
+
+    def insert(self, event: dict[str, Any]) -> int:
+        prepared = self._prepare_event(event)
+        with self._cur(prepared[0]) as cur:
+            rowid = self._insert_prepared(cur, prepared)
+        if rowid:
+            self._notify(event)
+        return rowid
+
+    def insert_many(self, events: list[dict[str, Any]]) -> list[int]:
+        prepared = [self._prepare_event(event) for event in events]
+        rowids = [0] * len(events)
+        groups: dict[str, list[tuple[int, tuple]]] = {}
+        for i, item in enumerate(prepared):
+            groups.setdefault(item[0], []).append((i, item))
+        for tenant, items in groups.items():
+            with self._cur(tenant) as cur:
+                for i, item in items:
+                    rowids[i] = self._insert_prepared(cur, item)
+        for rowid, event in zip(rowids, events):
+            if rowid:
+                self._notify(event)
+        return rowids
+
+    def query(self, event_type: str | None = None,
+              source: str | None = None, host: str | None = None,
+              limit: int = 100, since: str | None = None,
+              until: str | None = None, q: str | None = None,
+              tenant: str | None = None) -> list[dict[str, Any]]:
+        clauses, params = [], []
+        if event_type:
+            clauses.append("event_type=%s"); params.append(event_type)
+        if source:
+            clauses.append("source=%s"); params.append(source)
+        if host:
+            clauses.append("host=%s"); params.append(host)
+        if since:
+            clauses.append("ts>=%s"); params.append(_dt(since))
+        if until:
+            clauses.append("ts<=%s"); params.append(_dt(until))
+        if q:
+            clauses.append("payload_meta::text ILIKE %s")
+            params.append("%" + q.lower() + "%")
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self._cur(tenant) as cur:
+            cur.execute(
+                f"SELECT tenant_id, payload_enc FROM events{where} "
+                "ORDER BY ts DESC LIMIT %s", [*params, max(1, int(limit))])
+            rows = cur.fetchall()
+        out = []
+        for row in rows:
+            ev = self._decode(row["payload_enc"], row["tenant_id"])
+            if ev is not None:
+                out.append(ev)
+        return out
+
+    def iter_events(self, limit: int = 20_000) -> list[dict[str, Any]]:
+        return self._iter_events(None, None, None, max(1, min(int(limit), 200000)))
+
+    def _iter_events(self, since, until, tenant, limit=None,
+                     batch_size: int = 1000):
+        clauses, params = [], []
+        if since:
+            clauses.append("ts>=%s"); params.append(_dt(since))
+        if until:
+            clauses.append("ts<=%s"); params.append(_dt(until))
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        lim = f" LIMIT {int(limit)}" if limit else ""
+        with self._cur(tenant) as cur:
+            cur.execute(
+                f"SELECT tenant_id, payload_enc FROM events{where} "
+                f"ORDER BY ts ASC{lim}", params)
+            rows = cur.fetchall()
+        out = []
+        for row in rows:
+            ev = self._decode(row["payload_enc"], row["tenant_id"])
+            if ev is not None:
+                out.append(ev)
+        return out
+
+    def iter_events_filtered(self, since: str | None = None,
+                             until: str | None = None,
+                             batch_size: int = 1000,
+                             tenant: str | None = None):
+        for event in self._iter_events(since, until, tenant):
+            yield event
+
+    def count_tenant_events(self, tenant: str) -> int:
+        with self._cur(tenant) as cur:
+            cur.execute("SELECT count(*) AS n FROM events")
+            return int(cur.fetchone()["n"])
+
+    def counts(self, tenant: str | None = None) -> dict[str, int]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT event_type, count(*) AS n FROM events "
+                "GROUP BY event_type")
+            return {r["event_type"]: int(r["n"]) for r in cur.fetchall()}
+
+    def count_events_before(self, before: str) -> int:
+        with self._cur() as cur:
+            cur.execute("SELECT count(*) AS n FROM events WHERE ts < %s",
+                        (_dt(before),))
+            return int(cur.fetchone()["n"])
+
+    def delete_events_before(self, before: str) -> int:
+        with self._cur() as cur:
+            cur.execute("DELETE FROM events WHERE ts < %s", (_dt(before),))
+            return int(cur.rowcount)
+
+    def prune(self) -> int:
+        cutoff = (datetime.datetime.now(datetime.timezone.utc)
+                  - datetime.timedelta(days=self.retention_days))
+        with self._cur() as cur:
+            cur.execute("DELETE FROM events WHERE ts < %s", (cutoff,))
+            return int(cur.rowcount)
+
+    def backup(self, dest: str | Path) -> Path:
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["pg_dump", "--format=custom", "--no-owner", "--no-acl",
+             "--file", str(target), self.dsn],
+            check=True, capture_output=True)
+        try:
+            target.chmod(0o600)
+        except OSError:
+            pass
+        return target
+
+    @staticmethod
+    def verify_backup(path: str | Path) -> None:
+        p = Path(path)
+        if not p.is_file() or p.stat().st_size == 0:
+            raise ValueError(f"backup not found or empty: {p}")
+        result = subprocess.run(["pg_restore", "--list", str(p)],
+                                capture_output=True)
+        if result.returncode != 0:
+            raise ValueError("backup is not a valid PostgreSQL archive")
+
+    # ---- search -----------------------------------------------------------
+    @staticmethod
+    def _field_sql(field: str) -> str:
+        if field in ("event_type", "source", "host", "event_id"):
+            return field
+        if field in ("timestamp", "ts"):
+            return "ts"
+        meta = _FIELD_META.get(field)
+        if not meta:
+            tail = field.rsplit(".", 1)[-1].lower()
+            if not re.fullmatch(r"[a-z0-9_]{1,64}", tail):
+                raise ValueError(f"invalid field: {field!r}")
+            meta = tail
+        if not re.fullmatch(r"[a-z0-9_]{1,64}", meta):
+            raise ValueError(f"invalid field: {field!r}")
+        return f"payload_meta->>'{meta}'"
+
+    def search(self, *, q=None, event_type=None, event_types=None,
+               source=None, host=None, since=None, until=None, size=50,
+               offset=0, sort="ts", order="desc", aggs=None, interval=60,
+               filters=None, tenant=None):
+        size = max(0, min(int(size), 1000))
+        offset = max(0, min(int(offset), 10_000_000))
+        interval = max(1, min(int(interval), 86_400))
+        clauses, params = [], []
+        if event_types:
+            clauses.append("event_type = ANY(%s)")
+            params.append(list(event_types))
+        elif event_type:
+            clauses.append("event_type=%s"); params.append(event_type)
+        if source:
+            clauses.append("source=%s"); params.append(source)
+        if host:
+            clauses.append("host=%s"); params.append(host)
+        if since:
+            clauses.append("ts>=%s"); params.append(_dt(since))
+        if until:
+            clauses.append("ts<=%s"); params.append(_dt(until))
+        if q:
+            clauses.append("payload_meta::text ILIKE %s")
+            params.append("%" + str(q).lower() + "%")
+        for f in (filters or []):
+            if not isinstance(f, dict):
+                continue
+            field = str(f.get("field") or "")
+            try:
+                expr = self._field_sql(field)
+            except ValueError:
+                continue
+            op = str(f.get("op") or "contains").lower()
+            val = f.get("value")
+            if op == "exists":
+                clauses.append(f"{expr} IS NOT NULL" if f.get("value", True)
+                               else f"{expr} IS NULL")
+            elif op in ("eq", "equals", "="):
+                clauses.append(f"{expr} = %s"); params.append(val)
+            elif op in ("in", "any"):
+                vals = val if isinstance(val, (list, tuple)) else [val]
+                if vals:
+                    clauses.append(f"{expr} = ANY(%s)")
+                    params.append(list(vals))
+                else:
+                    clauses.append("false")
+            elif op in ("ne", "!=", "not"):
+                clauses.append(f"({expr} IS NULL OR {expr} != %s)")
+                params.append(val)
+            elif op in ("contains", "like"):
+                clauses.append(f"LOWER(CAST({expr} AS TEXT)) LIKE %s")
+                params.append("%" + str(val).lower() + "%")
+            elif op in ("startswith", "prefix"):
+                clauses.append(f"LOWER(CAST({expr} AS TEXT)) LIKE %s")
+                params.append(str(val).lower() + "%")
+            elif op in ("endswith", "suffix"):
+                clauses.append(f"LOWER(CAST({expr} AS TEXT)) LIKE %s")
+                params.append("%" + str(val).lower())
+            elif op in ("gt", ">", "gte", ">=", "lt", "<", "lte", "<="):
+                try:
+                    num = float(val)
+                except (TypeError, ValueError):
+                    continue
+                sqlop = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<="}.get(op, op)
+                clauses.append(f"CAST({expr} AS DOUBLE PRECISION) {sqlop} %s")
+                params.append(num)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        order_sql = "ASC" if str(order).lower() == "asc" else "DESC"
+        sort_col = sort if sort in ("ts", "event_type", "source", "host") else "ts"
+        out_aggs = {}
+        with self._cur(tenant) as cur:
+            cur.execute(f"SELECT count(*) AS n FROM events{where}", params)
+            total = int(cur.fetchone()["n"])
+            cur.execute(
+                f"SELECT id, tenant_id, payload_enc FROM events{where} "
+                f"ORDER BY {sort_col} {order_sql} LIMIT %s OFFSET %s",
+                [*params, size, offset])
+            rows = cur.fetchall()
+            hits = []
+            for row in rows:
+                ev = self._decode(row["payload_enc"], row["tenant_id"])
+                if ev is None:
+                    continue
+                ev["_eid"] = int(row["id"])
+                hits.append(ev)
+            for a in (aggs or []):
+                name, typ = a.get("name"), a.get("type")
+                try:
+                    if typ == "date_histogram":
+                        iv = max(1, int(a.get("interval", interval) or interval))
+                        split = a.get("split")
+                        if split:
+                            expr = self._field_sql(split)
+                            cur.execute(
+                                f"SELECT (floor(extract(epoch FROM ts)/%s)*%s)"
+                                f"::bigint AS b, {expr} AS k, count(*) AS n "
+                                f"FROM events{where} GROUP BY b,k ORDER BY b",
+                                [iv, iv, *params])
+                            mapped = {}
+                            for r in cur.fetchall():
+                                e = mapped.setdefault(int(r["b"]), {
+                                    "key": int(r["b"]), "count": 0,
+                                    "series": {}})
+                                e["count"] += int(r["n"])
+                                e["series"][str(r["k"]) if r["k"] is not None
+                                            else "—"] = int(r["n"])
+                            out_aggs[name] = {"buckets": [
+                                {"key": datetime.datetime.fromtimestamp(
+                                    b, datetime.timezone.utc).strftime(
+                                        "%Y-%m-%dT%H:%M:%SZ"),
+                                 "count": e["count"], "series": e["series"]}
+                                for b, e in sorted(mapped.items())]}
+                        else:
+                            cur.execute(
+                                f"SELECT (floor(extract(epoch FROM ts)/%s)*%s)"
+                                f"::bigint AS b, count(*) AS n FROM events{where} "
+                                "GROUP BY b ORDER BY b", [iv, iv, *params])
+                            out_aggs[name] = {"buckets": [
+                                {"key": datetime.datetime.fromtimestamp(
+                                    int(r["b"]), datetime.timezone.utc).strftime(
+                                        "%Y-%m-%dT%H:%M:%SZ"),
+                                 "count": int(r["n"])}
+                                for r in cur.fetchall()]}
+                    elif typ == "terms":
+                        expr = self._field_sql(str(a.get("field") or ""))
+                        lim = max(1, min(int(a.get("size", 10)), 1000))
+                        extra_where = (where + " AND " if where else " WHERE ")
+                        cur.execute(
+                            f"SELECT {expr} AS k, count(*) AS n FROM events"
+                            f"{extra_where}{expr} IS NOT NULL "
+                            "GROUP BY k ORDER BY n DESC LIMIT %s",
+                            [*params, lim])
+                        out_aggs[name] = {"buckets": [
+                            {"key": r["k"], "count": int(r["n"])}
+                            for r in cur.fetchall()]}
+                    elif typ == "cardinality":
+                        expr = self._field_sql(str(a.get("field") or ""))
+                        cur.execute(
+                            f"SELECT count(DISTINCT {expr}) AS n FROM events{where}",
+                            params)
+                        out_aggs[name] = {"value": int(cur.fetchone()["n"])}
+                except Exception as exc:  # noqa: BLE001
+                    out_aggs[name] = {"error": str(exc)}
+            eids = [h["_eid"] for h in hits if h.get("event_type") == "alert"]
+            if eids:
+                cur.execute(
+                    "SELECT eid, status, assignee, note FROM alert_state "
+                    "WHERE eid = ANY(%s)", (eids,))
+                states = {int(r["eid"]): r for r in cur.fetchall()}
+                for h in hits:
+                    if h.get("event_type") != "alert":
+                        continue
+                    st = states.get(h["_eid"])
+                    h["ack_status"] = st["status"] if st else "open"
+                    h["ack_assignee"] = st["assignee"] if st else None
+                    h["ack_note"] = st["note"] if st else None
+        return {"total": total, "hits": hits, "aggregations": out_aggs}
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+
+    # ---- health / audit / rejects / meta -----------------------------------
+    def source_health(self, limit: int = 200, stale_after: int = 900,
+                      tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT source, host, count(*) AS n, max(ts) AS last "
+                "FROM events GROUP BY source,host ORDER BY last DESC LIMIT %s",
+                (max(1, min(int(limit), 1000)),))
+            rows = cur.fetchall()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        out = []
+        for r in rows:
+            last = r["last"]
+            age = int((now - last.astimezone(datetime.timezone.utc)).total_seconds())
+            threshold = max(int(stale_after),
+                            _SOURCE_STALE_AFTER.get(r["source"], 0))
+            out.append({"source": r["source"], "host": r["host"],
+                        "count": int(r["n"]), "last": _iso(last),
+                        "age_seconds": age, "stale": age > threshold})
+        return out
+
+    def audit(self, actor: str, action: str, target: str | None = None,
+              detail=None, tenant: str | None = None) -> None:
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, self._tenant(tenant))
+            cur.execute(
+                "INSERT INTO audit_log(tenant_id,actor,action,target,detail) "
+                "VALUES (%s,%s,%s,%s,%s::jsonb)",
+                (self._tenant(tenant), str(actor)[:200], str(action)[:100],
+                 (str(target)[:500] if target else None),
+                 json.dumps(detail or {})))
+
+    def list_audit(self, limit: int = 500,
+                   tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,ts,actor,action,target,detail,tenant_id AS tenant "
+                "FROM audit_log ORDER BY id DESC LIMIT %s",
+                (max(1, min(int(limit), 5000)),))
+            out = []
+            for r in cur.fetchall():
+                d = dict(r)
+                d["ts"] = _iso(d["ts"])
+                out.append(d)
+            return out
+
+    def record_reject(self, rec: dict) -> None:
+        tenant = str(rec.get("tenant") or self.default_tenant)[:64]
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "INSERT INTO ingest_rejects"
+                "(tenant_id,ts,event_type,source,host,error) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (tenant, _dt(rec.get("time")), rec.get("event_type"),
+                 rec.get("source"), rec.get("host"), str(rec.get("error") or "")))
+
+    def recent_rejects(self, limit: int = 100,
+                       tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT ts,event_type,source,host,error FROM ingest_rejects "
+                "ORDER BY id DESC LIMIT %s",
+                (max(1, min(int(limit), 1000)),))
+            return [{"time": _iso(r["ts"]), "event_type": r["event_type"],
+                     "source": r["source"], "host": r["host"],
+                     "error": r["error"]} for r in cur.fetchall()]
+
+    def meta_get(self, key: str) -> str | None:
+        return self._meta_get(key)
+
+    def meta_set(self, key: str, value) -> None:
+        self._meta_set(key, value)
+
+    def _meta_get(self, key: str) -> str | None:
+        with self._cur() as cur:
+            cur.execute("SELECT value FROM meta WHERE key=%s", (key,))
+            row = cur.fetchone()
+        if not row:
+            return None
+        value = row["value"]
+        return value if isinstance(value, str) else json.dumps(value)
+
+    def _meta_set(self, key: str, value) -> None:
+        with self._cur() as cur:
+            self._ensure_tenant(cur, self.default_tenant)
+            cur.execute(
+                "INSERT INTO meta(tenant_id,key,value) VALUES (%s,%s,%s::jsonb) "
+                "ON CONFLICT (tenant_id,key) DO UPDATE SET value=EXCLUDED.value",
+                (self.default_tenant, key, json.dumps(value)))
+
+    def bump_ingest(self, accepted: int = 0, rejected: int = 0,
+                    generated: int = 0, last_reject: str | None = None,
+                    last_reject_at: str | None = None) -> None:
+        stats = self.ingest_stats()
+        stats["accepted"] = int(stats.get("accepted", 0)) + int(accepted)
+        stats["rejected"] = int(stats.get("rejected", 0)) + int(rejected)
+        stats["alerts_generated"] = (int(stats.get("alerts_generated", 0))
+                                     + int(generated))
+        if last_reject is not None:
+            stats["last_reject"] = last_reject
+        if last_reject_at is not None:
+            stats["last_reject_at"] = last_reject_at
+        self._meta_set("ingest.stats", stats)
+
+    def ingest_stats(self) -> dict:
+        raw = self._meta_get("ingest.stats")
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            data = {}
+        return {
+            "accepted": int(data.get("accepted", 0)),
+            "rejected": int(data.get("rejected", 0)),
+            "alerts_generated": int(data.get("alerts_generated", 0)),
+            "last_reject": data.get("last_reject"),
+            "last_reject_at": data.get("last_reject_at"),
+        }
+
+    # ---- alerts ------------------------------------------------------------
+    def set_alert_state(self, eid: int, status: str | None = None,
+                        assignee: str | None = None,
+                        note: str | None = None) -> dict:
+        if status is not None and status not in ("open", "ack", "closed"):
+            raise ValueError("status must be open, ack or closed")
+        tenant = self.default_tenant
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "SELECT status,assignee,note FROM alert_state WHERE eid=%s",
+                (int(eid),))
+            row = cur.fetchone()
+            cur_state = {
+                "status": row["status"] if row else "open",
+                "assignee": row["assignee"] if row else None,
+                "note": row["note"] if row else None,
+            }
+            if status is not None:
+                cur_state["status"] = status
+            if assignee is not None:
+                cur_state["assignee"] = str(assignee)[:200]
+            if note is not None:
+                cur_state["note"] = str(note)[:10_000]
+            cur.execute(
+                """INSERT INTO alert_state
+                     (tenant_id,eid,status,assignee,note,updated)
+                   VALUES (%s,%s,%s,%s,%s,now())
+                   ON CONFLICT (tenant_id,eid) DO UPDATE SET
+                     status=EXCLUDED.status, assignee=EXCLUDED.assignee,
+                     note=EXCLUDED.note, updated=now()""",
+                (tenant, int(eid), cur_state["status"],
+                 cur_state["assignee"], cur_state["note"]))
+        return {"eid": int(eid), **cur_state}
+
+    def alert_summary(self, limit: int = 5000,
+                      tenant: str | None = None) -> dict:
+        events = self.alert_events(limit=limit, tenant=tenant)
+        sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+        sigs, hosts = {}, {}
+        for ev in events:
+            a = (ev.get("data") or {}).get("alert") or {}
+            label = self._sev(a)
+            sev[label] = sev.get(label, 0) + 1
+            sig = a.get("signature") or "alert"
+            sigs[sig] = sigs.get(sig, 0) + 1
+            h = ev.get("host") or "?"
+            hosts[h] = hosts.get(h, 0) + 1
+        with self._cur(tenant) as cur:
+            cur.execute("SELECT status, count(*) AS n FROM alert_state "
+                        "GROUP BY status")
+            ack = {"open": 0, "ack": 0, "closed": 0}
+            for r in cur.fetchall():
+                ack[r["status"]] = int(r["n"])
+            cur.execute("SELECT count(*) AS n FROM events WHERE event_type='alert'")
+            total = int(cur.fetchone()["n"])
+        return {
+            "total": total, "sampled": len(events),
+            "sample_limit": max(1, min(int(limit), 20000)),
+            "severity": sev, "ack": ack,
+            "signatures": [{"signature": k, "count": v} for k, v in
+                           sorted(sigs.items(), key=lambda x: -x[1])[:50]],
+            "hosts": [{"host": k, "count": v} for k, v in
+                      sorted(hosts.items(), key=lambda x: -x[1])[:20]],
+        }
+
+    def alert_events(self, limit: int = 50000,
+                     tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT tenant_id,payload_enc FROM events "
+                "WHERE event_type='alert' ORDER BY ts DESC LIMIT %s",
+                (max(1, min(int(limit), 200000)),))
+            rows = cur.fetchall()
+        out = []
+        for row in rows:
+            ev = self._decode(row["payload_enc"], row["tenant_id"])
+            if ev is not None:
+                out.append(ev)
+        return out
+
+    # ---- cases -------------------------------------------------------------
+    def set_case_state(self, case_id: str, status: str | None = None,
+                       assignee: str | None = None, note: str | None = None,
+                       due: str | None = None, title: str | None = None,
+                       host: str | None = None,
+                       tenant: str | None = None) -> dict:
+        if status is not None and status not in ("open", "ack", "closed"):
+            raise ValueError("status must be open, ack or closed")
+        if due is not None:
+            due = str(due).strip() or None
+            if due:
+                try:
+                    datetime.datetime.fromisoformat(due.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise ValueError("due must be an ISO date/datetime") from exc
+        tenant = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "SELECT status,assignee,note,due,title,host,tenant_id "
+                "FROM case_state WHERE id=%s", (case_id,))
+            row = cur.fetchone()
+            cur_state = {
+                "status": row["status"] if row else "open",
+                "assignee": row["assignee"] if row else None,
+                "note": row["note"] if row else None,
+                "due": row["due"].isoformat() if row and row["due"] else None,
+                "title": row["title"] if row else None,
+                "host": row["host"] if row else None,
+                "tenant": row["tenant_id"] if row else tenant,
+            }
+            if status is not None:
+                cur_state["status"] = status
+            if assignee is not None:
+                cur_state["assignee"] = str(assignee)[:200]
+            if note is not None:
+                cur_state["note"] = str(note)[:10_000]
+            if due is not None:
+                cur_state["due"] = due
+            if title is not None:
+                cur_state["title"] = str(title)[:500]
+            if host is not None:
+                cur_state["host"] = str(host)[:200]
+            cur.execute(
+                """INSERT INTO case_state
+                     (tenant_id,id,status,assignee,note,due,title,host,updated)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now())
+                   ON CONFLICT (tenant_id,id) DO UPDATE SET
+                     status=EXCLUDED.status, assignee=EXCLUDED.assignee,
+                     note=EXCLUDED.note, due=EXCLUDED.due,
+                     title=EXCLUDED.title, host=EXCLUDED.host,
+                     updated=now()""",
+                (tenant, case_id, cur_state["status"], cur_state["assignee"],
+                 cur_state["note"],
+                 (_dt(cur_state["due"]).date()
+                  if cur_state["due"] else None),
+                 cur_state["title"], cur_state["host"]))
+        return {"id": case_id, **cur_state}
+
+    def get_case_state(self, case_id: str,
+                       tenant: str | None = None) -> dict:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT status,assignee,note,due,title,host,tenant_id,updated "
+                "FROM case_state WHERE id=%s", (case_id,))
+            row = cur.fetchone()
+        return {
+            "id": case_id,
+            "status": row["status"] if row else "open",
+            "assignee": row["assignee"] if row else None,
+            "note": row["note"] if row else None,
+            "due": row["due"].isoformat() if row and row["due"] else None,
+            "title": row["title"] if row else None,
+            "host": row["host"] if row else None,
+            "tenant": row["tenant_id"] if row else None,
+            "updated": _iso(row["updated"]) if row else None,
+        }
+
+    def add_case_comment(self, case_id: str, actor: str, body: str,
+                         tenant: str | None = None) -> dict:
+        body = str(body or "").strip()
+        if not body:
+            raise ValueError("comment body must not be empty")
+        tenant = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "INSERT INTO case_comments(tenant_id,case_id,actor,body) "
+                "VALUES (%s,%s,%s,%s) RETURNING id,case_id,ts,actor,body",
+                (tenant, str(case_id)[:64], str(actor)[:200], body[:10_000]))
+            return _serialize(dict(cur.fetchone()))
+
+    def case_comments(self, case_id: str, limit: int = 200,
+                      tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,case_id,ts,actor,body FROM case_comments "
+                "WHERE case_id=%s ORDER BY id ASC LIMIT %s",
+                (str(case_id)[:64], max(1, min(int(limit), 500))))
+            return [_serialize(dict(r)) for r in cur.fetchall()]
+
+    def add_case_evidence(self, case_id: str, actor: str, kind: str,
+                          value: str, note: str | None = None,
+                          tenant: str | None = None) -> dict:
+        kind = str(kind or "").strip().lower()
+        if kind not in ("link", "hash", "path", "text"):
+            raise ValueError("evidence kind must be link, hash, path or text")
+        value = str(value or "").strip()
+        if not value:
+            raise ValueError("evidence value must not be empty")
+        tenant = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "INSERT INTO case_evidence"
+                "(tenant_id,case_id,actor,kind,value,note) "
+                "VALUES (%s,%s,%s,%s,%s,%s) "
+                "RETURNING id,case_id,ts,actor,kind,value,note",
+                (tenant, str(case_id)[:64], str(actor)[:200], kind,
+                 value[:2000], (str(note)[:5000] if note else None)))
+            return _serialize(dict(cur.fetchone()))
+
+    def case_evidence(self, case_id: str, limit: int = 200,
+                      tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,case_id,ts,actor,kind,value,note FROM case_evidence "
+                "WHERE case_id=%s ORDER BY id ASC LIMIT %s",
+                (str(case_id)[:64], max(1, min(int(limit), 500))))
+            return [_serialize(dict(r)) for r in cur.fetchall()]
+
+    def add_case_attachment(self, case_id: str, actor: str, filename: str,
+                            data: bytes, note: str | None = None,
+                            tenant: str | None = None) -> dict:
+        case_id = str(case_id or "").strip()[:64]
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", case_id):
+            raise ValueError("invalid case id")
+        filename = str(filename or "").strip()
+        filename = "".join(
+            ch for ch in Path(filename).name
+            if ch >= " " and ch != "\x7f")[:200].strip()
+        if filename in ("", ".", ".."):
+            filename = "attachment"
+        if not isinstance(data, (bytes, bytearray)):
+            raise ValueError("attachment data must be bytes")
+        data = bytes(data)
+        if not data:
+            raise ValueError("attachment must not be empty")
+        if len(data) > MAX_ATTACHMENT_BYTES:
+            raise ValueError(f"attachment exceeds {MAX_ATTACHMENT_BYTES} bytes")
+        tenant = self._tenant(tenant)
+        stored = self.envelope.encrypt_bytes(data, tenant, purpose=b"attachment")
+        digest = hashlib.sha256(data).hexdigest()
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "INSERT INTO case_attachments"
+                "(tenant_id,case_id,actor,filename,sha256,size,note,data) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
+                "RETURNING id,case_id,ts,actor,filename,sha256,size,note",
+                (tenant, case_id, str(actor)[:200], filename, digest,
+                 len(data), (str(note)[:5000] if note else None), stored))
+            return _serialize(dict(cur.fetchone()))
+
+    def case_attachments(self, case_id: str, limit: int = 200,
+                         tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,case_id,ts,actor,filename,sha256,size,note "
+                "FROM case_attachments WHERE case_id=%s ORDER BY id ASC LIMIT %s",
+                (str(case_id)[:64], max(1, min(int(limit), 500))))
+            return [_serialize(dict(r)) for r in cur.fetchall()]
+
+    def _case_tenant(self, case_id: str,
+                     tenant: str | None = None) -> str:
+        with self._cur(tenant) as cur:
+            cur.execute("SELECT tenant_id FROM case_state WHERE id=%s",
+                        (str(case_id)[:64],))
+            row = cur.fetchone()
+        return str(row["tenant_id"]) if row else self._tenant(tenant)
+
+    def get_case_attachment(self, case_id: str, attachment_id: int,
+                            tenant: str | None = None) -> dict | None:
+        tenant = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,case_id,ts,actor,filename,sha256,size,note,data "
+                "FROM case_attachments WHERE id=%s AND case_id=%s",
+                (int(attachment_id), str(case_id)[:64]))
+            row = cur.fetchone()
+        if not row:
+            return None
+        out = _serialize(dict(row))
+        data = out.pop("data")
+        out["data"] = self.envelope.decrypt_bytes(
+            bytes(data), tenant, purpose=b"attachment")
+        return out
+
+    def merge_cases(self, target: str, source: str,
+                    tenant: str | None = None) -> dict:
+        target = str(target or "").strip()[:64]
+        source = str(source or "").strip()[:64]
+        if not target or not source:
+            raise ValueError("target and source case ids are required")
+        if target == source:
+            raise ValueError("cannot merge a case into itself")
+        tenant = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            cur.execute("UPDATE case_comments SET case_id=%s WHERE case_id=%s",
+                        (target, source))
+            comments = cur.rowcount
+            cur.execute("UPDATE case_evidence SET case_id=%s WHERE case_id=%s",
+                        (target, source))
+            evidence = cur.rowcount
+            cur.execute(
+                "UPDATE case_attachments SET case_id=%s WHERE case_id=%s",
+                (target, source))
+            attachments = cur.rowcount
+        self.set_case_state(source, status="closed", tenant=tenant)
+        return {"target": target, "source": source, "comments": comments,
+                "evidence": evidence, "attachments": attachments,
+                "case": self.get_case_state(target, tenant=tenant)}
+
+    def overdue_cases(self, now: str | None = None, limit: int = 500,
+                      tenant: str | None = None) -> list[dict]:
+        now = now or datetime.datetime.now(
+            datetime.timezone.utc).strftime("%Y-%m-%d")
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,status,assignee,note,due,title,host,tenant_id "
+                "FROM case_state WHERE due IS NOT NULL AND due < %s "
+                "AND status != 'closed' ORDER BY due ASC LIMIT %s",
+                (now, max(1, min(int(limit), 5000))))
+            return [{"id": r["id"], "status": r["status"],
+                     "assignee": r["assignee"], "note": r["note"],
+                     "due": r["due"].isoformat() if r["due"] else None,
+                     "title": r["title"], "host": r["host"],
+                     "tenant": r["tenant_id"]} for r in cur.fetchall()]
+
+    def cases(self, limit: int = 200, members_cap: int = 60,
+              max_alerts: int = 50000, window_seconds: int = 86400,
+              tenant: str | None = None) -> list[dict]:
+        order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+        max_alerts = max(1, min(int(max_alerts), 200000))
+        window_seconds = max(0, int(window_seconds))
+        events = list(reversed(self.alert_events(limit=max_alerts,
+                                                 tenant=tenant)))
+        groups: dict[tuple, dict] = {}
+        for ev in events:
+            d = ev.get("data") or {}
+            a = d.get("alert") or {}
+            sig = a.get("signature") or "alert"
+            host = ev.get("host", "?")
+            ev_tenant = str(ev.get("tenant") or self._tenant(tenant))
+            bucket = self._case_bucket(ev.get("timestamp"), window_seconds)
+            key = (sig, host, bucket, ev_tenant)
+            g = groups.get(key)
+            if g is None:
+                g = groups[key] = {"title": sig, "host": host,
+                                   "bucket": bucket, "tenant": ev_tenant,
+                                   "count": 0, "first": ev.get("timestamp"),
+                                   "last": ev.get("timestamp"),
+                                   "severity": "INFO", "members": []}
+            g["count"] += 1
+            g["last"] = ev.get("timestamp") or g["last"]
+            sev = self._sev(a)
+            if order[sev] < order[g["severity"]]:
+                g["severity"] = sev
+            if len(g["members"]) < members_cap:
+                g["members"].append({
+                    "timestamp": ev.get("timestamp"), "signature": sig,
+                    "src": "%s:%s" % (d.get("src_ip", "?"),
+                                      d.get("src_port", "")),
+                    "dst": "%s:%s" % (d.get("dest_ip", "?"),
+                                      d.get("dest_port", "")),
+                    "proto": d.get("proto"),
+                    "rule": ((a.get("metadata") or {}).get(
+                        "sigma_rule") or [None])[0]})
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,status,assignee,note,due,tenant_id,updated "
+                "FROM case_state")
+            states = {r["id"]: r for r in cur.fetchall()}
+        for g in groups.values():
+            g["id"] = self.case_key(g["title"], g["host"], g["bucket"],
+                                    g["tenant"])
+            srow = states.get(g["id"])
+            g["status"] = srow["status"] if srow else "open"
+            g["assignee"] = srow["assignee"] if srow else None
+            g["note"] = srow["note"] if srow else None
+            g["due"] = srow["due"].isoformat() if srow and srow["due"] else None
+            g["tenant"] = (srow["tenant_id"] if srow and srow["tenant_id"]
+                           else self._tenant(tenant))
+            g["updated"] = _iso(srow["updated"]) if srow else None
+        return sorted(groups.values(),
+                      key=lambda g: (order[g["severity"]], -g["count"]))[:limit]
+
+    def discover_fields(self, limit: int = 400) -> list[dict]:
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT DISTINCT jsonb_object_keys(payload_meta) AS k "
+                "FROM events LIMIT %s", (max(1, int(limit)),))
+            keys = [r["k"] for r in cur.fetchall()]
+        out = []
+        for key in sorted(keys):
+            field = _META_INVERSE.get(key, key)
+            if field not in [x["name"] for x in out]:
+                out.append({"name": field, "types": ["str"]})
+        return out
+
+    def case_related(self, case_id: str, window_seconds: int = 86400,
+                     limit: int = 50, max_alerts: int = 20_000,
+                     tenant: str | None = None) -> dict | None:
+        case_id = str(case_id or "").strip()[:64]
+        limit = max(1, min(int(limit), 100))
+        window_seconds = max(0, int(window_seconds))
+        state = self.get_case_state(case_id, tenant=tenant)
+        if tenant and state.get("tenant") and state["tenant"] != tenant:
+            return None
+        title, host = state.get("title"), state.get("host")
+        if not host:
+            for group in self.cases(limit=500, window_seconds=window_seconds,
+                                    tenant=tenant):
+                if group.get("id") == case_id:
+                    title, host = group.get("title"), group.get("host")
+                    break
+        if not host:
+            return None
+        grouped: dict[str, dict] = {}
+        for ev in self.alert_events(limit=max_alerts, tenant=tenant):
+            data = ev.get("data") or {}
+            alert = data.get("alert") or {}
+            sig = alert.get("signature") or "alert"
+            ev_host = ev.get("host") or "?"
+            ev_tenant = str(ev.get("tenant") or self._tenant(tenant))
+            bucket = self._case_bucket(ev.get("timestamp"), window_seconds)
+            cid = self.case_key(sig, ev_host, bucket, ev_tenant)
+            entry = grouped.setdefault(cid, {
+                "id": cid, "title": sig, "host": ev_host, "count": 0,
+                "entities": {}})
+            entry["count"] += 1
+            for entity in self._event_entities(ev):
+                entry["entities"][entity] = entry["entities"].get(entity, 0) + 1
+        current = grouped.get(case_id)
+        entities = (current["entities"] if current
+                    else {("host", host): 1})
+        if current:
+            title = title or current["title"]
+        related = []
+        for cid, entry in grouped.items():
+            if cid == case_id:
+                continue
+            shared = [
+                {"type": kind, "value": value,
+                 "count": min(entities[(kind, value)],
+                              entry["entities"][(kind, value)])}
+                for (kind, value) in entities
+                if (kind, value) in entry["entities"]]
+            if shared:
+                related.append({"id": cid, "title": entry["title"],
+                                "host": entry["host"], "count": entry["count"],
+                                "shared": shared})
+        related.sort(key=lambda r: (-len(r["shared"]), -r["count"], r["title"]))
+        return {
+            "case_id": case_id, "title": title or "case", "host": host,
+            "entities": [{"type": kind, "value": value, "count": count}
+                         for (kind, value), count in sorted(
+                             entities.items(), key=lambda i: (-i[1], i[0]))],
+            "related": related[:limit],
+        }
+
+    def case_timeline(self, case_id: str, limit: int = 200,
+                      window_seconds: int = 86400,
+                      tenant: str | None = None) -> dict | None:
+        case_id = str(case_id or "").strip()[:64]
+        limit = max(1, min(int(limit), 500))
+        state = self.get_case_state(case_id, tenant=tenant)
+        if tenant and state.get("tenant") and state["tenant"] != tenant:
+            return None
+        title, host = state.get("title"), state.get("host")
+        if not host:
+            for group in self.cases(limit=500, window_seconds=window_seconds,
+                                    tenant=tenant):
+                if group.get("id") == case_id:
+                    title, host = group.get("title"), group.get("host")
+                    break
+        if not host:
+            return None
+        events = self.query(host=host, limit=limit, tenant=tenant)
+        events.reverse()
+        return {"case_id": case_id, "title": title or "case",
+                "host": host, "events": events}
+
+    # ---- reports -----------------------------------------------------------
+    def save_report(self, report: dict, name: str | None = None,
+                    tenant: str | None = None) -> int:
+        tenant = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "INSERT INTO reports(tenant_id,name,payload) "
+                "VALUES (%s,%s,%s::jsonb) RETURNING id",
+                (tenant, name or report.get("name")
+                 or report.get("repo") or "report",
+                 json.dumps(report)))
+            return int(cur.fetchone()["id"])
+
+    def list_reports(self, limit: int = 100,
+                     tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,name,payload,created FROM reports "
+                "ORDER BY id DESC LIMIT %s", (max(1, int(limit)),))
+            rows = cur.fetchall()
+        out = []
+        for r in rows:
+            try:
+                payload = r["payload"]
+            except (TypeError, ValueError):
+                payload = {}
+            if isinstance(payload, str):
+                try:
+                    payload = json.loads(payload)
+                except json.JSONDecodeError:
+                    payload = {}
+            counts = self._report_counts(payload or {})
+            out.append({"id": r["id"], "name": r["name"],
+                        "repo": (payload or {}).get("repo"),
+                        "ts": (payload or {}).get("timestamp"),
+                        "findings": counts["findings"],
+                        "critical": counts["critical"], "high": counts["high"],
+                        "medium": counts["medium"], "low": counts["low"],
+                        "info": counts["info"],
+                        "dependencies": counts["dependencies"],
+                        "tenant": self._tenant(tenant),
+                        "created": _iso(r["created"])})
+        return out
+
+    def get_report(self, report_id: int,
+                   tenant: str | None = None) -> dict | None:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,name,payload,created FROM reports WHERE id=%s",
+                (int(report_id),))
+            row = cur.fetchone()
+        if not row:
+            return None
+        payload = row["payload"]
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except json.JSONDecodeError:
+                payload = None
+        return {"id": row["id"], "name": row["name"],
+                "payload": json.dumps(payload) if payload is not None else None,
+                "report": payload, "created": _iso(row["created"]),
+                "tenant": self._tenant(tenant)}
+
+    def delete_report(self, report_id: int,
+                      tenant: str | None = None) -> bool:
+        with self._cur(tenant) as cur:
+            cur.execute("DELETE FROM reports WHERE id=%s", (int(report_id),))
+            return cur.rowcount > 0
+
+    # ---- saved objects/searches -------------------------------------------
+    def save_object(self, type_: str, name: str, payload: dict,
+                    tenant: str | None = None) -> int:
+        tenant = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "INSERT INTO saved_objects(tenant_id,type,name,payload) "
+                "VALUES (%s,%s,%s,%s::jsonb) RETURNING id",
+                (tenant, type_, name, json.dumps(payload)))
+            return int(cur.fetchone()["id"])
+
+    def list_objects(self, type_: str | None = None,
+                     tenant: str | None = None) -> list[dict]:
+        clauses, params = [], []
+        if type_:
+            clauses.append("type=%s"); params.append(type_)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,type,name,tenant_id AS tenant,created,updated "
+                f"FROM saved_objects{where} ORDER BY id DESC", params)
+            out = []
+            for r in cur.fetchall():
+                d = dict(r)
+                d["created"] = _iso(d["created"])
+                d["updated"] = _iso(d["updated"])
+                out.append(d)
+            return out
+
+    def get_object(self, oid: int,
+                   tenant: str | None = None) -> dict | None:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,type,name,payload,tenant_id AS tenant,created,updated "
+                "FROM saved_objects WHERE id=%s", (int(oid),))
+            row = cur.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        payload = d["payload"]
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except json.JSONDecodeError:
+                payload = {}
+        d["payload"] = payload
+        d["created"] = _iso(d["created"])
+        d["updated"] = _iso(d["updated"])
+        return d
+
+    def update_object(self, oid: int, payload: dict | None = None,
+                      name: str | None = None,
+                      tenant: str | None = None) -> bool:
+        sets, params = [], []
+        if payload is not None:
+            sets.append("payload=%s::jsonb"); params.append(json.dumps(payload))
+        if name is not None:
+            sets.append("name=%s"); params.append(name)
+        if not sets:
+            return False
+        sets.append("updated=now()")
+        with self._cur(tenant) as cur:
+            cur.execute(
+                f"UPDATE saved_objects SET {', '.join(sets)} WHERE id=%s",
+                [*params, int(oid)])
+            return cur.rowcount > 0
+
+    def delete_object(self, oid: int,
+                      tenant: str | None = None) -> bool:
+        with self._cur(tenant) as cur:
+            cur.execute("DELETE FROM saved_objects WHERE id=%s", (int(oid),))
+            return cur.rowcount > 0
+
+    def save_search(self, name: str, query: str,
+                    tenant: str | None = None) -> dict:
+        tenant = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "INSERT INTO saved_searches(tenant_id,name,query) "
+                "VALUES (%s,%s,%s) RETURNING id,name,query,created",
+                (tenant, str(name)[:200], str(query)[:4000]))
+            row = dict(cur.fetchone())
+        row["created"] = _iso(row["created"])
+        row["tenant"] = tenant
+        return row
+
+    def list_saved_searches(self,
+                            tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,name,query,created,tenant_id AS tenant "
+                "FROM saved_searches ORDER BY id DESC")
+            out = []
+            for r in cur.fetchall():
+                d = dict(r)
+                d["created"] = _iso(d["created"])
+                out.append(d)
+            return out
+
+    def delete_saved_search(self, search_id: int,
+                            tenant: str | None = None) -> bool:
+        with self._cur(tenant) as cur:
+            cur.execute("DELETE FROM saved_searches WHERE id=%s",
+                        (int(search_id),))
+            return cur.rowcount > 0
+
+
+class PostgresKeyStore:
+    """Wrapped tenant DEKs stored in the enterprise ``tenant_keys`` table."""
+
+    def __init__(self, dsn: str):
+        import psycopg
+        from psycopg.rows import dict_row
+        self._conn = psycopg.connect(dsn, row_factory=dict_row,
+                                     autocommit=True)
+        self._lock = threading.RLock()
+
+    def _set(self, tenant: str) -> None:
+        self._conn.execute(
+            "SELECT set_config('ocelli.tenant_id', %s, false)",
+            (str(tenant or "default")[:64],))
+
+    def get(self, tenant: str, key_id: str | None = None):
+        from .envelope import WrappedKey
+        with self._lock:
+            self._set(tenant)
+            if key_id:
+                cur = self._conn.execute(
+                    "SELECT key_id,wrapped_dek FROM tenant_keys "
+                    "WHERE tenant_id=%s AND key_id=%s", (tenant, key_id))
+            else:
+                cur = self._conn.execute(
+                    "SELECT key_id,wrapped_dek FROM tenant_keys "
+                    "WHERE tenant_id=%s ORDER BY created_at DESC, key_id DESC "
+                    "LIMIT 1", (tenant,))
+            row = cur.fetchone()
+        return (WrappedKey(str(row["key_id"]), bytes(row["wrapped_dek"]))
+                if row else None)
+
+    def put(self, tenant: str, key, *, activate: bool = True) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO tenants(id,name) VALUES (%s,%s) "
+                "ON CONFLICT (id) DO NOTHING", (tenant, tenant))
+            self._set(tenant)
+            self._conn.execute(
+                "INSERT INTO tenant_keys(tenant_id,key_id,wrapped_dek) "
+                "VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                (tenant, key.key_id, key.wrapped))
+
+    def activate(self, tenant: str, key_id: str) -> None:
+        with self._lock:
+            self._set(tenant)
+            self._conn.execute(
+                "UPDATE tenant_keys SET retired_at=now() "
+                "WHERE tenant_id=%s AND key_id<>%s AND retired_at IS NULL",
+                (tenant, key_id))
+
+    def key_ids(self, tenant: str) -> list[str]:
+        with self._lock:
+            self._set(tenant)
+            cur = self._conn.execute(
+                "SELECT key_id FROM tenant_keys WHERE tenant_id=%s "
+                "ORDER BY key_id", (tenant,))
+            return [str(r["key_id"]) for r in cur.fetchall()]
+
+    def tenants(self) -> list[str]:
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT DISTINCT tenant_id FROM tenant_keys ORDER BY tenant_id")
+            return [str(r["tenant_id"]) for r in cur.fetchall()]
+
+    def active_key_id(self, tenant: str) -> str | None:
+        with self._lock:
+            self._set(tenant)
+            cur = self._conn.execute(
+                "SELECT key_id FROM tenant_keys WHERE tenant_id=%s "
+                "AND retired_at IS NULL ORDER BY created_at DESC LIMIT 1",
+                (tenant,))
+            row = cur.fetchone()
+        return str(row["key_id"]) if row else None
+
+
+def open_storage(cfg: dict) -> Storage:
+    """Build the configured storage backend (SQLite or PostgreSQL)."""
+    storage_cfg = (cfg or {}).get("storage") or {}
+    backend = str(storage_cfg.get("backend", "sqlite")).lower()
+    enc_cfg = storage_cfg.get("encryption") or {}
+    if backend == "postgres":
+        dsn = storage_cfg.get("dsn") or ""
+        if not dsn:
+            raise RuntimeError("storage.backend=postgres requires storage.dsn")
+        if not enc_cfg.get("enabled"):
+            raise RuntimeError(
+                "storage.backend=postgres requires storage.encryption.enabled")
+        store = PostgresKeyStore(dsn)
+        envelope = EnvelopeCipher.from_config(enc_cfg, store=store)
+        return PostgresStorage(
+            dsn, storage_cfg.get("retention_days", 90),
+            storage_cfg.get("vacuum_interval_days", 30),
+            envelope=envelope, tenant=storage_cfg.get("tenant", "default"))
+    envelope = (EnvelopeCipher.from_config(enc_cfg)
+                if enc_cfg.get("enabled") else None)
+    return Storage(
+        storage_cfg.get("path", "/var/lib/ocelli/events.db"),
+        storage_cfg.get("retention_days", 90),
+        storage_cfg.get("vacuum_interval_days", 30),
+        envelope=envelope)
+
+
+def ensure_partitions(dsn: str, months_ahead: int = 3) -> list[str]:
+    """Create monthly event partitions using a maintenance/admin DSN."""
+    import psycopg
+    now = datetime.datetime.now(datetime.timezone.utc)
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    created = []
+    with psycopg.connect(dsn, autocommit=True) as con:
+        for offset in range(max(1, int(months_ahead))):
+            cur = start
+            for _ in range(offset):
+                cur = (cur.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+            if cur.month == 12:
+                end = cur.replace(year=cur.year + 1, month=1)
+            else:
+                end = cur.replace(month=cur.month + 1)
+            name = "events_" + cur.strftime("%Y_%m")
+            con.execute(
+                f"CREATE TABLE IF NOT EXISTS {name} PARTITION OF events "
+                f"FOR VALUES FROM ('{cur.date().isoformat()}') "
+                f"TO ('{end.date().isoformat()}')")
+            created.append(name)
+    return created

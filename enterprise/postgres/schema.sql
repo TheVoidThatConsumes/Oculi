@@ -106,6 +106,84 @@ CREATE TABLE IF NOT EXISTS ingest_rejects (
     error      TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS case_evidence (
+    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    case_id   TEXT NOT NULL,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor     TEXT NOT NULL,
+    kind      TEXT NOT NULL,
+    value     TEXT NOT NULL,
+    note      TEXT
+);
+
+CREATE TABLE IF NOT EXISTS case_attachments (
+    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    case_id   TEXT NOT NULL,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor     TEXT NOT NULL,
+    filename  TEXT NOT NULL,
+    sha256    TEXT NOT NULL,
+    size      BIGINT NOT NULL,
+    note      TEXT,
+    data      BYTEA NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS saved_objects (
+    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    type      TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    payload   JSONB NOT NULL,
+    created   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS saved_searches (
+    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    name      TEXT NOT NULL,
+    query     TEXT NOT NULL,
+    created   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    name      TEXT,
+    payload   JSONB NOT NULL,
+    created   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    key       TEXT NOT NULL,
+    value     JSONB NOT NULL,
+    PRIMARY KEY (tenant_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS alert_state (
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    eid       BIGINT NOT NULL,
+    status    TEXT NOT NULL DEFAULT 'open',
+    assignee  TEXT,
+    note      TEXT,
+    updated   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, eid)
+);
+
+CREATE INDEX IF NOT EXISTS case_evidence_case
+    ON case_evidence (tenant_id, case_id, id);
+CREATE INDEX IF NOT EXISTS case_attachments_case
+    ON case_attachments (tenant_id, case_id, id);
+CREATE INDEX IF NOT EXISTS saved_objects_tenant
+    ON saved_objects (tenant_id, type, id);
+CREATE INDEX IF NOT EXISTS saved_searches_tenant
+    ON saved_searches (tenant_id, id);
+CREATE INDEX IF NOT EXISTS reports_tenant
+    ON reports (tenant_id, id);
+
 -- RLS is mandatory for tenant-owned tables. A missing setting yields NULL,
 -- and tenant_id = NULL is false, so an unset context fails closed.
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
@@ -113,6 +191,14 @@ ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE case_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE case_comments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ingest_rejects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_evidence ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_attachments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE saved_objects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE saved_searches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE meta ENABLE ROW LEVEL SECURITY;
+ALTER TABLE alert_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_keys ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS tenant_isolation ON events;
 CREATE POLICY tenant_isolation ON events
@@ -139,6 +225,46 @@ CREATE POLICY tenant_isolation ON ingest_rejects
     USING (tenant_id = current_setting('ocelli.tenant_id', true))
     WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
 
+DROP POLICY IF EXISTS tenant_isolation ON case_evidence;
+CREATE POLICY tenant_isolation ON case_evidence
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON case_attachments;
+CREATE POLICY tenant_isolation ON case_attachments
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON saved_objects;
+CREATE POLICY tenant_isolation ON saved_objects
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON saved_searches;
+CREATE POLICY tenant_isolation ON saved_searches
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON reports;
+CREATE POLICY tenant_isolation ON reports
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON meta;
+CREATE POLICY tenant_isolation ON meta
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON alert_state;
+CREATE POLICY tenant_isolation ON alert_state
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON tenant_keys;
+CREATE POLICY tenant_isolation ON tenant_keys
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ocelli_app') THEN
@@ -153,10 +279,12 @@ $$;
 ALTER ROLE ocelli_admin BYPASSRLS;
 GRANT USAGE ON SCHEMA public TO ocelli_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
-    ON events, audit_log, case_state, case_comments, ingest_rejects
+    ON events, audit_log, case_state, case_comments, ingest_rejects,
+       case_evidence, case_attachments, saved_objects, saved_searches,
+       reports, meta, alert_state, tenant_keys
     TO ocelli_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ocelli_app;
-GRANT SELECT ON tenants TO ocelli_app;
+GRANT SELECT, INSERT ON tenants TO ocelli_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ocelli_admin;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ocelli_admin;
 GRANT SELECT, INSERT, UPDATE, DELETE ON tenant_keys TO ocelli_admin;

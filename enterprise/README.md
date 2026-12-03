@@ -1,12 +1,13 @@
-# Ocelli enterprise reference stack (phase 1)
+# Ocelli enterprise reference stack
 
-Status: **phase 1 migrations and security controls implemented; the live
-runtime remains SQLite-backed.**
+Status: **PostgreSQL runtime adapter implemented; SQLite remains the default
+edge backend.**
 
 The production SQLite path remains the edge/single-node tier. PostgreSQL now
-has a tested migration path, RLS verification in CI, envelope encryption, and
-SCIM/back-channel logout. Query/search API parity and the PostgreSQL storage
-runtime are the remaining cutover work.
+supports the full server storage API: events/search, cases, evidence,
+attachments, reports, saved objects/searches, audit, rejects, alert state, and
+Postgres-backed tenant DEKs. Search uses the clear metadata allowlist because
+event payloads are encrypted; arbitrary payload search stays on SQLite.
 
 ## What is here
 
@@ -32,7 +33,8 @@ The schema creates:
 - RLS using `current_setting('ocelli.tenant_id', true)`; unset context fails
   closed.
 - `ocelli_app` (non-superuser) and `ocelli_admin` (`BYPASSRLS`) roles.
-- `tenant_keys` with wrapped DEKs; only the admin role can read it.
+- `tenant_keys` with wrapped DEKs; the application role can read only its
+  tenant's wrapped keys through RLS, and admin/BYPASSRLS can operate globally.
 
 The application must set the tenant context per transaction:
 
@@ -70,13 +72,20 @@ network HSM; the local compose stack does not provide an HSM.
   [`../docs/IDENTITY.md`](../docs/IDENTITY.md)).
 - GPG release signing with verified CI signatures (see
   [`../docs/RELEASE-SIGNING.md`](../docs/RELEASE-SIGNING.md)).
+- `ocelli/pgstorage.py`: full `PostgresStorage` runtime with metadata-only
+  search, RLS tenant context, cases/evidence/attachments, reports/objects,
+  audit/rejects, and DB-backed wrapped DEKs.
+- `docs/POSTGRES.md`: runtime configuration, migration, search boundary, and
+  partition operations.
 
-## Remaining cutover
+## Remaining hardening
 
-- PostgreSQL storage adapter with query/search/case API parity; the migration
-  is a one-way copy, not a dual-write runtime.
-- Patroni/etcd failover and backup/restore drills.
-- Vault + PKCS#11 HSM deployment (the provider and rotation logic exist).
+- Partition pre-creation/automation for future months (the runtime checks and
+  fails closed if a partition is missing).
+- Vault + PKCS#11 HSM deployment (the provider and rotation logic exist and
+  have been validated against Vault Transit dev mode).
 - S3/Parquet cold-tier query integration and Valkey caching.
 - True multi-writer clustering/sharding; the current design is a single
-  writer with read replicas.
+  writer with read replicas. Patroni failover and logical backup/restore
+  drills pass in `ha/`.
+- Managed service discovery/VIP, WAL archiving/PITR, and production monitoring.

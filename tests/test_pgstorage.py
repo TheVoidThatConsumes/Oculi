@@ -1,0 +1,243 @@
+"""PostgreSQL runtime storage integration tests (Docker required)."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+
+from ocelli.envelope import EnvelopeCipher, FileKeyStore, LocalKeyProvider
+from ocelli.pgstorage import PostgresStorage, PostgresKeyStore
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="module")
+def pg():
+    if not shutil.which("docker"):
+        pytest.skip("docker not installed")
+    if subprocess.run(["docker", "info"], capture_output=True).returncode:
+        pytest.skip("docker daemon unavailable")
+    name = "ocelli-pgstorage-" + uuid.uuid4().hex[:8]
+    port = 15441
+    subprocess.run(
+        ["docker", "run", "-d", "--name", name,
+         "-e", "POSTGRES_PASSWORD=ocelli-test",
+         "-e", "POSTGRES_DB=ocelli",
+         "-p", f"127.0.0.1:{port}:5432", "postgres:16"],
+        check=True, capture_output=True)
+    try:
+        for _ in range(60):
+            r = subprocess.run(
+                ["docker", "exec", name, "psql", "-U", "postgres",
+                 "-d", "ocelli", "-c", "SELECT 1"], capture_output=True)
+            if r.returncode == 0:
+                break
+            import time
+            time.sleep(1)
+        schema = (ROOT / "enterprise/postgres/schema.sql").read_bytes()
+        result = subprocess.run(
+            ["docker", "exec", "-i", name, "psql", "-v", "ON_ERROR_STOP=1",
+             "-U", "postgres", "-d", "ocelli"],
+            input=schema, capture_output=True)
+        if result.returncode:
+            pytest.fail(result.stderr.decode())
+        role = subprocess.run(
+            ["docker", "exec", "-i", name, "psql", "-v", "ON_ERROR_STOP=1",
+             "-U", "postgres", "-d", "ocelli"],
+            input=(
+                "CREATE ROLE ocelli_login LOGIN PASSWORD 'ocelli-test' "
+                "IN ROLE ocelli_app;\n"
+            ).encode(), capture_output=True)
+        if role.returncode:
+            pytest.fail(role.stderr.decode())
+        yield (f"postgresql://postgres:ocelli-test@127.0.0.1:{port}/ocelli",
+               f"postgresql://ocelli_login:ocelli-test@127.0.0.1:{port}/ocelli")
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+def _cipher(tmp_path: Path) -> EnvelopeCipher:
+    return EnvelopeCipher(
+        LocalKeyProvider(tmp_path / "kek.bin"),
+        FileKeyStore(tmp_path / "keys.json"))
+
+
+def test_postgres_event_search_cases_and_metadata(pg, tmp_path: Path):
+    admin_dsn, app_dsn = pg
+    cipher = _cipher(tmp_path)
+    s = PostgresStorage(app_dsn, envelope=cipher, tenant="tenant-a")
+    event = {
+        "id": "evt-1", "event_type": "dns", "source": "suricata",
+        "host": "sensor", "timestamp": "2026-12-03T12:00:00Z",
+        "tenant": "tenant-a",
+        "data": {"src_ip": "192.0.2.10", "dns": {"query": "example.com"},
+                 "secret": "not-searchable"},
+    }
+    assert s.insert(event) > 0
+    assert s.insert(event) == 0
+    assert s.count_tenant_events("tenant-a") == 1
+    assert s.counts()["dns"] == 1
+    assert s.query(event_type="dns")[0]["data"]["dns"]["query"] == "example.com"
+    assert s.query(q="example.com")
+    result = s.search(q="example.com", aggs=[
+        {"name": "types", "type": "terms", "field": "event_type"},
+        {"name": "dns", "type": "terms", "field": "data.dns.query"},
+        {"name": "ips", "type": "cardinality", "field": "data.src_ip"},
+    ])
+    assert result["total"] == 1
+    assert result["aggregations"]["types"]["buckets"][0]["key"] == "dns"
+    assert result["aggregations"]["dns"]["buckets"][0]["key"] == "example.com"
+    assert result["aggregations"]["ips"]["value"] == 1
+    assert result["hits"][0]["_eid"] > 0
+    assert s.search(filters=[{"field": "source", "op": "in",
+                              "value": ["suricata", "zeek"]}])["total"] == 1
+
+    assert s.set_case_state("case-1", status="open", title="DNS case",
+                            host="sensor")["id"] == "case-1"
+    assert s.get_case_state("case-1")["title"] == "DNS case"
+    comment = s.add_case_comment("case-1", "alice", "note")
+    assert s.case_comments("case-1")[0]["body"] == "note"
+    assert s.add_case_evidence("case-1", "alice", "hash", "abc")
+    att = s.add_case_attachment("case-1", "alice", "x.txt", b"secret")
+    assert s.get_case_attachment("case-1", att["id"])["data"] == b"secret"
+    assert s.add_case_comment("case-1", "alice", "second")["id"] > comment["id"]
+    s.set_case_state("case-2", status="open", title="Other", host="sensor")
+    s.add_case_comment("case-2", "alice", "moved")
+    merged = s.merge_cases("case-1", "case-2")
+    assert merged["comments"] == 1
+    assert s.get_case_state("case-2")["status"] == "closed"
+
+    rid = s.save_report({"repo": "demo", "timestamp": "2026-12-03T00:00:00Z",
+                         "dependencies": [{"name": "pkg", "version": "1.0"}],
+                         "findings": []})
+    assert s.list_reports()[0]["repo"] == "demo"
+    assert s.get_report(rid)["report"]["repo"] == "demo"
+    oid = s.save_object("dashboard", "dash", {"panels": []})
+    assert s.get_object(oid)["payload"]["panels"] == []
+    assert s.list_objects()[0]["name"] == "dash"
+    sid = s.save_search("dns", "q=example.com")
+    assert s.list_saved_searches()[0]["name"] == "dns"
+    assert s.delete_saved_search(sid["id"])
+    assert s.delete_object(oid)
+
+    s.audit("alice", "case_view", "case-1")
+    assert s.list_audit()[0]["action"] == "case_view"
+    s.record_reject({"time": "2026-12-03T12:00:00Z", "error": "bad",
+                     "tenant": "tenant-a"})
+    assert s.recent_rejects()[0]["error"] == "bad"
+    assert s.set_alert_state(result["hits"][0]["_eid"], status="ack",
+                             assignee="alice")["status"] == "ack"
+    assert s.alert_summary()["ack"]["ack"] == 1
+    from ocelli.pgstorage import ensure_partitions
+    names = ensure_partitions(admin_dsn, 2)
+    assert any(n.startswith("events_") for n in names)
+
+
+def test_postgres_key_store(pg, tmp_path: Path):
+    admin_dsn, app_dsn = pg
+    store = PostgresKeyStore(app_dsn)
+    provider = LocalKeyProvider(tmp_path / "kek.bin")
+    cipher = EnvelopeCipher(provider, store)
+    blob, _ = cipher.encrypt_event({"event_type": "flow", "host": "h"},
+                                   "tenant-b")
+    assert cipher.decrypt_event(blob, "tenant-b")["host"] == "h"
+    assert store.active_key_id("tenant-b")
+    cipher.rotate("tenant-b")
+    assert len(store.key_ids("tenant-b")) >= 2
+
+
+def test_postgres_server_api(pg, tmp_path: Path):
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from ocelli.auth import Auth
+    from ocelli.correlate import Correlator
+    from ocelli.server import _build_handler
+
+    _, app_dsn = pg
+    storage = PostgresStorage(app_dsn, envelope=_cipher(tmp_path),
+                              tenant="default")
+    auth = Auth(tmp_path / "users.json", require_auth=True)
+    auth.add_user("admin", "pw", role="admin")
+    auth.save_users()
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [])
+    handler.tls = True
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def req(path, method="GET", body=None, token=None):
+        raw = json.dumps(body).encode() if body is not None else None
+        r = urllib.request.Request(base + path, data=raw, method=method)
+        if raw is not None:
+            r.add_header("Content-Type", "application/json")
+        if token:
+            r.add_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read() or b"{}")
+
+    try:
+        status, login = req("/auth/login", "POST",
+                            {"username": "admin", "password": "pw"})
+        assert status == 200
+        token = login["token"]
+        event = {"id": "api-1", "event_type": "flow", "source": "test",
+                 "host": "h", "timestamp": "2026-12-03T12:00:00Z",
+                 "data": {"src_ip": "198.51.100.8"}}
+        assert req("/ingest", "POST", event, token)[0] == 200
+        status, rows = req("/events?event_type=flow", token=token)
+        assert status == 200 and rows["events"][0]["id"] == "api-1"
+        status, result = req("/api/search", "POST", {
+            "q": "", "size": 5,
+            "aggs": [{"name": "src", "type": "terms",
+                      "field": "data.src_ip"}]}, token)
+        assert status == 200 and result["total"] == 1
+        assert result["aggregations"]["src"]["buckets"][0]["key"] == (
+            "198.51.100.8")
+        assert req("/api/cases/case-1", "POST",
+                   {"status": "ack", "title": "API case", "host": "h"},
+                   token)[0] == 200
+        assert req("/api/cases/case-1/comments", "POST",
+                   {"body": "looked"}, token)[0] == 200
+        status, detail = req("/api/cases/case-1", token=token)
+        assert status == 200 and detail["comments"][0]["body"] == "looked"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
+
+
+def test_open_storage_uses_postgres_key_store(pg, tmp_path: Path):
+    from ocelli.pgstorage import open_storage
+
+    _, app_dsn = pg
+    cfg = {"storage": {
+        "backend": "postgres", "dsn": app_dsn,
+        "encryption": {"enabled": True, "provider": "local",
+                       "key_file": str(tmp_path / "kek.bin"),
+                       "key_store": "unused-with-postgres-key-store"},
+    }}
+    s = open_storage(cfg)
+    try:
+        assert s.insert({"id": "factory-1", "event_type": "flow",
+                         "source": "test", "host": "h",
+                         "timestamp": "2026-12-03T12:00:00Z",
+                         "tenant": "default",
+                         "data": {"src_ip": "203.0.113.9"}}) > 0
+        assert s.query(tenant="default")[0]["id"] == "factory-1"
+    finally:
+        s.close()

@@ -111,6 +111,9 @@ def migrate(sqlite_path: str | Path, dsn: str, cipher: EnvelopeCipher, *,
     tenants = _tenant_set(con, tables)
     counts: dict[str, int] = {"tenants": 0, "events": 0, "audit": 0,
                               "case_state": 0, "case_comments": 0,
+                              "case_evidence": 0, "case_attachments": 0,
+                              "reports": 0, "saved_objects": 0,
+                              "saved_searches": 0, "alert_state": 0,
                               "rejects": 0, "skipped": 0}
     if dry_run:
         counts["events"] = int(con.execute("SELECT COUNT(*) FROM events").fetchone()[0])
@@ -126,6 +129,7 @@ def migrate(sqlite_path: str | Path, dsn: str, cipher: EnvelopeCipher, *,
 
     pg = _connect(dsn)
     created_partitions: set[str] = set()
+    event_map: dict[int, int] = {}
     try:
         with pg.transaction():
             with pg.cursor() as cur:
@@ -169,11 +173,14 @@ def migrate(sqlite_path: str | Path, dsn: str, cipher: EnvelopeCipher, *,
                         "INSERT INTO events(tenant_id, event_id, event_type, "
                         "source, host, ts, severity, key_id, payload_enc, "
                         "payload_meta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) "
-                        "ON CONFLICT DO NOTHING",
+                        "ON CONFLICT DO NOTHING RETURNING id",
                         (tenant, str(event_id), str(row["event_type"]),
                          str(row["source"]), str(row["host"]), dt, severity,
                          cipher.key_id_for(payload), payload,
                          json.dumps(meta, sort_keys=True)))
+                    inserted = cur.fetchone()
+                    if inserted:
+                        event_map[int(row["id"])] = int(inserted[0])
                     counts["events"] += 1
 
                 if "audit_log" in tables:
@@ -242,6 +249,112 @@ def migrate(sqlite_path: str | Path, dsn: str, cipher: EnvelopeCipher, *,
                              str(row["body"]), tenant, str(row["case_id"]), dt,
                              str(row["actor"]), str(row["body"])))
                         counts["case_comments"] += 1
+
+                if "case_evidence" in tables:
+                    for row in con.execute(
+                            "SELECT case_id, ts, actor, kind, value, note "
+                            "FROM case_evidence ORDER BY id"):
+                        tenant = case_tenants.get(str(row["case_id"]), "default")
+                        dt = _ts(row["ts"])
+                        if dt is None:
+                            counts["skipped"] += 1
+                            continue
+                        cur.execute(
+                            "INSERT INTO case_evidence(tenant_id,case_id,ts,"
+                            "actor,kind,value,note) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                            (tenant, str(row["case_id"]), dt, str(row["actor"]),
+                             str(row["kind"]), str(row["value"]), row["note"]))
+                        counts["case_evidence"] += 1
+
+                if "case_attachments" in tables:
+                    for row in con.execute(
+                            "SELECT case_id, ts, actor, filename, sha256, size, "
+                            "note, data FROM case_attachments ORDER BY id"):
+                        tenant = case_tenants.get(str(row["case_id"]), "default")
+                        dt = _ts(row["ts"])
+                        if dt is None:
+                            counts["skipped"] += 1
+                            continue
+                        raw = bytes(row["data"])
+                        if raw.startswith(b"OCL1"):
+                            try:
+                                raw = cipher.decrypt_bytes(
+                                    raw, tenant, purpose=b"attachment")
+                            except Exception:
+                                counts["skipped"] += 1
+                                continue
+                        stored = cipher.encrypt_bytes(
+                            raw, tenant, purpose=b"attachment")
+                        cur.execute(
+                            "INSERT INTO case_attachments(tenant_id,case_id,ts,"
+                            "actor,filename,sha256,size,note,data) "
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                            (tenant, str(row["case_id"]), dt, str(row["actor"]),
+                             str(row["filename"]), str(row["sha256"]),
+                             int(row["size"]), row["note"], stored))
+                        counts["case_attachments"] += 1
+
+                if "reports" in tables:
+                    for row in con.execute(
+                            "SELECT tenant, name, payload, created "
+                            "FROM reports ORDER BY id"):
+                        tenant = str(row["tenant"] or "default")
+                        try:
+                            payload = json.loads(row["payload"])
+                        except (TypeError, json.JSONDecodeError):
+                            counts["skipped"] += 1
+                            continue
+                        cur.execute(
+                            "INSERT INTO reports(tenant_id,name,payload) "
+                            "VALUES (%s,%s,%s::jsonb)",
+                            (tenant, row["name"], json.dumps(payload)))
+                        counts["reports"] += 1
+
+                if "saved_objects" in tables:
+                    for row in con.execute(
+                            "SELECT tenant, type, name, payload FROM saved_objects "
+                            "ORDER BY id"):
+                        try:
+                            payload = json.loads(row["payload"])
+                        except (TypeError, json.JSONDecodeError):
+                            counts["skipped"] += 1
+                            continue
+                        cur.execute(
+                            "INSERT INTO saved_objects(tenant_id,type,name,payload) "
+                            "VALUES (%s,%s,%s,%s::jsonb)",
+                            (str(row["tenant"] or "default"), str(row["type"]),
+                             str(row["name"]), json.dumps(payload)))
+                        counts["saved_objects"] += 1
+
+                if "saved_searches" in tables:
+                    for row in con.execute(
+                            "SELECT tenant, name, query FROM saved_searches "
+                            "ORDER BY id"):
+                        cur.execute(
+                            "INSERT INTO saved_searches(tenant_id,name,query) "
+                            "VALUES (%s,%s,%s)",
+                            (str(row["tenant"] or "default"), str(row["name"]),
+                             str(row["query"])))
+                        counts["saved_searches"] += 1
+
+                if "alert_state" in tables:
+                    for row in con.execute(
+                            "SELECT eid, status, assignee, note "
+                            "FROM alert_state ORDER BY eid"):
+                        eid = event_map.get(int(row["eid"]))
+                        if eid is None:
+                            counts["skipped"] += 1
+                            continue
+                        tenant = "default"
+                        cur.execute(
+                            "INSERT INTO alert_state(tenant_id,eid,status,"
+                            "assignee,note) VALUES (%s,%s,%s,%s,%s) "
+                            "ON CONFLICT (tenant_id,eid) DO UPDATE SET "
+                            "status=EXCLUDED.status, assignee=EXCLUDED.assignee, "
+                            "note=EXCLUDED.note, updated=now()",
+                            (tenant, eid, str(row["status"] or "open"),
+                             row["assignee"], row["note"]))
+                        counts["alert_state"] += 1
 
                 if "ingest_rejects" in tables:
                     for row in con.execute(

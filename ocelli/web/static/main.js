@@ -69,8 +69,47 @@ async function load() {
   if (s().view === 'network') { await loadNetwork(); return; }
   if (s().view === 'sc' || s().view === 'dependencies' || s().view === 'reports' || s().view === 'sc-overview') { await loadReports(); return; }
   if (s().view !== 'siem') { store.set({}); return; }
-  try { const res = await api.search(query()); store.set({ data: res, error: null }); }
-  catch (e) { store.set({ error: e.message }); }
+  try {
+    const [res, wyrm] = await Promise.all([api.search(query()), loadWyrmwood()]);
+    store.set({ data: res, wyrm, error: null });
+  } catch (e) { store.set({ error: e.message }); }
+}
+
+async function loadWyrmwood() {
+  const q = {
+    size: 50, offset: 0, event_types: ['alert'],
+    filters: [{ field: 'source', op: 'in',
+                value: ['wyrm', 'wyrm-ids', 'wyrm-vpn', 'wyrm-honeypot',
+                        'wyrm-rf'] }],
+    interval: intervalFor(s().range),
+    aggs: [
+      { name: 'by_source', type: 'terms', field: 'source', size: 10 },
+      { name: 'by_category', type: 'terms', field: 'data.alert.category', size: 12 },
+      { name: 'signatures', type: 'terms', field: 'data.alert.signature', size: 10 },
+      { name: 'signature_ids', type: 'terms', field: 'data.alert.signature_id', size: 20 },
+      { name: 'bssids', type: 'terms', field: 'data.wifi.bssid', size: 10 },
+      { name: 'vpn_events', type: 'terms', field: 'data.vpn.event', size: 10 },
+      { name: 'honeypot_outcomes', type: 'terms', field: 'data.honeypot.outcome', size: 10 },
+      { name: 'rf_events', type: 'terms', field: 'data.rf.event', size: 10 },
+      { name: 'hosts', type: 'terms', field: 'host', size: 10 },
+      { name: 'severity', type: 'terms', field: 'data.alert.severity_label', size: 6 },
+      { name: 'over_time', type: 'date_histogram', interval: intervalFor(s().range), split: 'source' },
+    ],
+  };
+  const healthQ = {
+    size: 5, offset: 0, event_types: ['health'],
+    filters: [{ field: 'source', op: 'eq', value: 'wyrm-health' }],
+  };
+  const since = sinceISO(s().range); if (since) {
+    q.since = since; healthQ.since = since;
+  }
+  try {
+    const [alerts, status, health] = await Promise.all([
+      api.search(q), api.status(), api.search(healthQ)]);
+    return { alerts, status, health: (health.hits || [])[0] || null };
+  } catch (_) {
+    return { alerts: null, status: null, health: null };
+  }
 }
 
 async function loadReports() {

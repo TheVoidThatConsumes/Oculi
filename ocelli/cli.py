@@ -278,7 +278,7 @@ def _cmd_report(args) -> int:
 
     from . import config as config_mod
     from . import sbom
-    from .storage import Storage
+    from .pgstorage import open_storage
 
     try:
         cfg = config_mod.load(args.config)
@@ -286,8 +286,7 @@ def _cmd_report(args) -> int:
         print(f"cannot load config {args.config}: {exc}", file=sys.stderr)
         return 2
 
-    path = Path(cfg.get("storage", {}).get("path", "/var/lib/ocelli/events.db")).expanduser()
-    storage = Storage(path)
+    storage = open_storage(cfg)
 
     if args.action == "import":
         try:
@@ -297,7 +296,7 @@ def _cmd_report(args) -> int:
             return 2
         report = sbom.normalize(report)
         rid = storage.save_report(report, args.name)
-        print(f"stored report {rid} in {path}")
+        print(f"stored report {rid}")
         return 0
 
     if args.action == "list":
@@ -550,14 +549,31 @@ def _cmd_doctor(args) -> int:
                 print(f"web: FAILED — no dashboard at {web}")
                 failed = True
 
-            db = (cfg.get("storage") or {}).get("path")
-            if db:
-                parent = Path(db).expanduser().parent
-                if parent.exists() and os.access(parent, os.W_OK):
-                    print(f"storage: ok ({parent})")
-                else:
-                    print(f"storage: FAILED — {parent} is not writable")
+            storage_cfg = cfg.get("storage") or {}
+            backend = str(storage_cfg.get("backend", "sqlite")).lower()
+            if backend == "postgres":
+                dsn = storage_cfg.get("dsn") or os.environ.get("OCELLI_PG_DSN")
+                if not dsn:
+                    print("storage: FAILED — postgres backend has no dsn")
                     failed = True
+                else:
+                    try:
+                        import psycopg
+                        with psycopg.connect(dsn, connect_timeout=5) as con:
+                            con.execute("SELECT 1")
+                        print("storage: ok (postgres)")
+                    except Exception as exc:
+                        print(f"storage: FAILED — postgres: {exc}")
+                        failed = True
+            else:
+                db = storage_cfg.get("path")
+                if db:
+                    parent = Path(db).expanduser().parent
+                    if parent.exists() and os.access(parent, os.W_OK):
+                        print(f"storage: ok ({parent})")
+                    else:
+                        print(f"storage: FAILED — {parent} is not writable")
+                        failed = True
 
     return 1 if failed else 0
 
@@ -668,16 +684,12 @@ def _cmd_rules(args) -> int:
     from . import config as config_mod
     from . import sigma as sigma_engine
     from .correlate import Correlator
-    from .storage import Storage
+    from .pgstorage import open_storage
 
     try:
         cfg = config_mod.load(args.config)
     except Exception as exc:
         print(f"config: {exc}", file=sys.stderr)
-        return 1
-    db = (cfg.get("storage") or {}).get("path")
-    if not db or not Path(db).exists():
-        print(f"storage database not found: {db}", file=sys.stderr)
         return 1
 
     bundled = Path(__file__).resolve().parent / "rules"
@@ -699,7 +711,7 @@ def _cmd_rules(args) -> int:
             correlator.rules.append(rule)
             seen.add(key)
 
-    storage = Storage(db)
+    storage = open_storage(cfg)
     try:
         events = storage.iter_events(args.limit)
     finally:
@@ -748,20 +760,23 @@ def _cmd_backup(args) -> int:
     import time
     from pathlib import Path
     from . import config as config_mod
-    from .storage import Storage
+    from .pgstorage import open_storage
 
     try:
         cfg = config_mod.load(args.config)
     except Exception as exc:
         print(f"config: {exc}", file=sys.stderr)
         return 1
-    db = (cfg.get("storage") or {}).get("path")
-    if not db or not Path(db).exists():
+    storage_cfg = cfg.get("storage") or {}
+    backend = str(storage_cfg.get("backend", "sqlite")).lower()
+    db = storage_cfg.get("path")
+    if backend == "sqlite" and (not db or not Path(db).exists()):
         print(f"storage database not found: {db}", file=sys.stderr)
         return 1
-    out = args.out or f"{db}.{time.strftime('%Y%m%d-%H%M%S')}.bak"
+    suffix = "dump" if backend == "postgres" else "bak"
+    out = args.out or f"{db or 'ocelli-pg'}.{time.strftime('%Y%m%d-%H%M%S')}.{suffix}"
     try:
-        path = Storage(db).backup(out)
+        path = open_storage(cfg).backup(out)
     except Exception as exc:
         print(f"backup failed: {exc}", file=sys.stderr)
         return 1
@@ -772,6 +787,7 @@ def _cmd_backup(args) -> int:
 def _cmd_restore(args) -> int:
     import os
     import shutil
+    import subprocess
     from pathlib import Path
     from . import config as config_mod
     from .storage import Storage
@@ -781,7 +797,29 @@ def _cmd_restore(args) -> int:
     except Exception as exc:
         print(f"config: {exc}", file=sys.stderr)
         return 1
-    db = (cfg.get("storage") or {}).get("path")
+    storage_cfg = cfg.get("storage") or {}
+    backend = str(storage_cfg.get("backend", "sqlite")).lower()
+    if backend == "postgres":
+        dsn = storage_cfg.get("dsn") or os.environ.get("OCELLI_PG_DSN")
+        if not dsn:
+            print("config has no storage.dsn", file=sys.stderr)
+            return 1
+        if not args.yes:
+            print("restore: stop ocelli-server, then re-run with --yes "
+                  "(the current PostgreSQL schema/data will be replaced)",
+                  file=sys.stderr)
+            return 2
+        try:
+            subprocess.run(
+                ["pg_restore", "--clean", "--if-exists", "--no-owner",
+                 "--no-acl", "-d", dsn, str(Path(args.from_path).expanduser())],
+                check=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"restore failed: {exc}", file=sys.stderr)
+            return 1
+        print("restore: PostgreSQL database restored")
+        return 0
+    db = storage_cfg.get("path")
     if not db:
         print("config has no storage.path", file=sys.stderr)
         return 1
@@ -968,6 +1006,19 @@ def _cmd_keys(args) -> int:
     return 0
 
 
+def _cmd_partitions(args) -> int:
+    """Pre-create future monthly event partitions (maintenance DSN)."""
+    from .pgstorage import ensure_partitions
+
+    try:
+        names = ensure_partitions(args.dsn, args.months)
+    except Exception as exc:
+        print(f"partitions: {exc}", file=sys.stderr)
+        return 1
+    print("\n".join(names))
+    return 0
+
+
 def _cmd_migrate(args) -> int:
     """Copy SQLite data into the enterprise PostgreSQL schema."""
     import json
@@ -1014,18 +1065,14 @@ def _cmd_export(args) -> int:
     from pathlib import Path
 
     from . import config as config_mod
-    from .storage import Storage
+    from .pgstorage import open_storage
 
     try:
         cfg = config_mod.load(args.config)
     except Exception as exc:
         print(f"config: {exc}", file=sys.stderr)
         return 1
-    db = (cfg.get("storage") or {}).get("path")
-    if not db or not Path(db).expanduser().exists():
-        print(f"storage database not found: {db}", file=sys.stderr)
-        return 1
-    storage = Storage(Path(db).expanduser())
+    storage = open_storage(cfg)
     try:
         counted = _write_export(
             storage, args.output, args.format, args.index,
@@ -1058,15 +1105,12 @@ def _cmd_replica(args) -> int:
     except Exception as exc:
         print(f"config: {exc}", file=sys.stderr)
         return 1
-    db = (cfg.get("storage") or {}).get("path")
-    if not db:
-        print("config has no storage.path", file=sys.stderr)
-        return 1
     token = args.token or os.environ.get("OCELLI_REPLICA_TOKEN", "")
     if not token:
         print("replica: provide --token or OCELLI_REPLICA_TOKEN", file=sys.stderr)
         return 1
-    storage = Storage(Path(db).expanduser())
+    from .pgstorage import open_storage
+    storage = open_storage(cfg)
     try:
         replica_run(storage, args.peer, token, interval=args.interval,
                     limit=args.limit, cafile=args.cafile,
@@ -1094,10 +1138,6 @@ def _cmd_archive(args) -> int:
     except Exception as exc:
         print(f"config: {exc}", file=sys.stderr)
         return 1
-    db = (cfg.get("storage") or {}).get("path")
-    if not db or not Path(db).expanduser().exists():
-        print(f"storage database not found: {db}", file=sys.stderr)
-        return 1
     try:
         dt = datetime.fromisoformat(str(args.before).replace("Z", "+00:00"))
     except ValueError:
@@ -1106,7 +1146,8 @@ def _cmd_archive(args) -> int:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     before = dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    storage = Storage(Path(db).expanduser())
+    from .pgstorage import open_storage
+    storage = open_storage(cfg)
     count = storage.count_events_before(before)
     if not count:
         print(f"archive: no events older than {before}")
@@ -1274,6 +1315,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_krotate.add_argument("--config", default="server.json")
     p_krotate.add_argument("--tenant", default="default")
     p_krotate.set_defaults(func=_cmd_keys)
+
+    p_partitions = sub.add_parser(
+        "partitions", help="manage enterprise PostgreSQL partitions")
+    psub = p_partitions.add_subparsers(dest="action", required=True)
+    p_ensure = psub.add_parser("ensure", help="create future monthly partitions")
+    p_ensure.add_argument("--dsn", required=True,
+                          help="maintenance/admin PostgreSQL DSN")
+    p_ensure.add_argument("--months", type=int, default=3)
+    p_ensure.set_defaults(func=_cmd_partitions)
 
     p_migrate = sub.add_parser(
         "migrate", help="copy SQLite data to enterprise PostgreSQL")

@@ -316,15 +316,25 @@ _META_PATHS: tuple[tuple[str, str], ...] = (
     ("ts", "ts"),
     ("severity", "severity"),
     ("data.src_ip", "src_ip"),
+    ("data.dest_ip", "dst_ip"),
     ("data.dst_ip", "dst_ip"),
     ("data.src_port", "src_port"),
+    ("data.dest_port", "dst_port"),
     ("data.dst_port", "dst_port"),
     ("data.proto", "proto"),
     ("data.app", "app"),
+    ("data.message", "message"),
+    ("data.dns.query", "dns_query"),
     ("data.dns_query", "dns_query"),
+    ("data.http.host", "http_host"),
+    ("data.http.url", "http_url"),
+    ("data.http.method", "http_method"),
     ("data.http_host", "http_host"),
+    ("data.tls.sni", "tls_sni"),
     ("data.tls_sni", "tls_sni"),
     ("data.ja3", "ja3"),
+    ("data.file.path", "file_path"),
+    ("data.path", "file_path"),
     ("data.user", "user"),
     ("data.process", "process"),
     ("data.parent_process", "parent_process"),
@@ -334,7 +344,19 @@ _META_PATHS: tuple[tuple[str, str], ...] = (
     ("data.country_dst", "country_dst"),
     ("data.community_id", "community_id"),
     ("data.alert.signature", "signature"),
+    ("data.alert.signature_id", "signature_id"),
+    ("data.alert.category", "category"),
     ("data.alert.severity", "alert_severity"),
+    ("data.alert.severity_label", "severity_label"),
+    ("data.vpn.event", "vpn_event"),
+    ("data.vpn.remote_gateway", "remote_gateway"),
+    ("data.honeypot.outcome", "honeypot_outcome"),
+    ("data.honeypot.peer_ip", "peer_ip"),
+    ("data.rf.event", "rf_event"),
+    ("data.wifi.bssid", "wifi_bssid"),
+    ("data.wifi.vendor", "wifi_vendor"),
+    ("data.wifi.src_mac", "wifi_src_mac"),
+    ("data.wifi.dest_mac", "wifi_dest_mac"),
     ("data.rule", "rule"),
     ("data.action", "action"),
     ("data.status", "status"),
@@ -472,7 +494,7 @@ class EnvelopeCipher:
         return event
 
     @classmethod
-    def from_config(cls, cfg: dict[str, Any]) -> "EnvelopeCipher":
+    def from_config(cls, cfg: dict[str, Any], store=None) -> "EnvelopeCipher":
         """Build from ``storage.encryption`` config.
 
         Local:  {"provider": "local", "key_file": "...", "key_store": "..."}
@@ -488,7 +510,8 @@ class EnvelopeCipher:
                 raise EnvelopeError(
                     "local encryption requires key_file and key_store")
             provider: KeyProvider = LocalKeyProvider(key_file)
-            store = FileKeyStore(key_store)
+            if store is None:
+                store = FileKeyStore(key_store)
         elif provider_name == "vault":
             vcfg = cfg.get("vault") or {}
             token = vcfg.get("token")
@@ -507,9 +530,10 @@ class EnvelopeCipher:
                 timeout=float(vcfg.get("timeout", 10)),
             )
             key_store = cfg.get("key_store")
-            if not key_store:
-                raise EnvelopeError("Vault encryption requires key_store")
-            store = FileKeyStore(key_store)
+            if store is None:
+                if not key_store:
+                    raise EnvelopeError("Vault encryption requires key_store")
+                store = FileKeyStore(key_store)
         else:
             raise EnvelopeError(f"unknown encryption provider {provider_name!r}")
         return cls(provider, store)

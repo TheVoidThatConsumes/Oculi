@@ -62,7 +62,7 @@ def pg_dsn():
 def _source(tmp_path: Path) -> tuple[Path, EnvelopeCipher]:
     db = tmp_path / "events.db"
     s = Storage(db)
-    s.insert({"id": "e1", "event_type": "flow", "source": "suricata",
+    eid = s.insert({"id": "e1", "event_type": "flow", "source": "suricata",
               "host": "sensor", "timestamp": "2026-12-03T10:00:00Z",
               "tenant": "tenant-a",
               "data": {"src_ip": "203.0.113.9", "password": "hidden"}})
@@ -74,6 +74,12 @@ def _source(tmp_path: Path) -> tuple[Path, EnvelopeCipher]:
     s.set_case_state("case-1", status="open", tenant="tenant-a",
                      title="Test case")
     s.add_case_comment("case-1", "alice", "looked at it")
+    s.add_case_evidence("case-1", "alice", "hash", "abc")
+    s.add_case_attachment("case-1", "alice", "note.txt", b"evidence")
+    s.set_alert_state(eid, status="ack", assignee="alice", note="seen")
+    s.save_report({"repo": "demo", "dependencies": [{"name": "pkg"}]})
+    s.save_object("dashboard", "dash", {"panels": []})
+    s.save_search("dns", "q=example.com")
     s.record_reject({"time": "2026-12-03T12:00:00Z", "event_type": "flow",
                      "source": "x", "host": "h",
                      "error": "bad schema", "tenant": "tenant-a"})
@@ -88,6 +94,12 @@ def test_migrate_and_verify(tmp_path: Path, pg_dsn: str):
     db, cipher = _source(tmp_path)
     counts = migrate(db, pg_dsn, cipher)
     assert counts["events"] == 2
+    assert counts["case_evidence"] == 1
+    assert counts["case_attachments"] == 1
+    assert counts["reports"] == 1
+    assert counts["saved_objects"] == 1
+    assert counts["saved_searches"] == 1
+    assert counts["alert_state"] == 1
     assert counts["tenants"] >= 2
     result = verify(db, pg_dsn, cipher)
     assert result["match"] is True, result

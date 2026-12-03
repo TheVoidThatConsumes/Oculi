@@ -113,6 +113,56 @@ button{font-family:inherit;} .mono{font-family:var(--mono);}
 .sysbar{height:3px;background:#1b1b1b;overflow:hidden;margin:9px 0 6px;}
 .sysbar span{display:block;height:100%;background:var(--v0);}
 .sysmeta{display:flex;justify-content:space-between;gap:6px;font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);}
+
+/* Wireless & edge (SIEM section) */
+.edgepanel{margin-bottom:14px;}
+.edgehead{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:12px;}
+.eyebrow{font-size:10px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted);font-weight:650;}
+.edgesub{font-size:11.5px;color:var(--faint);margin-top:3px;}
+.edgestate{display:flex;align-items:center;gap:7px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--low);white-space:nowrap;}
+.edgestate.bad{color:var(--crit);}
+.edgestate .sysdot{background:currentColor;}
+.edgegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:9px;}
+.edgecard{border:1px solid var(--border-soft);background:#0b0b0b;padding:9px 11px;}
+.edgelabel{font-size:9.5px;letter-spacing:.11em;text-transform:uppercase;color:var(--muted);}
+.edgevalue{font-family:var(--mono);font-size:24px;font-weight:700;line-height:1.15;margin-top:3px;color:var(--text);font-variant-numeric:tabular-nums;}
+.edgemeta{font-size:9.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.05em;margin-top:2px;}
+.edge-more{margin-top:11px;border-top:1px solid var(--border-soft);padding-top:9px;}
+.edge-more summary{list-style:none;cursor:pointer;font-size:10px;font-style:italic;color:var(--faint);}
+.edge-more summary::-webkit-details-marker{display:none;}
+.edge-more summary::after{content:"+";margin-left:6px;font-style:normal;color:var(--primary-t);}
+.edge-more[open] summary::after{content:"−";}
+.edge-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:10px;}
+.edge-detail-grid h4{margin:0 0 7px;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:650;}
+.edge-detail-grid table{font-size:11px;}
+.edge-detail-grid td,.edge-detail-grid th{padding:5px 6px;}
+.edge-detail-grid .mnote{margin-top:8px;}
+.edgegrid-6{grid-template-columns:repeat(auto-fit,minmax(118px,1fr));}
+.edgecharts{margin-top:12px;}
+.edgecats{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px;}
+.edgetable{width:100%;border-collapse:collapse;font-size:11px;}
+.edgetable th{font-size:9px;letter-spacing:.1em;color:var(--faint);text-align:left;padding:5px 6px;border-bottom:1px solid var(--border);}
+.edgetable td{padding:6px;border-bottom:1px solid var(--border-soft);vertical-align:top;}
+.edgetable tr.pivot{cursor:pointer;}
+.edgetable tr.pivot:hover{background:rgba(181,84,79,.07);}
+.edgetable .num{text-align:right;font-family:var(--mono);}
+.edgecols{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;}
+.edgecols h4{margin:0 0 6px;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:650;}
+.kv{display:grid;grid-template-columns:1fr;gap:4px;font-size:11px;}
+.kv>div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--border-soft);padding-bottom:3px;}
+.kv span{color:var(--faint);}
+.kv b{color:var(--text);font-weight:500;text-align:right;word-break:break-word;}
+.edgealerts{display:grid;gap:6px;margin-top:9px;}
+.edgealert{border:1px solid var(--border-soft);background:#0b0b0b;}
+.edgealert summary{display:flex;align-items:center;gap:8px;padding:7px 9px;cursor:pointer;list-style:none;font-size:11.5px;}
+.edgealert summary::-webkit-details-marker{display:none;}
+.edgealert summary b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.edgealert summary .edgewhen{margin-left:auto;white-space:nowrap;font-size:10px;}
+.edgealert[open] summary{border-bottom:1px solid var(--border-soft);}
+.edgealertbody{padding:9px;}
+.edgeactions{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px;}
+.edgeactions .pill{cursor:pointer;}
+.edgealerts .badge{flex:none;}
 .pagehead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 18px;}
 .pagehead .eyebrow{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--primary);font-weight:800;margin-bottom:5px;}
 .pagehead h1{margin:0;font-size:26px;line-height:1.05;letter-spacing:-.04em;font-weight:750;}

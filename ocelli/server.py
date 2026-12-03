@@ -1,6 +1,7 @@
 """``ocelli server`` — the retention/correlation/UI role.
 
-TLS HTTP server backed by SQLite. Endpoints:
+TLS HTTP server backed by SQLite (edge default) or PostgreSQL (enterprise,
+``storage.backend=postgres``). Endpoints:
 
 - ``GET  /``                serve the bundled Gossamer Web dashboard (same-origin)
 - ``GET  /health``          liveness + event counts
@@ -45,6 +46,7 @@ from .schema import validate_event, ValidationError
 from .contracts import validate_event_contract
 from .storage import Storage, MAX_ATTACHMENT_BYTES
 from .envelope import EnvelopeCipher, EnvelopeError
+from .pgstorage import PostgresStorage, PostgresKeyStore
 from .auth import Auth, RateLimiter, TokenBucketLimiter
 from .oidc import OIDCClient, OIDCError
 from .saml import SAMLClient, SAMLError
@@ -420,7 +422,7 @@ class _Handler(BaseHTTPRequestHandler):
         tenant = self._tenant_filter()
         if tenant is None:
             return True
-        state = self.storage.get_case_state(case_id)
+        state = self.storage.get_case_state(case_id, tenant=self._tenant_filter())
         if state.get("tenant"):
             return state["tenant"] == tenant
         for window in (0, self.case_window_seconds):
@@ -733,7 +735,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if not case_id or "/" in case_id or not self._case_ok(case_id):
                     self._json(404, {"error": "not found"}); return
                 self._json(200, {"attachments":
-                                 self.storage.case_attachments(case_id)})
+                                 self.storage.case_attachments(case_id, tenant=self._tenant_filter())})
             elif "/attachments/" in rest:
                 case_id, raw_id = rest.split("/attachments/", 1)
                 case_id = case_id[:64]
@@ -744,7 +746,7 @@ class _Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     self._json(400, {"error": "bad attachment id"}); return
                 attachment = self.storage.get_case_attachment(
-                    case_id, attachment_id)
+                    case_id, attachment_id, tenant=self._tenant_filter())
                 if attachment is None:
                     self._json(404, {"error": "attachment not found"}); return
                 self._audit("case_attachment_download", target=case_id,
@@ -765,10 +767,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "not found"}); return
             self._json(200, {
                 "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "case": self.storage.get_case_state(case_id),
-                "comments": self.storage.case_comments(case_id),
-                "evidence": self.storage.case_evidence(case_id),
-                "attachments": self.storage.case_attachments(case_id),
+                "case": self.storage.get_case_state(case_id, tenant=self._tenant_filter()),
+                "comments": self.storage.case_comments(case_id, tenant=self._tenant_filter()),
+                "evidence": self.storage.case_evidence(case_id, tenant=self._tenant_filter()),
+                "attachments": self.storage.case_attachments(case_id, tenant=self._tenant_filter()),
             })
         elif path.startswith("/api/cases/"):
             if not self._ok("read"):
@@ -777,10 +779,10 @@ class _Handler(BaseHTTPRequestHandler):
             if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
             self._json(200, {
-                "case": self.storage.get_case_state(case_id),
-                "comments": self.storage.case_comments(case_id),
-                "evidence": self.storage.case_evidence(case_id),
-                "attachments": self.storage.case_attachments(case_id),
+                "case": self.storage.get_case_state(case_id, tenant=self._tenant_filter()),
+                "comments": self.storage.case_comments(case_id, tenant=self._tenant_filter()),
+                "evidence": self.storage.case_evidence(case_id, tenant=self._tenant_filter()),
+                "attachments": self.storage.case_attachments(case_id, tenant=self._tenant_filter()),
             })
         elif path == "/api/mitre":
             self._json(200, mitre.aggregate(
@@ -985,7 +987,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 attachment = self.storage.add_case_attachment(
                     case_id, self._actor(), body.get("filename", ""), data,
-                    body.get("note"))
+                    body.get("note"), tenant=self._tenant_filter())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("case_attachment", target=case_id,
@@ -1011,7 +1013,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._case_ok(source_id):
                 self._json(404, {"error": "not found"}); return
             try:
-                merged = self.storage.merge_cases(target, source_id)
+                merged = self.storage.merge_cases(target, source_id, tenant=self._tenant_filter())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("case_merge", target=target,
@@ -1036,6 +1038,7 @@ class _Handler(BaseHTTPRequestHandler):
                 evidence = self.storage.add_case_evidence(
                     case_id, self._actor(), (body or {}).get("kind", ""),
                     (body or {}).get("value", ""), (body or {}).get("note"),
+                    tenant=self._tenant_filter(),
                 )
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
@@ -1057,8 +1060,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "invalid JSON"}); return
             try:
                 comment = self.storage.add_case_comment(
-                    case_id, self._actor(), (body or {}).get("body", "")
-                )
+                    case_id, self._actor(), (body or {}).get("body", ""),
+                    tenant=self._tenant_filter())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("case_comment", target=case_id,
@@ -1823,19 +1826,48 @@ def _case_sla_loop(storage: Storage, alerting_cfg: dict | None,
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
     storage_cfg = cfg.get("storage", {})
-    envelope = None
+    backend = str(storage_cfg.get("backend", "sqlite")).lower()
     enc_cfg = storage_cfg.get("encryption") or {}
-    if enc_cfg.get("enabled"):
+    if backend == "postgres":
+        dsn = (storage_cfg.get("dsn")
+               or os.environ.get("OCELLI_PG_DSN") or "")
+        if not dsn:
+            raise SystemExit(
+                "ocelli: storage.backend=postgres requires storage.dsn "
+                "or OCELLI_PG_DSN")
+        if not enc_cfg.get("enabled"):
+            raise SystemExit(
+                "ocelli: storage.backend=postgres requires envelope encryption")
         try:
-            envelope = EnvelopeCipher.from_config(enc_cfg)
-        except (EnvelopeError, OSError, ValueError) as exc:
-            raise SystemExit(f"ocelli: encryption configuration failed: {exc}") from exc
-    storage = Storage(
-        storage_cfg.get("path", "/var/lib/ocelli/events.db"),
-        storage_cfg.get("retention_days", 90),
-        storage_cfg.get("vacuum_interval_days", 30),
-        envelope=envelope,
-    )
+            key_store = PostgresKeyStore(dsn)
+            envelope = EnvelopeCipher.from_config(enc_cfg, store=key_store)
+            storage = PostgresStorage(
+                dsn,
+                storage_cfg.get("retention_days", 90),
+                storage_cfg.get("vacuum_interval_days", 30),
+                envelope=envelope,
+                tenant=storage_cfg.get("tenant", "default"),
+            )
+        except Exception as exc:
+            raise SystemExit(
+                f"ocelli: PostgreSQL storage initialization failed: {exc}"
+            ) from exc
+    elif backend == "sqlite":
+        envelope = None
+        if enc_cfg.get("enabled"):
+            try:
+                envelope = EnvelopeCipher.from_config(enc_cfg)
+            except (EnvelopeError, OSError, ValueError) as exc:
+                raise SystemExit(
+                    f"ocelli: encryption configuration failed: {exc}") from exc
+        storage = Storage(
+            storage_cfg.get("path", "/var/lib/ocelli/events.db"),
+            storage_cfg.get("retention_days", 90),
+            storage_cfg.get("vacuum_interval_days", 30),
+            envelope=envelope,
+        )
+    else:
+        raise SystemExit(f"ocelli: unknown storage.backend {backend!r}")
 
     global WEB_DIR, STATIC_DIR, DASHBOARD
     WEB_DIR = resolve_web_dir(cfg)

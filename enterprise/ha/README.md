@@ -10,7 +10,13 @@ old leader rejoined as a replica (`RESULT: PASS`).
 ```bash
 cd enterprise/ha
 ./failover-drill.sh
+./backup-restore-drill.sh
 ```
+
+`backup-restore-drill.sh` takes a custom-format logical backup through the
+Postgres 16 client, destroys the entire cluster volume, restores into an empty
+cluster, compares event/case/comment counts, recreates the application role,
+and verifies RLS tenant isolation.
 
 The drill:
 

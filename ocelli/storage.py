@@ -776,6 +776,14 @@ class Storage:
                 clauses.append(f"{col} IS NOT NULL" if f.get("value", True) else f"{col} IS NULL")
             elif op in ("eq", "equals", "="):
                 clauses.append(f"{col} = ?"); params.append(val)
+            elif op in ("in", "any"):
+                vals = val if isinstance(val, (list, tuple)) else [val]
+                if not vals:
+                    clauses.append("0")
+                else:
+                    clauses.append(
+                        f"{col} IN ({','.join('?' * len(vals))})")
+                    params.extend(vals)
             elif op in ("ne", "!=", "not"):
                 clauses.append(f"({col} IS NULL OR {col} != ?)"); params.append(val)
             elif op in ("contains", "like"):
@@ -1348,7 +1356,8 @@ class Storage:
             self._conn.commit()
         return {"id": case_id, **cur}
 
-    def get_case_state(self, case_id: str) -> dict:
+    def get_case_state(self, case_id: str,
+                       tenant: str | None = None) -> dict:
         with self._lock:
             row = self._conn.execute(
                 "SELECT status, assignee, note, due, title, host, tenant, "
@@ -1367,7 +1376,8 @@ class Storage:
             "updated": row["updated"] if row else None,
         }
 
-    def add_case_comment(self, case_id: str, actor: str, body: str) -> dict:
+    def add_case_comment(self, case_id: str, actor: str, body: str,
+                         tenant: str | None = None) -> dict:
         body = str(body or "").strip()
         if not body:
             raise ValueError("comment body must not be empty")
@@ -1383,7 +1393,8 @@ class Storage:
             ).fetchone()
         return dict(row)
 
-    def case_comments(self, case_id: str, limit: int = 200) -> list[dict]:
+    def case_comments(self, case_id: str, limit: int = 200,
+                      tenant: str | None = None) -> list[dict]:
         limit = max(1, min(int(limit), 500))
         with self._lock:
             rows = self._conn.execute(
@@ -1394,7 +1405,8 @@ class Storage:
         return [dict(r) for r in rows]
 
     def add_case_evidence(self, case_id: str, actor: str, kind: str,
-                          value: str, note: str | None = None) -> dict:
+                          value: str, note: str | None = None,
+                          tenant: str | None = None) -> dict:
         kind = str(kind or "").strip().lower()
         if kind not in ("link", "hash", "path", "text"):
             raise ValueError("evidence kind must be link, hash, path or text")
@@ -1416,7 +1428,8 @@ class Storage:
             ).fetchone()
         return dict(row)
 
-    def case_evidence(self, case_id: str, limit: int = 200) -> list[dict]:
+    def case_evidence(self, case_id: str, limit: int = 200,
+                      tenant: str | None = None) -> list[dict]:
         limit = max(1, min(int(limit), 500))
         with self._lock:
             rows = self._conn.execute(
@@ -1427,7 +1440,8 @@ class Storage:
         return [dict(r) for r in rows]
 
     def add_case_attachment(self, case_id: str, actor: str, filename: str,
-                            data: bytes, note: str | None = None) -> dict:
+                            data: bytes, note: str | None = None,
+                            tenant: str | None = None) -> dict:
         case_id = str(case_id or "").strip()[:64]
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", case_id):
             raise ValueError("invalid case id")
@@ -1448,9 +1462,9 @@ class Storage:
         digest = hashlib.sha256(data).hexdigest()
         stored = data
         if self.envelope is not None:
-            tenant = self._case_tenant(case_id)
+            enc_tenant = tenant or self._case_tenant(case_id)
             stored = self.envelope.encrypt_bytes(
-                data, tenant, purpose=b"attachment")
+                data, enc_tenant, purpose=b"attachment")
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO case_attachments "
@@ -1466,7 +1480,8 @@ class Storage:
             ).fetchone()
         return dict(row)
 
-    def case_attachments(self, case_id: str, limit: int = 200) -> list[dict]:
+    def case_attachments(self, case_id: str, limit: int = 200,
+                         tenant: str | None = None) -> list[dict]:
         limit = max(1, min(int(limit), 500))
         with self._lock:
             rows = self._conn.execute(
@@ -1484,7 +1499,8 @@ class Storage:
             ).fetchone()
         return (str(row["tenant"]) if row and row["tenant"] else "default")
 
-    def get_case_attachment(self, case_id: str, attachment_id: int) -> dict | None:
+    def get_case_attachment(self, case_id: str, attachment_id: int,
+                            tenant: str | None = None) -> dict | None:
         with self._lock:
             row = self._conn.execute(
                 "SELECT id, case_id, ts, actor, filename, sha256, size, note, data "
@@ -1497,10 +1513,12 @@ class Storage:
         data = out.get("data")
         if self.envelope is not None and isinstance(data, bytes) and data[:4] == b"OCL1":
             out["data"] = self.envelope.decrypt_bytes(
-                data, self._case_tenant(case_id), purpose=b"attachment")
+                data, tenant or self._case_tenant(case_id),
+                purpose=b"attachment")
         return out
 
-    def merge_cases(self, target: str, source: str) -> dict:
+    def merge_cases(self, target: str, source: str,
+                    tenant: str | None = None) -> dict:
         """Move comments/evidence from source into target and close source."""
         target = str(target or "").strip()[:64]
         source = str(source or "").strip()[:64]
