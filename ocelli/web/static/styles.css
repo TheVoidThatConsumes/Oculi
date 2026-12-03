@@ -120,7 +120,7 @@ button{font-family:inherit;} .mono{font-family:var(--mono);}
 .maptools .mz{width:24px;height:24px;border:1px solid #26303d;background:#020406;color:var(--primary-t);border-radius:0;cursor:pointer;font-size:14px;line-height:1;}
 .maptools .mz:hover{border-color:var(--primary);color:#020304;background:var(--primary);}
 .maplegend{position:absolute;bottom:8px;right:8px;background:rgba(2,4,6,.9);border:1px solid #26303d;border-radius:0;padding:6px 8px;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);z-index:2;line-height:1.6;}
-.mapempty{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(2,4,6,.88);border:1px solid #26303d;padding:4px 8px;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.07em;white-space:nowrap;z-index:2;pointer-events:none;}
+.mapempty{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 20px);background:rgba(2,4,6,.92);border:1px solid #26303d;padding:4px 8px;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.07em;white-space:normal;text-align:center;line-height:1.45;z-index:2;pointer-events:none;}
 .mapempty .mono{color:var(--primary-t);text-transform:none;letter-spacing:0;}
 .maplegend .lg{display:flex;align-items:center;gap:6px;} .maplegend .sw{width:10px;height:10px;border-radius:0;}
 .trend .area{fill:var(--primary-t);opacity:.18;} .trend .line{fill:none;stroke:var(--primary-t);stroke-width:1.8;} .trend .grid{stroke:var(--border);}
