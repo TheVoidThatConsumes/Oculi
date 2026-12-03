@@ -311,8 +311,8 @@ function render() {
   const logoMark = document.getElementById('logoMark');
   if (logoMark) logoMark.classList.toggle('web', scMode);
   const logoName = document.getElementById('logoName');
-  if (logoName) logoName.textContent = scMode ? 'Gossamer' : 'Ocelli';
-  document.title = scMode ? 'Gossamer Web' : 'Ocelli SOC';
+  if (logoName) logoName.textContent = scMode ? 'GOSSAMER' : 'OCELLI';
+  document.title = scMode ? 'GOSSAMER WEB' : 'OCELLI SOC';
   const siemNav = document.getElementById('nav-siem');
   const scNav = document.getElementById('nav-sc');
   if (siemNav) siemNav.hidden = scMode;
@@ -1018,14 +1018,33 @@ async function boot() {
     const submit = loginForm.querySelector('button[type="submit"]');
     if (submit) submit.hidden = true;
   }
+  const otpInput = document.getElementById('loginOtp');
+  if (otpInput) {
+    otpInput.addEventListener('input', () => {
+      const shown = otpInput.value;
+      let raw = otpInput.dataset.raw || '';
+      if (shown.length > raw.length) {
+        const added = shown.slice(raw.length).replace(/\*/g, '');
+        raw = raw.slice(0, Math.max(0, shown.length - added.length)) + added;
+      } else {
+        raw = raw.slice(0, shown.length);
+      }
+      if (!raw && shown && /[^*]/.test(shown)) raw = shown.replace(/\*/g, '');
+      otpInput.dataset.raw = raw;
+      otpInput.value = '*'.repeat(raw.length);
+      otpInput.setSelectionRange(otpInput.value.length, otpInput.value.length);
+    });
+  }
   if (loginForm) loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const err = document.getElementById('loginErr');
     if (err) err.textContent = '';
+    const otpEl = document.getElementById('loginOtp');
+    const otpValue = otpEl ? (otpEl.dataset.raw ?? otpEl.value ?? '') : '';
     const res = await api.login(
       document.getElementById('loginUser').value.trim(),
       document.getElementById('loginPass').value,
-      (document.getElementById('loginOtp').value || '').trim(),
+      String(otpValue).trim(),
     );
     if (res.ok) { location.reload(); return; }
     if (res.error === 'mfa_required') {

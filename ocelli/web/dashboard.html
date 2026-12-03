@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ocelli SOC</title>
+<title>OCELLI SOC</title>
 <link rel="icon" href="/static/icons/spider-face.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -79,14 +79,14 @@
     <div class="login-brand">
       <span class="login-mark" aria-hidden="true"></span>
       <div class="login-name">OCELLI</div>
-      <div class="login-rule" aria-hidden="true"></div>
+      <svg class="login-v" viewBox="0 0 64 28" aria-hidden="true"><path d="M7 5 32 23 57 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg>
     </div>
     <label class="fldrow">Username<input id="loginUser" class="search" autocomplete="username" autofocus></label>
     <label class="fldrow">Password<input id="loginPass" class="search" type="password" autocomplete="current-password"></label>
     <button class="btn pri login-submit" type="submit">Sign in</button>
     <details class="otp">
       <summary>Authenticator code</summary>
-      <label class="fldrow"><input id="loginOtp" class="search" inputmode="numeric" autocomplete="one-time-code" placeholder="code or recovery code"></label>
+      <label class="fldrow"><input id="loginOtp" class="search" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="______" aria-label="Authenticator code"></label>
     </details>
     <div id="loginErr" class="loginerr" role="alert" aria-live="assertive"></div>
   </form>

@@ -65,6 +65,15 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 curl -fsS "http://127.0.0.1:${replica_port}/primary" >/dev/null
+# Patroni promotes before HAProxy's next health check; wait for the proxy
+# rather than racing the first write.
+for _ in $(seq 1 60); do
+  if "${PSQL[@]}" -d ocelli -c 'SELECT 1' >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+"${PSQL[@]}" -d ocelli -c 'SELECT 1' >/dev/null
 "${PSQL[@]}" -d ocelli -c \
   "INSERT INTO events(tenant_id,event_type,source,host,ts,payload_enc,payload_meta)
    VALUES ('tenant-a','flow','drill','after','2026-12-03T12:01:00Z','\\x01'::bytea,'{}'::jsonb)" >/dev/null

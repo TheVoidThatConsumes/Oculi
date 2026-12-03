@@ -4,6 +4,9 @@ Disposable two-node Patroni cluster with a three-member etcd DCS and HAProxy.
 This proves single-writer failover and replica rejoin; it is **not** a
 multi-writer or sharded design.
 
+Validated 2026-12-03: leader kill -> automatic promotion -> write continuity ->
+old leader rejoined as a replica (`RESULT: PASS`).
+
 ```bash
 cd enterprise/ha
 ./failover-drill.sh
