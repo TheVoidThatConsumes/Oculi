@@ -63,6 +63,8 @@ function edgeSection(state) {
   const sink = hh.sink || {};
   const capture = hh.capture || {};
   const detector = hh.detector || {};
+  const mirror = hh.mirror || {};
+  const vpnS = hh.vpn_suricata || {};
   const ingest = status.ingest || {};
   const cards = [
     ['Edge alerts', alerts, 'alerts from Wyrmwood sources'],
@@ -84,7 +86,7 @@ function edgeSection(state) {
       <td class="num">${s.count}</td></tr>`;
   }).join('') : '<tr><td colspan="5" class="empty">no edge signatures in this window</td></tr>';
   const healthRows = sources.length ? sources.map((s) => `<tr>
-    <td><span class="sysdot" style="background:${s.stale ? 'var(--crit)' : 'var(--low)'}"></span>${C.esc(s.source)}</td>
+    <td><span class="sysdot" style="background:${s.stale ? 'var(--crit)' : 'var(--low)'}"></span>${C.esc(s.source)}${s.sensor_id ? ' · ' + C.esc(s.sensor_id) : ''}</td>
     <td class="dim">${C.esc(s.host || '')}</td>
     <td class="dim">${C.esc(s.last ? new Date(s.last).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '—')}</td>
     <td class="dim num">${s.count || 0}</td>
@@ -101,6 +103,7 @@ function edgeSection(state) {
     const when = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
     const kv = [
       ['Category', a.category], ['Signature ID', a.signature_id],
+      ['Sensor', ev.sensor_id],
       ['Source', d.src_ip], ['Destination', d.dest_ip],
       ['BSSID', w.bssid], ['SSID', w.ssid], ['Channel', w.channel],
       ['Vendor', w.vendor], ['VPN event', v.event],
@@ -111,7 +114,7 @@ function edgeSection(state) {
     return `<details class="edgealert">
       <summary><span class="badge s-${C.esc(label)}">${C.esc(label)}</span>
         <b>${C.esc(a.signature || 'alert')}</b>
-        <span class="dim">${C.esc(ev.host || '')}</span>
+        <span class="dim">${C.esc(ev.host || '')}${ev.sensor_id ? ' · ' + C.esc(ev.sensor_id) : ''}</span>
         <span class="dim edgewhen">${C.esc(when)}</span></summary>
       <div class="edgealertbody">
         <div class="kv">${kv.map(([k, v2]) => `<div><span>${C.esc(k)}</span><b>${C.esc(String(v2))}</b></div>`).join('')}</div>
@@ -161,7 +164,7 @@ function edgeSection(state) {
       <div class="edge-detail-grid">
         <div><h4>Sensor health</h4><table class="edgetable"><thead><tr><th>Source</th><th>Host</th><th>Last seen</th><th>Count</th><th>State</th></tr></thead><tbody>${healthRows}</tbody></table></div>
         <div><h4>Latest sensor telemetry</h4><div class="kv">
-          ${[['Detector devices', detector.devices_tracked], ['Outbox pending', sink.outbox_pending], ['Outbox oldest (s)', sink.outbox_oldest_age_s], ['Outbox dropped', sink.dropped_total], ['Rate limited', sink.rate_limited], ['Kernel drops', capture.drops_kernel_total], ['Interface drops', capture.drops_interface_total], ['Packets received', capture.received_total], ['Capture restarts', capture.restarts]].map(([k, v]) => `<div><span>${k}</span><b>${v == null ? '—' : C.esc(String(v))}</b></div>`).join('')}
+          ${[['Detector devices', detector.devices_tracked], ['Outbox pending', sink.outbox_pending], ['Outbox oldest (s)', sink.outbox_oldest_age_s], ['Outbox dropped', sink.dropped_total], ['Rate limited', sink.rate_limited], ['Mirror state', mirror.enabled == null ? '—' : (mirror.enabled ? 'enabled' : 'disabled')], ['Mirror interface', mirror.interface], ['Mirror promisc', mirror.promisc], ['Mirror packets', mirror.received_total], ['Mirror drops', mirror.drops_interface_total], ['Mirror restarts', mirror.restarts], ['VPN Suricata', vpnS.suricata_active == null ? '—' : (vpnS.suricata_active ? 'active' : 'inactive')], ['VPN interface', vpnS.interface], ['Capture state', capture.state], ['Kernel drops', capture.drops_kernel_total], ['Interface drops', capture.drops_interface_total], ['Packets received', capture.received_total], ['Capture restarts', capture.restarts]].map(([k, v]) => `<div><span>${k}</span><b>${v == null ? '—' : C.esc(String(v))}</b></div>`).join('')}
         </div><h4 style="margin-top:12px">Ingest quality</h4><div class="kv">
           <div><span>Accepted</span><b>${C.esc(String(ingest.accepted ?? '—'))}</b></div>
           <div><span>Rejected</span><b>${C.esc(String(ingest.rejected ?? '—'))}</b></div>

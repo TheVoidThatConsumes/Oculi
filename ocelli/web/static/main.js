@@ -351,7 +351,7 @@ function render() {
   if (logoMark) logoMark.classList.toggle('web', scMode);
   const logoName = document.getElementById('logoName');
   if (logoName) logoName.textContent = scMode ? 'GOSSAMER' : 'OCELLI';
-  document.title = scMode ? 'GOSSAMER WEB' : 'OCELLI SOC';
+  document.title = scMode ? 'GOSSAMER' : 'OCELLI';
   const siemNav = document.getElementById('nav-siem');
   const scNav = document.getElementById('nav-sc');
   if (siemNav) siemNav.hidden = scMode;
