@@ -33,6 +33,17 @@ jobs:
           python -m ocelli.cli tls rotate --config $out --yes
           certutil -user -store Root | Select-String "Ocelli Local CA"
 
+      - name: System trust and rotation (LocalMachine)
+        shell: pwsh
+        run: |
+          $cfg = Join-Path $env:RUNNER_TEMP "ocelli-system"
+          $out = Join-Path $env:RUNNER_TEMP "server-system.json"
+          python -m ocelli.cli init --role server --system-trust `
+            --config-dir $cfg --out $out
+          certutil -store Root | Select-String "Ocelli Local CA"
+          python -m ocelli.cli tls rotate --config $out --yes --system
+          certutil -store Root | Select-String "Ocelli Local CA"
+
   macos:
     runs-on: macos-latest
     steps:

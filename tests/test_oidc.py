@@ -105,6 +105,74 @@ def test_oidc_exchange_and_reject_bad_nonce():
         client.verify_id_token(bad, "good-nonce")
 
 
+def test_oidc_local_http_discovery_token_and_jwks():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nums = key.public_key().public_numbers()
+    jwk = {"kty": "RSA", "kid": "k1",
+           "n": _int_b64(nums.n), "e": _int_b64(nums.e)}
+    state = {"issuer": "", "token": ""}
+
+    class IdP(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/.well-known/openid-configuration":
+                body = json.dumps({
+                    "issuer": state["issuer"],
+                    "authorization_endpoint": state["issuer"] + "/authorize",
+                    "token_endpoint": state["issuer"] + "/token",
+                    "jwks_uri": state["issuer"] + "/jwks",
+                }).encode()
+            elif self.path == "/jwks":
+                body = json.dumps({"keys": [jwk]}).encode()
+            else:
+                self.send_response(404); self.end_headers(); return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            body = json.dumps({"id_token": state["token"]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), IdP)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        state["issuer"] = f"http://127.0.0.1:{server.server_address[1]}"
+        client = OIDCClient({
+            "issuer": state["issuer"], "client_id": "ocelli",
+            "redirect_uri": "http://127.0.0.1/callback",
+            "allow_insecure_http": True,
+        })
+        flow = client.start("/")
+        pending = client.consume(flow["state"])
+        now = time.time()
+        state["token"] = _signed(key, {
+            "iss": state["issuer"], "aud": "ocelli", "exp": now + 300,
+            "nonce": pending["nonce"], "preferred_username": "local-user",
+        })
+        claims = client.exchange("code", pending["verifier"],
+                                 pending["nonce"])
+        assert claims["preferred_username"] == "local-user"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
 def test_http_oidc_start_callback_and_session(tmp_path: Path):
     import threading
     import urllib.error

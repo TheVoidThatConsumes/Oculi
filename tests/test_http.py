@@ -49,6 +49,30 @@ def tenant_server(tmp_path: Path):
 
 
 @pytest.fixture()
+def quota_server(tmp_path: Path):
+    users = tmp_path / "users.json"
+    auth = Auth(users, require_auth=True)
+    auth.add_user("alice", "pw", role="analyst", tenant="tenant-a")
+    auth.save_users()
+    storage = Storage(tmp_path / "events.db")
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [], tenancy_enabled=True)
+    handler.tls = True
+    handler.tenant_max_events = 1
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        yield base
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
+
+
+@pytest.fixture()
 def http_server(tmp_path: Path):
     users = tmp_path / "users.json"
     auth = Auth(users)
@@ -112,6 +136,17 @@ def login(base: str, username: str) -> str:
     assert "Secure" in cookie
     assert "Domain=" not in cookie
     return json.loads(body)["token"]
+
+
+def test_tenant_event_quota(quota_server: str):
+    base = quota_server
+    token = login(base, "alice")
+    event = {"event_type": "flow", "timestamp": "2026-12-03T00:00:00Z",
+             "source": "test", "host": "h", "data": {}}
+    assert request(base, "/ingest", "POST", event, token)[0] == 200
+    status, body, headers = request(base, "/ingest", "POST", event, token)
+    assert status == 429 and "quota" in body
+    assert headers.get("Retry-After") == "60"
 
 
 def test_tenant_isolation_ingest_query_and_cases(tenant_server: str):

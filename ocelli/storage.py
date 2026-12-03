@@ -214,12 +214,16 @@ class Storage:
             self._conn.execute("ALTER TABLE events ADD COLUMN tenant TEXT")
         except sqlite3.OperationalError:
             pass  # already present
-        self._conn.execute(
-            "UPDATE events SET tenant=COALESCE("
-            "json_extract(payload,'$.tenant'),'default') "
-            "WHERE tenant IS NULL OR tenant != COALESCE("
-            "json_extract(payload,'$.tenant'),'default')"
-        )
+        # Backfill only the rows that still need it.  New databases get the
+        # column via CREATE TABLE, and a migrated database has no NULL rows
+        # after the first pass, so restarts do not rescan every event payload.
+        if self._conn.execute(
+                "SELECT 1 FROM events WHERE tenant IS NULL LIMIT 1").fetchone():
+            self._conn.execute(
+                "UPDATE events SET tenant=COALESCE("
+                "json_extract(payload,'$.tenant'),'default') "
+                "WHERE tenant IS NULL"
+            )
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_events_tenant_ts "
             "ON events(tenant, ts)"
