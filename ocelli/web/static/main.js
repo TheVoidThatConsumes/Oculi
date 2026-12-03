@@ -1015,10 +1015,21 @@ async function boot() {
     ['loginUser', 'loginPass', 'loginOtp'].forEach((id) => {
       const el = document.getElementById(id); if (el) el.parentElement.hidden = true;
     });
+    if (otpToggle) otpToggle.parentElement.hidden = true;
     const submit = loginForm.querySelector('button[type="submit"]');
     if (submit) submit.hidden = true;
   }
+  const otpToggle = document.getElementById('otpToggle');
+  const otpField = document.getElementById('otpField');
   const otpInput = document.getElementById('loginOtp');
+  if (otpToggle && otpField) {
+    otpToggle.addEventListener('click', () => {
+      const show = otpField.hidden;
+      otpField.hidden = !show;
+      otpToggle.setAttribute('aria-expanded', String(show));
+      if (show && otpInput) otpInput.focus();
+    });
+  }
   if (otpInput) {
     otpInput.addEventListener('input', () => {
       const shown = otpInput.value;
@@ -1049,8 +1060,11 @@ async function boot() {
     if (res.ok) { location.reload(); return; }
     if (res.error === 'mfa_required') {
       if (err) err.textContent = 'Enter your authenticator or recovery code';
-      const otp = document.getElementById('loginOtp');
-      if (otp) otp.focus();
+      if (otpField && otpToggle) {
+        otpField.hidden = false;
+        otpToggle.setAttribute('aria-expanded', 'true');
+      }
+      if (otpInput) otpInput.focus();
       return;
     }
     if (err) err.textContent = 'Invalid username, password, or code';
