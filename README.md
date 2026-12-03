@@ -157,6 +157,11 @@ ocelli rules test --config server.json --limit 20000 --json
 - **Backup / restore** — `ocelli backup --config server.json` writes a
   consistent online SQLite backup (`0600`). Stop the server, then
   `ocelli restore --config server.json --from backup.db --yes`.
+- **Export** — `ocelli export --config server.json --output events.jsonl`
+  streams retained events oldest-first as JSONL (`0600`).
+  `--format bulk --index ocelli-events` emits OpenSearch bulk NDJSON for
+  reindexing; `--since`/`--until` bound the range, and an existing output
+  requires `--force`.
 - **Retention** — `storage.retention_days` is enforced every five minutes with
   a WAL checkpoint; case attachments follow the same window.
   `storage.vacuum_interval_days` reclaims deleted pages periodically (`0`

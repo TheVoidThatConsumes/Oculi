@@ -817,6 +817,86 @@ def _cmd_restore(args) -> int:
     return 0
 
 
+def _cmd_export(args) -> int:
+    """Stream stored events to JSONL or OpenSearch bulk format."""
+    import json
+    import os
+    from pathlib import Path
+
+    from . import config as config_mod
+    from .storage import Storage
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    db = (cfg.get("storage") or {}).get("path")
+    if not db or not Path(db).expanduser().exists():
+        print(f"storage database not found: {db}", file=sys.stderr)
+        return 1
+    out = Path(args.output).expanduser() if args.output else None
+    if out:
+        if out.is_symlink():
+            print("export: refusing to write through a symlink", file=sys.stderr)
+            return 1
+        if out.exists() and not args.force:
+            print(f"export: {out} exists (use --force to replace)", file=sys.stderr)
+            return 1
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
+
+    storage = Storage(Path(db).expanduser())
+    counted = 0
+    stream = None
+    try:
+        if out:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            stream = os.fdopen(fd, "w", encoding="utf-8")
+        else:
+            stream = sys.stdout
+        for event in storage.iter_events_filtered(
+                since=args.since, until=args.until):
+            if args.format == "bulk":
+                stream.write(json.dumps(
+                    {"index": {"_index": args.index}},
+                    separators=(",", ":")) + "\n")
+            stream.write(json.dumps(event, separators=(",", ":")) + "\n")
+            counted += 1
+        if out:
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            stream = None
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, out)
+            os.chmod(out, 0o600)
+    except OSError as exc:
+        print(f"export failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if out and stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+        if out:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    storage.audit(
+        os.environ.get("USER") or "cli", "export",
+        target=str(out) if out else "stdout",
+        detail={"format": args.format, "count": counted,
+                "since": args.since, "until": args.until},
+    )
+    print(f"exported {counted} event(s) to {out or 'stdout'}",
+          file=sys.stderr if out else sys.stdout)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ocelli", description="Ocelli SIEM")
     parser.add_argument("--version", action="version", version=f"ocelli {__version__}")
@@ -935,6 +1015,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_restore.add_argument("--yes", action="store_true",
                            help="confirm replacement; stop ocelli-server first")
     p_restore.set_defaults(func=_cmd_restore)
+
+    p_export = sub.add_parser(
+        "export", help="stream events as JSONL or OpenSearch bulk NDJSON")
+    p_export.add_argument("--config", default="server.json")
+    p_export.add_argument("--output", default=None, help="file path; default stdout")
+    p_export.add_argument("--format", choices=["jsonl", "bulk"], default="jsonl")
+    p_export.add_argument("--index", default="ocelli-events",
+                          help="OpenSearch index name for --format bulk")
+    p_export.add_argument("--since", default=None,
+                          help="inclusive RFC3339 lower bound")
+    p_export.add_argument("--until", default=None,
+                          help="inclusive RFC3339 upper bound")
+    p_export.add_argument("--force", action="store_true",
+                          help="replace an existing output file")
+    p_export.set_defaults(func=_cmd_export)
 
     return parser
 

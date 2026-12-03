@@ -452,6 +452,46 @@ class Storage:
                 out.append(ev)
         return out
 
+    def iter_events_filtered(self, since: str | None = None,
+                             until: str | None = None,
+                             batch_size: int = 1000) -> Iterator[dict]:
+        """Yield events oldest-first in bounded batches for export.
+
+        The lock is held only while each batch is read, so a large export does
+        not block ingest for its full duration.
+        """
+        batch_size = max(1, min(int(batch_size), 10_000))
+        last_id = 0
+        while True:
+            clauses = ["id > ?"]
+            params: list[Any] = [last_id]
+            if since:
+                clauses.append("ts >= ?")
+                params.append(since)
+            if until:
+                clauses.append("ts <= ?")
+                params.append(until)
+            params.append(batch_size)
+            with self._lock:
+                rows = self._conn.execute(
+                    "SELECT id, payload FROM events WHERE "
+                    + " AND ".join(clauses)
+                    + " ORDER BY id ASC LIMIT ?",
+                    params,
+                ).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                last_id = int(row["id"])
+                try:
+                    event = json.loads(row["payload"])
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(event, dict):
+                    yield event
+            if len(rows) < batch_size:
+                break
+
     def counts(self) -> dict[str, int]:
         with self._lock:
             rows = self._conn.execute(

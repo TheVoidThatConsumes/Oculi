@@ -1182,6 +1182,42 @@ def test_retention_prunes_case_attachments(tmp_path: Path):
     assert s.case_attachments("case-a") == []
 
 
+def test_export_cli_jsonl_bulk_and_file_safety(tmp_path: Path):
+    from types import SimpleNamespace
+    from ocelli.cli import _cmd_export
+
+    db = tmp_path / "e.db"
+    s = Storage(db)
+    s.insert(_event(id="one"))
+    s.insert(_event(id="two", timestamp="2026-12-02T00:00:00Z"))
+    cfg = tmp_path / "server.json"
+    cfg.write_text(json.dumps({"storage": {"path": str(db)}}))
+
+    out = tmp_path / "events.jsonl"
+    args = SimpleNamespace(config=str(cfg), output=str(out), format="jsonl",
+                           index="idx", since=None, until=None, force=False)
+    assert _cmd_export(args) == 0
+    lines = out.read_text().splitlines()
+    assert len(lines) == 2 and json.loads(lines[0])["id"] == "one"
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+
+    # Existing outputs require --force and must not be silently truncated.
+    assert _cmd_export(args) == 1
+
+    args.format = "bulk"
+    args.force = True
+    args.since = "2026-12-01T12:00:00Z"
+    assert _cmd_export(args) == 0
+    bulk = out.read_text().splitlines()
+    assert len(bulk) == 2 and json.loads(bulk[1])["id"] == "two"
+    assert json.loads(bulk[0])["index"]["_index"] == "idx"
+
+    link = tmp_path / "link.jsonl"
+    link.symlink_to(out)
+    args.output = str(link)
+    assert _cmd_export(args) == 1
+
+
 def test_case_related_finds_shared_entities(tmp_path: Path):
     s = Storage(tmp_path / "e.db")
     ts = "2026-12-01T00:00:00Z"
