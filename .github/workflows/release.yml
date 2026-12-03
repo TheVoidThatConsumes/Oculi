@@ -21,7 +21,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum ./* > SHA256SUMS
+          sha256sum *.whl *.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: ocelli-dist
@@ -44,14 +44,18 @@ jobs:
             echo "GPG_PRIVATE_KEY is not configured; leaving artifacts unsigned"
             exit 0
           fi
-          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          install -d -m 700 "$HOME/.gnupg"
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch \
+            --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" --import
           cd dist
-          for f in *.whl *.tar.gz; do
+          for f in *.whl *.tar.gz SHA256SUMS; do
             gpg --batch --yes --pinentry-mode loopback \
-              ${GPG_PASSPHRASE:+--passphrase "$GPG_PASSPHRASE"} \
-              --armor --detach-sign "$f"
+              --passphrase "$GPG_PASSPHRASE" --armor --detach-sign "$f"
           done
-          sha256sum ./* > SHA256SUMS
+          gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+          for f in *.whl *.tar.gz; do
+            gpg --batch --verify "$f.asc" "$f"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: ocelli-dist-signed

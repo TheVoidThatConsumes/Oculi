@@ -41,9 +41,15 @@ if [[ "${OCELLI_BUILD_BINARIES:-0}" == "1" ]]; then
 fi
 
 cd "${DIST}"
+shopt -s nullglob
+FILES=(./*.whl ./*.tar.gz ./ocelli ./ocelli.exe)
 if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum ./* > SHA256SUMS
+  sha256sum "${FILES[@]}" > SHA256SUMS
 else
-  shasum -a 256 ./* > SHA256SUMS
+  shasum -a 256 "${FILES[@]}" > SHA256SUMS
+fi
+if [[ -n "${GPG_KEY_ID:-}" ]]; then
+  gpg --batch --yes --armor --detach-sign \
+    --local-user "${GPG_KEY_ID}" SHA256SUMS
 fi
 echo "artifacts: ${DIST}"
