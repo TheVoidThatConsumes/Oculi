@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -276,6 +278,52 @@ def test_http_oidc_start_callback_and_session(tmp_path: Path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+        storage.close()
+
+
+def test_idp_proxy_keeps_one_origin(tmp_path: Path):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = (f"{self.path}|{self.headers.get('X-Forwarded-Proto')}"
+                    .encode())
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    up_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    up_thread.start()
+
+    auth = Auth(tmp_path / "users.json", require_auth=True,
+                allow_external=True)
+    storage = Storage(tmp_path / "events.db")
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [])
+    handler.tls = False
+    handler.idp_upstream = f"http://127.0.0.1:{upstream.server_address[1]}"
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{server.server_address[1]}"
+                "/idp/realms/ocelli?x=1", timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.read() == b"/idp/realms/ocelli?x=1|http"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        upstream.shutdown()
+        upstream.server_close()
+        up_thread.join(timeout=3)
         storage.close()
 
 

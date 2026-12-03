@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hmac
+import http.client
 import json
 import os
 import queue
@@ -138,6 +139,7 @@ class _Handler(BaseHTTPRequestHandler):
     allowed_hosts: set[str] | None = None
     agent_only: bool = False
     canonical_host: str | None = None
+    idp_upstream: str | None = None
     alerting_cfg: dict | None = None
     alerting_dir: Path | None = None
     sigma_rules: list | None = None
@@ -366,6 +368,64 @@ class _Handler(BaseHTTPRequestHandler):
         body = body.replace(b'<div class="logo">Web</div>', b'<div class="logo">Ocelli</div>')
         self._html(200, body)
 
+    def _proxy_idp(self) -> None:
+        """Serve the identity-provider login under the Ocelli origin.
+
+        Keeping Keycloak behind /idp gives users one origin and one cookie
+        scope without publishing a second web application.
+        """
+        upstream = urlparse(self.idp_upstream or "")
+        if upstream.scheme != "http" or not upstream.hostname:
+            self._json(502, {"error": "identity provider proxy is misconfigured"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            self._json(400, {"error": "invalid Content-Length"}); return
+        if length < 0 or length > self.MAX_BODY:
+            self._json(413, {"error": "request body too large"}); return
+        body = self.rfile.read(length) if length else b""
+        hop = {
+            "connection", "keep-alive", "proxy-authenticate",
+            "proxy-authorization", "te", "trailer", "transfer-encoding",
+            "upgrade", "content-length", "accept-encoding",
+        }
+        headers = {k: v for k, v in self.headers.items()
+                   if k.lower() not in hop}
+        host = self.headers.get("Host", "localhost:7777")
+        headers["Host"] = host
+        headers["X-Forwarded-Host"] = host
+        headers["X-Forwarded-Proto"] = "https" if self.tls else "http"
+        headers["X-Forwarded-For"] = (
+            f"{self.client_address[0]}, {headers['X-Forwarded-For']}"
+            if headers.get("X-Forwarded-For") else self.client_address[0]
+        )
+        headers["Connection"] = "close"
+        if body:
+            headers["Content-Length"] = str(len(body))
+        try:
+            conn = http.client.HTTPConnection(
+                upstream.hostname, upstream.port or 80, timeout=15)
+            conn.request(self.command, self.path, body=body or None,
+                         headers=headers)
+            resp = conn.getresponse()
+            data = resp.read()
+        except Exception:
+            self._json(502, {"error": "identity provider unavailable"}); return
+        self.send_response(resp.status, resp.reason)
+        for key, value in resp.getheaders():
+            if key.lower() in hop:
+                continue
+            self.send_header(key, value)
+        if self.command != "HEAD" and resp.status not in (204, 304):
+            self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD" and data:
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
     # ---- OIDC flow cookies ----
     _OIDC_COOKIE = "ocelli_oidc"
     _OIDC_RETRY_COOKIE = "ocelli_oidc_retry"
@@ -579,6 +639,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return
+        if self.idp_upstream and (path == "/idp" or path.startswith("/idp/")):
+            self._proxy_idp()
+            return
         if not self._rate_ok(path):
             return
         if path.startswith(SCIM_BASE):
@@ -967,6 +1030,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
         if not self._on_canonical_host():
             self._json(421, {"error": "use the canonical dashboard hostname"})
+            return
+        if self.idp_upstream and (path == "/idp" or path.startswith("/idp/")):
+            self._proxy_idp()
             return
         if self.agent_only and path != "/ingest":
             self._json(404, {"error": "not found"})
@@ -2207,6 +2273,9 @@ def run(config_path: str) -> None:
             canonical_host=web_cfg.get(
                 "canonical_host", "localhost" if web_tls else "localhost"
             ),
+        )
+        http_handler.idp_upstream = (
+            str(web_cfg.get("idp_upstream") or "").strip() or None
         )
         http_server = ThreadingHTTPServer((http_host, http_port), http_handler)
         if web_tls:
