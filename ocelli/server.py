@@ -234,11 +234,14 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def _redirect(self, location: str, headers: dict | None = None) -> None:
+    def _redirect(self, location: str,
+                  headers: dict | list[tuple[str, str]] | None = None) -> None:
         self.send_response(302)
         self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
         self._security_headers()
-        for k, v in (headers or {}).items():
+        items = headers.items() if isinstance(headers, dict) else (headers or [])
+        for k, v in items:
             self.send_header(k, v)
         self._cors()
         self.end_headers()
@@ -362,6 +365,62 @@ class _Handler(BaseHTTPRequestHandler):
         body = body.replace(b"<title>Web</title>", "<title>Ocelli · SIEM</title>".encode())
         body = body.replace(b'<div class="logo">Web</div>', b'<div class="logo">Ocelli</div>')
         self._html(200, body)
+
+    # ---- OIDC flow cookies ----
+    _OIDC_COOKIE = "ocelli_oidc"
+    _OIDC_RETRY_COOKIE = "ocelli_oidc_retry"
+    _OIDC_MAX_STATES = 8
+
+    def _cookie_map(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name:
+                out[name] = value
+        return out
+
+    def _oidc_states(self) -> list[str]:
+        raw = self._cookie_map().get(self._OIDC_COOKIE, "")
+        return [state for state in raw.split(".") if state]
+
+    def _oidc_cookie(self, states: list[str], max_age: int = 600) -> str:
+        value = ".".join(states[-self._OIDC_MAX_STATES:])
+        cookie = (f"{self._OIDC_COOKIE}={value}; HttpOnly; SameSite=Lax; "
+                  f"Path=/; Max-Age={max_age}")
+        if self.tls:
+            cookie += "; Secure"
+        return cookie
+
+    def _oidc_retry_or_error(self) -> None:
+        """Recover once from a stale/overwritten flow, then show a clean page."""
+        if self._cookie_map().get(self._OIDC_RETRY_COOKIE):
+            self._oidc_error_page()
+            return
+        retry = (f"{self._OIDC_RETRY_COOKIE}=1; HttpOnly; SameSite=Lax; "
+                 f"Path=/; Max-Age=30")
+        if self.tls:
+            retry += "; Secure"
+        self._redirect("/auth/oidc/start?next=%2F", {"Set-Cookie": retry})
+
+    def _oidc_error_page(self) -> None:
+        body = """<!doctype html><meta charset=utf-8><title>OCELLI</title>
+<style>
+html,body{margin:0;min-height:100%;background:#000;color:#f1f1ee;
+font-family:Inter,system-ui,sans-serif}
+main{min-height:100vh;display:flex;flex-direction:column;align-items:center;
+justify-content:center;gap:12px;text-align:center;padding:24px}
+img{width:84px;height:84px;border-radius:50%}
+h1{font-size:18px;margin:8px 0 0;letter-spacing:.22em;text-indent:.22em}
+p{color:#9a9b96;font-size:13px;max-width:360px;line-height:1.5;margin:0}
+a{display:inline-block;margin-top:10px;padding:10px 24px;background:#b5544f;
+color:#fff;text-decoration:none;text-transform:uppercase;letter-spacing:.12em;
+font-size:11px;font-weight:700}
+a:hover{background:#fff;color:#000}
+</style><main><img src="/static/icons/spider-face.svg" alt="">
+<h1>OCELLI</h1><p>Sign-in could not be completed because the login session
+expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again</a>
+</main>"""
+        self._html(401, body.encode())
 
     # ---- auth ----
     def _token(self) -> str | None:
@@ -594,27 +653,35 @@ class _Handler(BaseHTTPRequestHandler):
                 flow = self.oidc.start(next_path)
             except OIDCError:
                 self._json(503, {"error": "OIDC provider unavailable"}); return
-            cookie = f"ocelli_oidc={flow['state']}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600"
-            if self.tls:
-                cookie += "; Secure"
-            self._redirect(flow["url"], {"Set-Cookie": cookie})
+            states = [s for s in self._oidc_states() if s != flow["state"]]
+            states.append(flow["state"])
+            self._redirect(flow["url"],
+                           {"Set-Cookie": self._oidc_cookie(states)})
         elif path == "/auth/oidc/callback":
             if not self.oidc:
                 self._json(404, {"error": "OIDC is not configured"}); return
             qs = parse_qs(urlparse(self.path).query)
             state = qs.get("state", [""])[0]
-            cookie_state = ""
-            for part in self.headers.get("Cookie", "").split(";"):
-                name, _, value = part.strip().partition("=")
-                if name == "ocelli_oidc":
-                    cookie_state = value
-            if not state or not hmac.compare_digest(cookie_state, state):
-                self._json(401, {"error": "OIDC state mismatch"}); return
+            states = self._oidc_states()
+            if not state or state not in states:
+                self._audit("login_oidc_state_mismatch", target="oidc",
+                            detail={"state_present": bool(state)},
+                            actor="anonymous")
+                self._oidc_retry_or_error(); return
             try:
                 pending = self.oidc.consume(state)
-                code = qs.get("code", [""])[0]
-                if not code:
-                    raise OIDCError("provider returned no authorization code")
+            except OIDCError as exc:
+                self._audit("login_oidc_state_expired", target="oidc",
+                            detail={"error": str(exc)[:200]},
+                            actor="anonymous")
+                self._oidc_retry_or_error(); return
+            code = qs.get("code", [""])[0]
+            if not code:
+                self._audit("login_oidc_failed", target="oidc",
+                            detail={"error": "provider returned no code"},
+                            actor="anonymous")
+                self._oidc_error_page(); return
+            try:
                 claims = self.oidc.exchange(
                     code, pending["verifier"], pending["nonce"])
                 identity = self.oidc.identity(claims)
@@ -622,7 +689,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._audit("login_oidc_failed", target="oidc",
                             detail={"error": str(exc)[:200]},
                             actor="anonymous")
-                self._json(401, {"error": "OIDC login failed"}); return
+                self._oidc_error_page(); return
             try:
                 token = self.auth.external_login(
                     identity["username"], identity["role"], identity["tenant"],
@@ -643,7 +710,18 @@ class _Handler(BaseHTTPRequestHandler):
                         detail={"ip": self.client_address[0]
                                 if self.client_address else "?"},
                         actor=identity["username"])
-            self._redirect(pending["next"], {"Set-Cookie": cookie})
+            remaining = [s for s in states if s != state]
+            retry_clear = (f"{self._OIDC_RETRY_COOKIE}=; HttpOnly; "
+                           f"SameSite=Lax; Path=/; Max-Age=0")
+            if self.tls:
+                retry_clear += "; Secure"
+            set_cookies = [
+                cookie,
+                self._oidc_cookie(remaining, max_age=600 if remaining else 0),
+                retry_clear,
+            ]
+            self._redirect(pending["next"],
+                           [("Set-Cookie", c) for c in set_cookies])
 
         if not self._ok("read"):
             self._json(401, {"error": "unauthorized"})

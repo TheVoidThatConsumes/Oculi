@@ -181,15 +181,18 @@ def test_http_oidc_start_callback_and_session(tmp_path: Path):
 
     class FakeOIDC:
         cfg = {"disable_local": False}
+        flows = 0
 
         def public_config(self):
             return {"enabled": True, "name": "Test IdP"}
 
         def start(self, next_path="/"):
-            return {"state": "state-1", "url": "https://idp.example/auth"}
+            FakeOIDC.flows += 1
+            return {"state": f"state-{FakeOIDC.flows}",
+                    "url": "https://idp.example/auth"}
 
         def consume(self, state):
-            if state != "state-1":
+            if state not in ("state-1", "state-2"):
                 raise OIDCError("bad state")
             return {"verifier": "v", "nonce": "n", "next": "/"}
 
@@ -232,9 +235,15 @@ def test_http_oidc_start_callback_and_session(tmp_path: Path):
         assert status == 302 and headers["Location"] == "https://idp.example/auth"
         assert "ocelli_oidc=state-1" in headers.get("Set-Cookie", "")
 
+        # A second tab must not overwrite the first flow's state.
+        status, headers, _ = get("/auth/oidc/start",
+                                 cookie="ocelli_oidc=state-1")
+        assert status == 302
+        assert "ocelli_oidc=state-1.state-2" in headers.get("Set-Cookie", "")
+
         status, headers, body = get(
             "/auth/oidc/callback?state=state-1&code=abc",
-            cookie="ocelli_oidc=state-1")
+            cookie="ocelli_oidc=state-1.state-2")
         assert status == 302
         cookie = headers.get("Set-Cookie", "")
         assert "ocelli_session=" in cookie
@@ -243,8 +252,18 @@ def test_http_oidc_start_callback_and_session(tmp_path: Path):
 
         status, _, _ = get("/events", cookie=f"ocelli_session={token}")
         assert status == 200
-        assert get("/auth/oidc/callback?state=bad&code=x",
-                   cookie="ocelli_oidc=bad")[0] == 401
+
+        # A stale flow retries once, then shows a clean error page.
+        status, headers, _ = get("/auth/oidc/callback?state=bad&code=x",
+                                 cookie="ocelli_oidc=bad")
+        assert status == 302
+        assert "/auth/oidc/start?next=%2F" in headers["Location"]
+        assert "ocelli_oidc_retry=1" in headers.get("Set-Cookie", "")
+        status, _, body = get(
+            "/auth/oidc/callback?state=bad&code=x",
+            cookie="ocelli_oidc=bad; ocelli_oidc_retry=1")
+        assert status == 401
+        assert b"Sign in again" in body
     finally:
         server.shutdown()
         server.server_close()
