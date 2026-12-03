@@ -1,0 +1,162 @@
+-- Ocelli enterprise PostgreSQL reference schema (phase 1).
+-- This is not yet wired into the SQLite-backed Ocelli runtime.
+--
+-- Isolation model:
+--   * tenant_id on every tenant-owned table
+--   * RLS policy reads ocelli.tenant_id
+--   * ocelli_app is the non-superuser application role
+--   * ocelli_admin is the explicit cross-tenant role (BYPASSRLS)
+--
+-- Encryption model:
+--   * payload_enc holds application-encrypted event JSON
+--   * searchable metadata lives in normalized columns / payload_meta
+--   * wrapped_dek is stored in tenant_keys and unwrapped by Vault Transit + HSM
+
+BEGIN;
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE IF NOT EXISTS tenants (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS tenant_keys (
+    tenant_id   TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    key_id      TEXT NOT NULL,
+    wrapped_dek BYTEA NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    retired_at  TIMESTAMPTZ,
+    PRIMARY KEY (tenant_id, key_id)
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    id           BIGINT GENERATED ALWAYS AS IDENTITY,
+    tenant_id    TEXT NOT NULL REFERENCES tenants(id),
+    event_id     TEXT,
+    event_type   TEXT NOT NULL,
+    source       TEXT NOT NULL,
+    host         TEXT NOT NULL,
+    ts           TIMESTAMPTZ NOT NULL,
+    severity     SMALLINT,
+    key_id       TEXT,
+    payload_enc  BYTEA NOT NULL,
+    payload_meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+    PRIMARY KEY (id, ts)
+) PARTITION BY RANGE (ts);
+
+-- Monthly range partition. Create future partitions before their month starts.
+CREATE TABLE IF NOT EXISTS events_2026_12 PARTITION OF events
+    FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');
+CREATE TABLE IF NOT EXISTS events_2027_01 PARTITION OF events
+    FOR VALUES FROM ('2027-01-01') TO ('2027-02-01');
+
+CREATE UNIQUE INDEX IF NOT EXISTS events_tenant_event_id_ts
+    ON events (tenant_id, event_id, ts)
+    WHERE event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS events_tenant_ts
+    ON events (tenant_id, ts DESC);
+CREATE INDEX IF NOT EXISTS events_type_ts
+    ON events (event_type, ts DESC);
+CREATE INDEX IF NOT EXISTS events_source_host_ts
+    ON events (source, host, ts DESC);
+CREATE INDEX IF NOT EXISTS events_meta_gin
+    ON events USING GIN (payload_meta);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor     TEXT NOT NULL,
+    action    TEXT NOT NULL,
+    target    TEXT,
+    detail    JSONB
+);
+
+CREATE TABLE IF NOT EXISTS case_state (
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    id        TEXT NOT NULL,
+    status    TEXT NOT NULL DEFAULT 'open',
+    assignee  TEXT,
+    title     TEXT,
+    host      TEXT,
+    note      TEXT,
+    due       DATE,
+    updated   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS case_comments (
+    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    case_id   TEXT NOT NULL,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor     TEXT NOT NULL,
+    body      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ingest_rejects (
+    id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id  TEXT NOT NULL REFERENCES tenants(id),
+    ts         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    event_type TEXT,
+    source     TEXT,
+    host       TEXT,
+    error      TEXT NOT NULL
+);
+
+-- RLS is mandatory for tenant-owned tables. A missing setting yields NULL,
+-- and tenant_id = NULL is false, so an unset context fails closed.
+ALTER TABLE events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ingest_rejects ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation ON events;
+CREATE POLICY tenant_isolation ON events
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON audit_log;
+CREATE POLICY tenant_isolation ON audit_log
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON case_state;
+CREATE POLICY tenant_isolation ON case_state
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON case_comments;
+CREATE POLICY tenant_isolation ON case_comments
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON ingest_rejects;
+CREATE POLICY tenant_isolation ON ingest_rejects
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ocelli_app') THEN
+        CREATE ROLE ocelli_app NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ocelli_admin') THEN
+        CREATE ROLE ocelli_admin NOLOGIN;
+    END IF;
+END
+$$;
+
+ALTER ROLE ocelli_admin BYPASSRLS;
+GRANT USAGE ON SCHEMA public TO ocelli_app;
+GRANT SELECT, INSERT, UPDATE, DELETE
+    ON events, audit_log, case_state, case_comments, ingest_rejects
+    TO ocelli_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ocelli_app;
+GRANT SELECT ON tenants TO ocelli_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON tenant_keys TO ocelli_admin;
+
+COMMIT;
