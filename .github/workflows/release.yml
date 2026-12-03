@@ -36,11 +36,14 @@ jobs:
           name: ocelli-dist
           path: dist
       - name: Import key and sign
-        if: ${{ secrets.GPG_PRIVATE_KEY != '' }}
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
+          if [ -z "$GPG_PRIVATE_KEY" ]; then
+            echo "GPG_PRIVATE_KEY is not configured; leaving artifacts unsigned"
+            exit 0
+          fi
           printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
           cd dist
           for f in *.whl *.tar.gz; do
