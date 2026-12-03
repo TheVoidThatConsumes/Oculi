@@ -499,6 +499,23 @@ class Storage:
             ).fetchall()
         return {r["event_type"]: r["n"] for r in rows}
 
+    def count_events_before(self, before: str) -> int:
+        with self._lock:
+            return int(self._conn.execute(
+                "SELECT COUNT(*) FROM events WHERE ts < ?", (before,)
+            ).fetchone()[0])
+
+    def delete_events_before(self, before: str) -> int:
+        """Delete archived hot-tier events; caller must persist the archive."""
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM events WHERE ts < ?", (before,))
+            self._conn.commit()
+            try:
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.DatabaseError:
+                pass
+            return cur.rowcount
+
     def prune(self) -> int:
         """Drop events older than the retention window. Returns rows removed."""
         # Ingest normalizes timestamps to ``...Z``; compare in the same format

@@ -817,9 +817,114 @@ def _cmd_restore(args) -> int:
     return 0
 
 
-def _cmd_export(args) -> int:
-    """Stream stored events to JSONL or OpenSearch bulk format."""
+def _write_export(storage, out, fmt: str, index: str,
+                  since: str | None, until: str | None,
+                  force: bool = False) -> int:
+    """Write an event export, returning the number of events written.
+
+    JSONL/OpenSearch formats stream to a text file or stdout. Parquet is
+    written in batches through the optional ``pyarrow`` dependency.
+    """
     import json
+    import os
+    from pathlib import Path
+
+    out = Path(out).expanduser() if out else None
+    if fmt == "parquet" and out is None:
+        raise ValueError("Parquet export requires --output")
+    if out:
+        if out.is_symlink():
+            raise ValueError("refusing to write through a symlink")
+        if out.exists() and not force:
+            raise ValueError(f"{out} exists (use --force to replace)")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
+    else:
+        tmp = None
+
+    stream = None
+    parquet_writer = None
+    parquet_schema = None
+    batch = []
+    counted = 0
+    try:
+        if fmt == "parquet":
+            try:
+                import pyarrow as pa
+                import pyarrow.parquet as pq
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Parquet export requires the optional pyarrow package "
+                    "(pip install 'ocelli[parquet]')") from exc
+            parquet_schema = pa.schema([
+                ("timestamp", pa.string()), ("event_type", pa.string()),
+                ("source", pa.string()), ("host", pa.string()),
+                ("tenant", pa.string()), ("event_json", pa.string()),
+            ])
+            parquet_writer = pq.ParquetWriter(str(tmp), parquet_schema)
+        elif out:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            stream = os.fdopen(fd, "w", encoding="utf-8")
+        else:
+            stream = sys.stdout
+
+        for event in storage.iter_events_filtered(since=since, until=until):
+            if fmt == "parquet":
+                batch.append({
+                    "timestamp": str(event.get("timestamp", "")),
+                    "event_type": str(event.get("event_type", "")),
+                    "source": str(event.get("source", "")),
+                    "host": str(event.get("host", "")),
+                    "tenant": str(event.get("tenant", "")),
+                    "event_json": json.dumps(event, separators=(",", ":")),
+                })
+                if len(batch) >= 1000:
+                    parquet_writer.write_table(
+                        pa.Table.from_pylist(batch, schema=parquet_schema))
+                    batch = []
+            else:
+                if fmt == "bulk":
+                    stream.write(json.dumps(
+                        {"index": {"_index": index}},
+                        separators=(",", ":")) + "\n")
+                stream.write(json.dumps(event, separators=(",", ":")) + "\n")
+            counted += 1
+        if parquet_writer is not None:
+            if batch:
+                parquet_writer.write_table(
+                    pa.Table.from_pylist(batch, schema=parquet_schema))
+            parquet_writer.close()
+            parquet_writer = None
+        if stream is not None and out:
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            stream = None
+        if out:
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, out)
+            os.chmod(out, 0o600)
+    finally:
+        if parquet_writer is not None:
+            try:
+                parquet_writer.close()
+            except Exception:
+                pass
+        if out and stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+        if out:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return counted
+
+
+def _cmd_export(args) -> int:
+    """Stream stored events to JSONL, OpenSearch bulk, or Parquet."""
     import os
     from pathlib import Path
 
@@ -835,65 +940,86 @@ def _cmd_export(args) -> int:
     if not db or not Path(db).expanduser().exists():
         print(f"storage database not found: {db}", file=sys.stderr)
         return 1
-    out = Path(args.output).expanduser() if args.output else None
-    if out:
-        if out.is_symlink():
-            print("export: refusing to write through a symlink", file=sys.stderr)
-            return 1
-        if out.exists() and not args.force:
-            print(f"export: {out} exists (use --force to replace)", file=sys.stderr)
-            return 1
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
-
     storage = Storage(Path(db).expanduser())
-    counted = 0
-    stream = None
     try:
-        if out:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            stream = os.fdopen(fd, "w", encoding="utf-8")
-        else:
-            stream = sys.stdout
-        for event in storage.iter_events_filtered(
-                since=args.since, until=args.until):
-            if args.format == "bulk":
-                stream.write(json.dumps(
-                    {"index": {"_index": args.index}},
-                    separators=(",", ":")) + "\n")
-            stream.write(json.dumps(event, separators=(",", ":")) + "\n")
-            counted += 1
-        if out:
-            stream.flush()
-            os.fsync(stream.fileno())
-            stream.close()
-            stream = None
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, out)
-            os.chmod(out, 0o600)
-    except OSError as exc:
+        counted = _write_export(
+            storage, args.output, args.format, args.index,
+            args.since, args.until, force=args.force)
+    except Exception as exc:
         print(f"export failed: {exc}", file=sys.stderr)
         return 1
-    finally:
-        if out and stream is not None:
-            try:
-                stream.close()
-            except OSError:
-                pass
-        if out:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-
     storage.audit(
         os.environ.get("USER") or "cli", "export",
-        target=str(out) if out else "stdout",
+        target=str(args.output) if args.output else "stdout",
         detail={"format": args.format, "count": counted,
                 "since": args.since, "until": args.until},
     )
-    print(f"exported {counted} event(s) to {out or 'stdout'}",
-          file=sys.stderr if out else sys.stdout)
+    print(f"exported {counted} event(s) to {args.output or 'stdout'}",
+          file=sys.stderr if args.output else sys.stdout)
+    return 0
+
+
+def _cmd_archive(args) -> int:
+    """Move hot events older than a cutoff into a cold archive file."""
+    import os
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    from . import config as config_mod
+    from .storage import Storage
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    db = (cfg.get("storage") or {}).get("path")
+    if not db or not Path(db).expanduser().exists():
+        print(f"storage database not found: {db}", file=sys.stderr)
+        return 1
+    try:
+        dt = datetime.fromisoformat(str(args.before).replace("Z", "+00:00"))
+    except ValueError:
+        print("archive: --before must be an ISO date/datetime", file=sys.stderr)
+        return 1
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    before = dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    storage = Storage(Path(db).expanduser())
+    count = storage.count_events_before(before)
+    if not count:
+        print(f"archive: no events older than {before}")
+        return 0
+    if args.dry_run:
+        print(f"archive: would move {count} event(s) older than {before}")
+        return 0
+    if not args.yes:
+        print(f"archive: {count} event(s) would be removed from hot storage; "
+              "re-run with --yes", file=sys.stderr)
+        return 2
+    outdir = Path(args.output_dir).expanduser()
+    outdir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(outdir, 0o700)
+    except OSError:
+        pass
+    stamp = before.replace("-", "").replace(":", "").replace("T", "-").replace("Z", "")
+    out = outdir / f"events-before-{stamp}.{args.format}"
+    try:
+        written = _write_export(
+            storage, out, args.format, "ocelli-events",
+            None, before, force=False)
+    except Exception as exc:
+        print(f"archive failed: {exc}", file=sys.stderr)
+        return 1
+    removed = storage.delete_events_before(before)
+    storage.audit(
+        os.environ.get("USER") or "cli", "archive",
+        target=str(out),
+        detail={"events": written, "removed": removed, "before": before,
+                "format": args.format},
+    )
+    print(f"archived {written} event(s) to {out}; removed {removed} from hot storage")
     return 0
 
 
@@ -1020,7 +1146,8 @@ def build_parser() -> argparse.ArgumentParser:
         "export", help="stream events as JSONL or OpenSearch bulk NDJSON")
     p_export.add_argument("--config", default="server.json")
     p_export.add_argument("--output", default=None, help="file path; default stdout")
-    p_export.add_argument("--format", choices=["jsonl", "bulk"], default="jsonl")
+    p_export.add_argument("--format", choices=["jsonl", "bulk", "parquet"],
+                          default="jsonl")
     p_export.add_argument("--index", default="ocelli-events",
                           help="OpenSearch index name for --format bulk")
     p_export.add_argument("--since", default=None,
@@ -1030,6 +1157,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_export.add_argument("--force", action="store_true",
                           help="replace an existing output file")
     p_export.set_defaults(func=_cmd_export)
+
+    p_archive = sub.add_parser(
+        "archive", help="move events older than a cutoff to cold storage")
+    p_archive.add_argument("--config", default="server.json")
+    p_archive.add_argument("--before", required=True,
+                           help="ISO cutoff; older events are archived")
+    p_archive.add_argument("--output-dir", required=True)
+    p_archive.add_argument("--format", choices=["jsonl", "parquet"],
+                           default="jsonl")
+    p_archive.add_argument("--dry-run", action="store_true")
+    p_archive.add_argument("--yes", action="store_true",
+                           help="confirm removal from hot storage")
+    p_archive.set_defaults(func=_cmd_archive)
 
     return parser
 

@@ -161,7 +161,11 @@ ocelli rules test --config server.json --limit 20000 --json
   streams retained events oldest-first as JSONL (`0600`).
   `--format bulk --index ocelli-events` emits OpenSearch bulk NDJSON for
   reindexing; `--since`/`--until` bound the range, and an existing output
-  requires `--force`.
+  requires `--force`. `--format parquet` requires `pip install ocelli[parquet]`.
+- **Cold archive** — `ocelli archive --config server.json --before 2026-10-01
+  --output-dir /var/lib/ocelli/cold --format parquet --yes` writes a verified
+  cold file first, then removes those events from hot SQLite. `--dry-run`
+  previews the move.
 - **Retention** — `storage.retention_days` is enforced every five minutes with
   a WAL checkpoint; case attachments follow the same window.
   `storage.vacuum_interval_days` reclaims deleted pages periodically (`0`

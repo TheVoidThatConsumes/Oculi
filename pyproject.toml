@@ -49,7 +49,8 @@ sagan    = []          # sagan is a system package, not pip
 sigma    = ["sigma-cli>=1.0"]
 yara     = ["yara-python>=4.5"]
 geoip    = ["geoip2>=4.8"]
-full     = ["ocelli[suricata,zeek,rsyslog,sagan,sigma,yara,geoip]"]
+parquet  = ["pyarrow>=15"]
+full     = ["ocelli[suricata,zeek,rsyslog,sagan,sigma,yara,geoip,parquet]"]
 dev      = ["pytest>=8.0"]
 
 [project.scripts]

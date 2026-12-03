@@ -1218,6 +1218,59 @@ def test_export_cli_jsonl_bulk_and_file_safety(tmp_path: Path):
     assert _cmd_export(args) == 1
 
 
+def test_archive_cli_moves_hot_events(tmp_path: Path):
+    from types import SimpleNamespace
+    from ocelli.cli import _cmd_archive
+
+    db = tmp_path / "e.db"
+    s = Storage(db)
+    s.insert(_event(id="old", timestamp="2026-12-01T00:00:00Z"))
+    s.insert(_event(id="new", timestamp="2026-12-03T00:00:00Z"))
+    cfg = tmp_path / "server.json"
+    cfg.write_text(json.dumps({"storage": {"path": str(db)}}))
+    outdir = tmp_path / "cold"
+    args = SimpleNamespace(config=str(cfg), before="2026-12-02T00:00:00Z",
+                           output_dir=str(outdir), format="jsonl",
+                           dry_run=True, yes=False)
+    assert _cmd_archive(args) == 0
+    assert s.count_events_before("2026-12-02T00:00:00Z") == 1
+
+    args.dry_run = False
+    assert _cmd_archive(args) == 2
+    assert s.count_events_before("2026-12-02T00:00:00Z") == 1
+
+    args.yes = True
+    assert _cmd_archive(args) == 0
+    assert s.count_events_before("2026-12-02T00:00:00Z") == 0
+    files = list(outdir.glob("events-before-*.jsonl"))
+    assert len(files) == 1
+    assert "old" in files[0].read_text() and '"new"' not in files[0].read_text()
+    assert stat.S_IMODE(files[0].stat().st_mode) == 0o600
+    assert stat.S_IMODE(outdir.stat().st_mode) == 0o700
+
+
+def test_export_parquet_is_optional(tmp_path: Path):
+    from types import SimpleNamespace
+    from ocelli.cli import _cmd_export
+
+    db = tmp_path / "e.db"
+    Storage(db).insert(_event(id="one"))
+    cfg = tmp_path / "server.json"
+    cfg.write_text(json.dumps({"storage": {"path": str(db)}}))
+    out = tmp_path / "events.parquet"
+    args = SimpleNamespace(config=str(cfg), output=str(out), format="parquet",
+                           index="idx", since=None, until=None, force=False)
+    try:
+        import pyarrow  # noqa: F401
+    except ImportError:
+        assert _cmd_export(args) == 1
+        assert not out.exists()
+    else:
+        assert _cmd_export(args) == 0
+        assert out.exists() and out.stat().st_size > 0
+        assert stat.S_IMODE(out.stat().st_mode) == 0o600
+
+
 def test_case_related_finds_shared_entities(tmp_path: Path):
     s = Storage(tmp_path / "e.db")
     ts = "2026-12-01T00:00:00Z"
