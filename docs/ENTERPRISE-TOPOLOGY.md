@@ -152,3 +152,27 @@ Checklist:
 If the existing box must run Ocelli and capture temporarily, use cgroups/CPU
 pinning, separate disks, a dedicated mirror NIC, and explicit drop/backlog
 alerts. Move Ocelli off before calling the deployment airtight.
+
+## Alignment with Wyrmwood's producer model
+
+The comparison is valid at the producer/platform boundary:
+
+| Plane | Owner |
+|---|---|
+| Capture | sensor host (SPAN/TAP, wireless monitor) |
+| Sensor/detect | Suricata/Zeek/Wyrmwood |
+| Transport | mTLS, stable IDs, bounded outbox |
+| Platform | Ocelli Postgres/HA, search, cases, retention, identity, UI |
+| Trust | internal CA, Vault/HSM, offline-signed updates, air-gap mirror |
+
+It is not a justification for a single-box enterprise deployment, and it does
+not make Wyrmwood a second SIEM platform. Wyrmwood stays headless: capture,
+normalize, spool, health, deliver. Ocelli owns the platform and UI.
+
+Deployment profiles:
+
+- **Edge/lab:** co-location acceptable; second no-IP mirror NIC allowed; not
+  called airtight.
+- **Enterprise/air-gapped:** dedicated capture sensor(s), separate Ocelli
+  management plane, Postgres/Patroni/Vault/Keycloak, mTLS over the management
+  network, sensor-local spools, internal time, offline-signed updates.
