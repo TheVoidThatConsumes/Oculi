@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body data-theme="siem">
+<a class="skip" href="#app">Skip to main content</a>
 
 <header class="top">
   <div class="logo">Web</div>
@@ -15,15 +16,15 @@
     <button class="tab" data-view="sc">Supply Chain</button>
   </nav>
   <div class="spacer"></div>
-  <button class="btn" id="toolsBtn">Filters ▾</button>
+  <button class="btn" id="toolsBtn" aria-controls="toolbar" aria-expanded="false">Filters ▾</button>
   <div class="live" id="live"><span class="d"></span><span id="liveTxt">Connecting</span></div>
   <span class="avatar" id="avatar" title="Account">A</span>
   <div id="userMenu" class="savedmenu" hidden></div>
 </header>
 
 <div class="toolbar" id="toolbar" hidden>
-  <input class="search" id="search" placeholder="search…">
-  <select class="sel" id="range">
+  <input class="search" id="search" placeholder="search…" aria-label="Search events">
+  <select class="sel" id="range" aria-label="Time range">
     <option value="all">all time</option>
     <option value="1h">last 1h</option>
     <option value="24h">last 24h</option>
@@ -43,7 +44,7 @@
 <div id="savedMenu" class="savedmenu" hidden></div>
 <div id="fieldsMenu" class="savedmenu" hidden></div>
 
-<aside id="flyout" class="flyout" hidden>
+<aside id="flyout" class="flyout" role="dialog" aria-modal="true" aria-labelledby="flyTitle" hidden>
   <div class="fh"><span class="ft" id="flyTitle">Event</span><button class="btn" id="flyClose" aria-label="close">✕</button></div>
   <div class="fb"><pre id="flyBody"></pre></div>
 </aside>
@@ -75,7 +76,7 @@
     <label class="fldrow">Password<input id="loginPass" class="search" type="password" autocomplete="current-password"></label>
     <label class="fldrow">Authenticator code<input id="loginOtp" class="search" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code or recovery code"></label>
     <button class="btn pri" type="submit" style="width:100%">Sign in</button>
-    <div id="loginErr" class="loginerr"></div>
+    <div id="loginErr" class="loginerr" role="alert" aria-live="assertive"></div>
   </form>
 </div>
 

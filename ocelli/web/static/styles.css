@@ -15,6 +15,8 @@
   --mono:'Roboto Mono',Consolas,Menlo,Courier,monospace;
 }
 *{box-sizing:border-box;} html,body{margin:0;height:100%;}
+.skip{position:absolute;left:-9999px;top:8px;z-index:1000;background:var(--panel-2);color:var(--text);padding:8px 12px;border:1px solid var(--primary);border-radius:4px;}
+.skip:focus{left:8px;}
 body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;}
 ::selection{background:var(--primary);color:#fff;}
 button{font-family:inherit;} .mono{font-family:var(--mono);}

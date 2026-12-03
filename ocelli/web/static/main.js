@@ -945,6 +945,29 @@ async function boot() {
   $('#file').addEventListener('change', onFile);
   $('#exportBtn').addEventListener('click', exportCsv);
   document.addEventListener('click', onClick);
+  document.querySelectorAll('.nav[data-sec]').forEach((n) => {
+    n.setAttribute('role', 'button');
+    n.setAttribute('tabindex', '0');
+    if (n.title) n.setAttribute('aria-label', n.title);
+    n.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); n.click(); }
+    });
+  });
+  const flyout = document.getElementById('flyout');
+  let flyReturn = null;
+  new MutationObserver(() => {
+    if (!flyout.hidden) {
+      flyReturn = document.activeElement;
+      const close = document.getElementById('flyClose');
+      if (close) close.focus();
+    } else if (flyReturn) {
+      flyReturn.focus();
+      flyReturn = null;
+    }
+  }).observe(flyout, { attributes: true, attributeFilter: ['hidden'] });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !flyout.hidden) flyout.hidden = true;
+  });
   document.getElementById('reportBtn').addEventListener('click', () => {
     const p = new URLSearchParams({ format: 'html' });
     if (s().q) p.set('q', s().q);
@@ -952,7 +975,12 @@ async function boot() {
     if (s().eventType) p.set('event_type', s().eventType);
     window.open('/api/report?' + p.toString(), '_blank');
   });
-  document.getElementById('toolsBtn').addEventListener('click', () => { const t = document.getElementById('toolbar'); t.hidden = !t.hidden; });
+  document.getElementById('toolsBtn').addEventListener('click', () => {
+    const t = document.getElementById('toolbar');
+    t.hidden = !t.hidden;
+    document.getElementById('toolsBtn').setAttribute(
+      'aria-expanded', t.hidden ? 'false' : 'true');
+  });
   document.getElementById('flyClose').addEventListener('click', () => { document.getElementById('flyout').hidden = true; });
   api.stream((ev) => { scheduleReload(); if (ev && ev.event_type === 'alert') scheduleAlertReload(); }, (ok) => store.set({ live: ok }));
   setInterval(() => { if (!document.hidden && s().view === 'siem') load(); }, 20000);
