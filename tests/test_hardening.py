@@ -566,6 +566,50 @@ def test_honeypot_contract():
         validate_event_contract(bad)
 
 
+def test_rf_contract():
+    ev = {
+        "event_type": "alert",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "source": "wyrm-rf",
+        "host": "sensor",
+        "id": "rf-1",
+        "data": {
+            "alert": {
+                "signature": "WYRM RF JAMMING_SUSPECTED",
+                "category": "rf",
+                "severity": 2,
+            },
+            "rf": {
+                "event": "jamming_suspected",
+                "interface": "wlan1",
+                "channel": 6,
+                "band": "2.4",
+                "window_seconds": 60,
+                "window_start": "2026-12-01T00:00:00Z",
+                "frame_count": 42,
+                "baseline_frame_count": 310,
+                "drop_pct": 86,
+                "signal_dbm": -67,
+                "noise_dbm": -92,
+                "reason": "visibility drop plus noise",
+            },
+        },
+    }
+    validate_event_contract(ev)
+    bad = json.loads(json.dumps(ev))
+    bad["data"]["rf"]["mac"] = "aa:bb:cc:dd:ee:ff"
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+    bad = json.loads(json.dumps(ev))
+    bad["data"]["rf"]["event"] = "unknown"
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+    bad = json.loads(json.dumps(ev))
+    bad["data"]["alert"]["category"] = "network-threat"
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+
+
 def test_health_contract():
     ev = {
         "event_type": "health",

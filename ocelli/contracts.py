@@ -18,7 +18,9 @@ from .schema import ValidationError, validate_event
 # Legacy ``wyrm`` is the pre-1.0 IDS source name.  It is accepted alongside
 # ``wyrm-ids`` during the migration window.
 WYRM_IDS_SOURCES = {"wyrm", "wyrm-ids"}
-WYRM_SOURCES = WYRM_IDS_SOURCES | {"wyrm-vpn", "wyrm-honeypot", "wyrm-health"}
+WYRM_SOURCES = WYRM_IDS_SOURCES | {
+    "wyrm-vpn", "wyrm-honeypot", "wyrm-health", "wyrm-rf",
+}
 
 
 def _require_dict(value: Any, label: str) -> dict:
@@ -53,6 +55,21 @@ def _reject_honeypot_secrets(obj: dict, label: str) -> None:
         if str(key).lower() in _HONEYPOT_SECRET_KEYS:
             raise ValidationError(
                 f"{label} must not contain captured secret field {key!r}"
+            )
+
+
+_RF_FORBIDDEN_KEYS = {
+    "mac", "bssid", "ssid", "payload", "password", "passwd",
+    "credential", "credentials", "private_key", "secret",
+    "auth_token", "cookie", "session_key",
+}
+
+
+def _reject_rf_identifiers(obj: dict, label: str) -> None:
+    for key in obj:
+        if str(key).lower() in _RF_FORBIDDEN_KEYS:
+            raise ValidationError(
+                f"{label} must not contain identity or payload field {key!r}"
             )
 
 
@@ -127,3 +144,34 @@ def validate_event_contract(event: dict[str, Any]) -> None:
         if event.get("event_type") != "health":
             raise ValidationError("wyrm health events must have event_type='health'")
         _require_string(data.get("status"), "data.status")
+    elif source == "wyrm-rf":
+        if event.get("event_type") != "alert":
+            raise ValidationError("wyrm RF events must have event_type='alert'")
+        alert = _require_dict(data.get("alert"), "data.alert")
+        _require_string(alert.get("signature"), "data.alert.signature")
+        if alert.get("category") != "rf":
+            raise ValidationError("data.alert.category must be 'rf'")
+        _require_int(alert.get("severity"), "data.alert.severity", 1, 5)
+        rf = _require_dict(data.get("rf"), "data.rf")
+        _reject_rf_identifiers(data, "data")
+        _reject_rf_identifiers(rf, "data.rf")
+        _require_string(rf.get("event"), "data.rf.event")
+        if rf.get("event") not in {
+            "channel_congestion", "noise_anomaly",
+            "frame_visibility_drop", "jamming_suspected",
+        }:
+            raise ValidationError("data.rf.event is not recognized")
+        for field in ("interface", "band", "window_start"):
+            _require_string(rf.get(field), f"data.rf.{field}")
+        _require_int(rf.get("channel"), "data.rf.channel", 1, 233)
+        _require_int(rf.get("window_seconds"),
+                     "data.rf.window_seconds", 1, 3600)
+        _require_int(rf.get("frame_count"), "data.rf.frame_count")
+        _require_int(rf.get("baseline_frame_count"),
+                     "data.rf.baseline_frame_count")
+        _require_int(rf.get("drop_pct"), "data.rf.drop_pct", 0, 100)
+        for field in ("signal_dbm", "noise_dbm"):
+            if rf.get(field) is not None:
+                _require_int(rf.get(field), f"data.rf.{field}", -120, 0)
+        if rf.get("reason") is not None:
+            _require_string(rf.get("reason"), "data.rf.reason")

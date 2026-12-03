@@ -507,7 +507,9 @@ Continuous log collectors accept optional noise filters in `agent.json`:
 line is shipped. A bad unit that logs bare strings can be excluded by unit name.
 
 The common-field mapping for every collector, including Wyrm producers, is in
-[`docs/NORMALIZATION.md`](docs/NORMALIZATION.md).
+[`docs/NORMALIZATION.md`](docs/NORMALIZATION.md). WiFi IDS capture paths and
+the WPA2/WPA3 coverage limits are covered in
+[`docs/WIFI-IDS.md`](docs/WIFI-IDS.md).
 
 
 ## Addons (most optional, all offline when pre-staged)

@@ -109,6 +109,10 @@ Periodic collectors use collection time.
 - `wyrm-honeypot`: alert with `data.honeypot` required fields; captured
   payload/credential/private-key fields are rejected.
 - `wyrm-health`: health with `data.status` and optional health details.
+- `wyrm-rf`: alert with `data.alert.category=rf` and aggregate `data.rf`
+  metrics (`channel_congestion`, `noise_anomaly`, `frame_visibility_drop`,
+  `jamming_suspected`). MAC/BSSID/SSID, payload, credentials, keys, cookies,
+  and session material are rejected.
 
 Unknown sources are accepted at the envelope level; they do not get a
 source-specific contract.
