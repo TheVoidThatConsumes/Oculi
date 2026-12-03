@@ -94,7 +94,9 @@ def resolve_web_dir(cfg: dict | None = None) -> Path:
             return c
     return here.parent / "web"
 _MIME = {".js": "application/javascript", ".css": "text/css", ".json": "application/json",
-         ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".map": "application/json"}
+         ".svg": "image/svg+xml", ".webp": "image/webp", ".png": "image/png",
+         ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+         ".html": "text/html; charset=utf-8", ".map": "application/json"}
 
 
 def _normalize_ts(ts):

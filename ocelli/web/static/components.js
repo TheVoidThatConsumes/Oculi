@@ -119,8 +119,9 @@ export function worldMap(geo, src, dst) {
   geo.forEach((c) => {
     let d = '';
     rings(c).forEach((ring) => { ring.forEach((pt, i) => { const [x, y] = P(pt[0], pt[1]); d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }); d += 'Z'; });
-    land += `<path d="${d}" fill="#262b35" stroke="#3a4150" stroke-width="0.5"/>`;
+    land += `<path d="${d}" fill="url(#earthTex)" stroke="#31506f" stroke-width="0.55"/>`;
   });
+  const earthDefs = `<defs><pattern id="earthTex" patternUnits="userSpaceOnUse" width="${W}" height="${H}"><image href="/static/textures/earth-night-1024.webp" width="${W}" height="${H}" preserveAspectRatio="none" opacity="0.78"/></pattern></defs>`;
   const conts = [['NORTH AMERICA', -100, 45], ['SOUTH AMERICA', -60, -15], ['EUROPE', 18, 52], ['AFRICA', 20, 3], ['ASIA', 95, 45], ['OCEANIA', 140, -25]];
   const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#a7b6cc" font-size="9" font-weight="700" letter-spacing="1" text-anchor="middle" pointer-events="none">${t}</text>`; }).join('');
   let dbs = '';
@@ -133,7 +134,7 @@ export function worldMap(geo, src, dst) {
   const legend = `<div class="maplegend"><div class="lg"><span class="sw" style="background:var(--v9)"></span>source</div><div class="lg"><span class="sw" style="border:1.4px solid var(--info);background:transparent"></span>destination</div></div>`;
   const tools = `<div class="maptools"><button class="mz" data-z="1" title="Zoom in">+</button><button class="mz" data-z="-1" title="Zoom out">−</button><button class="mz" data-z="0" title="Reset">⌂</button></div>`;
   const overlay = has ? '' : '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;pointer-events:none;text-align:center">GeoIP not configured — run <span class="mono" style="margin:0 4px">ocelli geoip fetch</span></div>';
-  return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="cursor:grab">${land}${clabels}${dbs}${sbs}</svg>${legend}${overlay}</div>`;
+  return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="cursor:grab">${earthDefs}${land}${clabels}${dbs}${sbs}</svg>${legend}${overlay}</div>`;
 }
 
 export function severityBadge(sev) { return `<span class="badge s-${esc(sev)}"><span class="d"></span>${esc(sev)}</span>`; }

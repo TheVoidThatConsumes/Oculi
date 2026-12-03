@@ -1,0 +1,10 @@
+These textures were copied from the MIT-licensed Watchpost project:
+
+  https://github.com/talalkashar/watchpost
+  Copyright (c) 2026 Talal Kashar
+  MIT License
+
+The earth imagery and source attribution are documented in SOURCES.md. The
+day/night textures use NASA Blue Marble / Black Marble imagery; the surface
+maps use NASA/GEBCO elevation data; orbit-sky.webp is an original procedural
+starfield from Watchpost distributed under its MIT license.
