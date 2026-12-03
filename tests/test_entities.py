@@ -83,3 +83,17 @@ def test_deauth_threshold_groups_by_bssid_not_source_mac():
     for second in range(5):
         assert c.evaluate(event(second, "02:00:00:00:00:bb"),
                           now=ts(second)) == []
+
+
+def test_source_health_is_per_sensor_id(tmp_path):
+    s = Storage(tmp_path / "e.db")
+    now = "2026-12-03T12:00:00Z"
+    s.insert({"event_type": "health", "source": "wyrm-health",
+              "host": "sensor-1", "sensor_id": "sensor-wifi",
+              "timestamp": now, "data": {"status": "ok"}})
+    s.insert({"event_type": "health", "source": "wyrm-health",
+              "host": "sensor-1", "sensor_id": "sensor-span",
+              "timestamp": now, "data": {"status": "ok"}})
+    rows = s.source_health(tenant=None)
+    assert {r["sensor_id"] for r in rows} == {"sensor-wifi", "sensor-span"}
+    s.close()

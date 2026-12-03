@@ -917,8 +917,10 @@ class Storage:
         where, params = ("", []) if not tenant else ("WHERE tenant=?", [tenant])
         with self._lock:
             rows = self._conn.execute(
-                "SELECT source, host, COUNT(*) AS n, MAX(ts) AS last "
-                f"FROM events {where} GROUP BY source, host "
+                "SELECT source, host, "
+                "COALESCE(json_extract(payload,'$.sensor_id'),'') AS sensor_id, "
+                "COUNT(*) AS n, MAX(ts) AS last "
+                f"FROM events {where} GROUP BY source, host, sensor_id "
                 "ORDER BY last DESC LIMIT ?",
                 [*params, limit],
             ).fetchall()
@@ -929,6 +931,7 @@ class Storage:
             out.append({
                 "source": r["source"],
                 "host": r["host"],
+                "sensor_id": r["sensor_id"] or None,
                 "count": r["n"],
                 "last": r["last"],
                 "age_seconds": age,

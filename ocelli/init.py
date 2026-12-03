@@ -109,6 +109,9 @@ def _agent_example(config_dir: Path) -> dict:
         "role": "agent",
         "server_url": "https://127.0.0.1:6969",
         "host": socket.gethostname() or "localhost",
+        # Optional capture-point identity; use a distinct value per sensor
+        # role on the same host (for example sensor-core-span).
+        "sensor_id": None,
         "tls": {
             "ca": str(config_dir / "ca.crt"),
             "cert": str(config_dir / "agent.crt"),

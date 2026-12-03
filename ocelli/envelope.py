@@ -313,6 +313,7 @@ _META_PATHS: tuple[tuple[str, str], ...] = (
     ("event_type", "event_type"),
     ("source", "source"),
     ("host", "host"),
+    ("sensor_id", "sensor_id"),
     ("ts", "ts"),
     ("severity", "severity"),
     ("data.src_ip", "src_ip"),

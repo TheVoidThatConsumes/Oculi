@@ -31,6 +31,7 @@ _FIELD_META: dict[str, str] = {
     "event_type": "event_type",
     "source": "source",
     "host": "host",
+    "sensor_id": "sensor_id",
     "timestamp": "ts",
     "ts": "ts",
     "data.src_ip": "src_ip",
@@ -563,8 +564,11 @@ class PostgresStorage(Storage):
                       tenant: str | None = None) -> list[dict]:
         with self._cur(tenant) as cur:
             cur.execute(
-                "SELECT source, host, count(*) AS n, max(ts) AS last "
-                "FROM events GROUP BY source,host ORDER BY last DESC LIMIT %s",
+                "SELECT source, host, "
+                "COALESCE(payload_meta->>'sensor_id','') AS sensor_id, "
+                "count(*) AS n, max(ts) AS last "
+                "FROM events GROUP BY source,host,sensor_id "
+                "ORDER BY last DESC LIMIT %s",
                 (max(1, min(int(limit), 1000)),))
             rows = cur.fetchall()
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -575,6 +579,7 @@ class PostgresStorage(Storage):
             threshold = max(int(stale_after),
                             _SOURCE_STALE_AFTER.get(r["source"], 0))
             out.append({"source": r["source"], "host": r["host"],
+                        "sensor_id": r["sensor_id"] or None,
                         "count": int(r["n"]), "last": _iso(last),
                         "age_seconds": age, "stale": age > threshold})
         return out

@@ -54,6 +54,12 @@
       "type": "string",
       "description": "Hostname or identifier of the originating endpoint."
     },
+    "sensor_id": {
+      "type": ["string", "null"],
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+      "description": "Stable capture-point identity; never an IP. Null when unset."
+    },
     "tenant": {
       "type": "string",
       "maxLength": 64,

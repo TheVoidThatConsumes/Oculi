@@ -222,11 +222,12 @@ class Spool:
 
 def _heartbeat(host: str, spool: Spool, queue_depth: int,
                streams: list[str], periodic: list[str],
-               interval: int, now: float | None = None) -> dict:
+               interval: int, now: float | None = None,
+               sensor_id: str | None = None) -> dict:
     """Build a stable, low-volume agent liveness event."""
     now = time.time() if now is None else now
     interval = max(1, int(interval))
-    return {
+    event = {
         "event_type": "health",
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
         "source": "ocelli-agent",
@@ -247,6 +248,10 @@ def _heartbeat(host: str, spool: Spool, queue_depth: int,
             },
         },
     }
+    if sensor_id:
+        event["sensor_id"] = sensor_id
+        event["id"] = f"ocelli-agent:{host}:{sensor_id}:{int(now) // interval}"
+    return event
 
 
 def _interval(cfg, default: int) -> int:
@@ -350,6 +355,7 @@ def _build_streams(c: dict, host: str,
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
     host = cfg.get("host", socket.gethostname())
+    sensor_id = str(cfg.get("sensor_id") or "").strip() or None
     failed_file = cfg.get("failed_events_file")
     if not failed_file:
         failed_file = Path(config_path).with_name("failed-events.jsonl")
@@ -379,7 +385,8 @@ def run(config_path: str) -> None:
         print("no collectors configured — nothing to do. Set a collector in agent config.")
         return
 
-    print(f"ocelli agent running (host={host}), shipping to {cfg.get('server_url')}")
+    print(f"ocelli agent running (host={host}, sensor_id={sensor_id or 'unset'}), "
+          f"shipping to {cfg.get('server_url')}")
     print(f"  continuous: {', '.join(n for n, _ in streams) or 'none'}")
     print(f"  periodic:   {', '.join(n for n, _, _ in periodic) or 'none'}")
     pending = spool.count()
@@ -394,11 +401,16 @@ def run(config_path: str) -> None:
     # backpressure to the collectors instead of growing memory without limit.
     events: queue.Queue = queue.Queue(maxsize=10000)
 
+    def stamp(ev):
+        if sensor_id and isinstance(ev, dict):
+            ev.setdefault("sensor_id", sensor_id)
+        return ev
+
     def stream_worker(name: str, factory: callable) -> None:
         while True:
             try:
                 for ev in factory():
-                    events.put(ev)
+                    events.put(stamp(ev))
             except Exception as exc:  # a single collector must not kill the agent
                 print(f"  collector {name} stopped: {exc}")
             time.sleep(2)
@@ -493,7 +505,7 @@ def run(config_path: str) -> None:
                 events.put_nowait(_heartbeat(
                     host, spool, events.qsize(),
                     [n for n, _ in streams], [n for n, _, _ in periodic],
-                    heartbeat_interval, now,
+                    heartbeat_interval, now, sensor_id,
                 ))
             except queue.Full:
                 pass
@@ -502,7 +514,7 @@ def run(config_path: str) -> None:
                 last_run[name] = now
                 try:
                     for ev in fn():
-                        events.put(ev)
+                        events.put(stamp(ev))
                 except Exception:
                     pass  # a failing collector must not take down the agent
         time.sleep(1)
