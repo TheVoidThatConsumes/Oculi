@@ -19,6 +19,7 @@ export function renderAlerts(state) {
   const end = Math.min(total, (page + 1) * pageSize);
 
   const kpis = SEVS.map((s) => C.stat(s, sev[s] || 0, { cls: SEV_COL[s] })).join('');
+  const sevBar = C.severityBar(SEVS.map((s) => ({ key: s, count: sev[s] || 0 })));
   const pills = SEVS.map((s) => `<span class="pill${a.severity === s ? ' on' : ''}" data-alert-sev="${s}">${s} ${sev[s] || 0}</span>`).join('');
 
   const top = (summary.signatures || []).slice(0, 12).map((s) => `<div class="bar apivot" data-alert-sig="${C.esc(s.signature)}" title="Hunt this signature">
@@ -39,6 +40,7 @@ export function renderAlerts(state) {
     ${C.pagehead('Triage', 'Alerts', 'Detector and Sigma alerts ordered by severity. Select a row to acknowledge, assign, or close it.')}
     <div class="kpis">${C.stat('Alerts', summary.total || 0, { accent: true })}${kpis}</div>
     <div class="grid">
+      ${C.panel('Severity distribution', sevBar)}
       ${C.panel('Top signatures', top)}
       ${C.panel('Filter', `<div class="pills">${pills}</div>
         <div class="huntbar" style="margin-top:10px"><input id="alertQ" class="search" placeholder="search alerts…" value="${C.esc(a.q || '')}"><button class="btn pri" data-alert-search="1">Search</button><button class="btn" data-alert-clear="1">Clear</button></div>

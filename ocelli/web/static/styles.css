@@ -1,15 +1,16 @@
 
-/* ===== Wazuh / OpenSearch Dashboards (OUI) dark theme — copied tokens =====
-   Fonts: OUI $ouiFontFamily / $ouiCodeFontFamily. Colors: OUI primary/secondary/
-   warning/danger + OUI dark grays + OUI visualization palette. */
+/* ===== Wazuh / OpenSearch Dashboards (OUI) + EUI dark tokens =====
+   Midnight-black base, EUI dark text/status palette, OUI chart colors.
+   Edges are deliberately 0–2px; the reference UIs use dark surfaces with
+   high-contrast status accents rather than large rounded cards. */
 :root{
-  --bg:#020304; --panel:#06080c; --panel-2:#0b0f15; --header:#020304;
-  --border:#1b222d; --border-soft:#111721;
-  --text:#f4f8ff; --muted:#8b97a8; --faint:#526173;
-  --primary:#00d4ff; --primary-t:#42e8ff; --success:#00ff9d; --warn:#ffd166; --danger:#ff3b5c;
-  --v0:#00ff9d; --v1:#42e8ff; --v2:#ff3b8d; --v3:#b388ff; --v5:#ffd166; --v9:#ff3b5c;
-  --crit:#ff3b5c; --high:#ff8a3d; --med:#ffd166; --low:#00ff9d; --info:#6ea8ff;
-  --accent:#00d4ff; --sc-accent:#00ff9d;
+  --bg:#050608; --panel:#0b0d12; --panel-2:#151821; --header:#050608;
+  --border:#2b2e39; --border-soft:#1a1d25;
+  --text:#dfe5ef; --muted:#98a2b3; --faint:#667085;
+  --primary:#1ba9f5; --primary-t:#4fc3ff; --success:#7de2d1; --warn:#ffce7a; --danger:#f66;
+  --v0:#7de2d1; --v1:#1ba9f5; --v2:#f990c0; --v3:#c27aff; --v5:#ffce7a; --v9:#f66;
+  --crit:#f66; --high:#ff9f43; --med:#ffce7a; --low:#7de2d1; --info:#6092c0;
+  --accent:#f990c0; --sc-accent:#7de2d1;
   --r:2px;
   --sans:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif,'Apple Color Emoji','Segoe UI Emoji','Segoe UI Symbol';
   --mono:'Roboto Mono',Consolas,Menlo,Courier,monospace;
@@ -73,6 +74,19 @@ button{font-family:inherit;} .mono{font-family:var(--mono);}
 .kpi .v{font-family:var(--mono);font-size:30px;font-weight:700;line-height:1.1;margin-top:5px;font-variant-numeric:tabular-nums;letter-spacing:-.03em;}
 .kpi .s{font-size:10.5px;color:var(--faint);margin-top:3px;letter-spacing:.02em;}
 .kpi.crit::before{background:var(--crit);} .kpi.high::before{background:var(--high);} .kpi.med::before{background:var(--med);} .kpi.low::before{background:var(--low);} .kpi.info::before{background:var(--info);}
+.kpi .spark{margin-top:8px;height:28px;opacity:.95;}
+.sparkline{display:block;width:100%;height:28px;overflow:visible;}
+.sevbar{display:flex;height:10px;border:1px solid #2b2e39;background:#020304;overflow:hidden;}
+.sevseg{display:block;height:100%;position:relative;min-width:0;}
+.sevseg i{display:block;height:100%;width:100%;}
+.sev-CRITICAL i,.sevseg.sev-CRITICAL i{background:var(--crit);}
+.sev-HIGH i,.sevseg.sev-HIGH i{background:var(--high);}
+.sev-MEDIUM i,.sevseg.sev-MEDIUM i{background:var(--med);}
+.sev-LOW i,.sevseg.sev-LOW i{background:var(--low);}
+.sev-INFO i,.sevseg.sev-INFO i{background:var(--info);}
+.sevlegend{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);}
+.sevlg b{font-family:var(--mono);margin-right:3px;}
+.sevlg .sev-CRITICAL{color:var(--crit);} .sevlg .sev-HIGH{color:var(--high);} .sevlg .sev-MEDIUM{color:var(--med);} .sevlg .sev-LOW{color:var(--low);} .sevlg .sev-INFO{color:var(--info);}
 .kpi.crit .v{color:var(--crit);} .kpi.high .v{color:var(--high);} .kpi .v.a{color:var(--primary-t);} .kpi .v.sc{color:var(--primary-t);}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:14px;align-items:stretch;}

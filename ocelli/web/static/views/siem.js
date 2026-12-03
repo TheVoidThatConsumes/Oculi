@@ -59,11 +59,13 @@ export function renderSiem(state, res, geo) {
 
   const pills = types.map((t) => `<span class="pill${state.eventType === t.key ? ' on' : ''}" data-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
 
+  const eventSpark = hist.map((b) => b.count || 0);
+  const alertSpark = hist.map((b) => (b.series && b.series.alert) || 0);
   return `
     ${C.pagehead('Security operations', 'Security overview', 'Live event volume, alert pressure, source geography, and the newest telemetry across the monitored estate.')}
     <div class="kpis">
-      ${C.stat('Events', total, { accent: true })}
-      ${C.stat('Alerts', alerts, { cls: 'crit' })}
+      ${C.stat('Events', total, { accent: true, spark: eventSpark, sparkColor: 'var(--primary)' })}
+      ${C.stat('Alerts', alerts, { cls: 'crit', spark: alertSpark, sparkColor: 'var(--crit)' })}
       ${C.stat('Sources', srcCount, { sub: 'unique IPs' })}
       ${C.stat('Hosts', hostCount, { sub: 'reporting' })}
     </div>

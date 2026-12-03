@@ -10,7 +10,29 @@ export function stat(label, value, opts = {}) {
   const cls = opts.cls || '';
   // Values are usually numbers, but they can also come from URL state
   // (e.g. the hunting event type). Escape them like every other sink.
-  return `<div class="kpi ${cls}"><div class="l">${esc(label)}</div><div class="v ${opts.accent ? 'a' : ''}">${esc(value)}</div><div class="s">${esc(opts.sub || '')}</div></div>`;
+  const spark = Array.isArray(opts.spark) && opts.spark.length
+    ? `<div class="spark">${sparkline(opts.spark, opts.sparkColor)}</div>` : '';
+  return `<div class="kpi ${cls}"><div class="l">${esc(label)}</div><div class="v ${opts.accent ? 'a' : ''}">${esc(value)}</div><div class="s">${esc(opts.sub || '')}</div>${spark}</div>`;
+}
+
+export function sparkline(values, color = 'var(--primary)') {
+  const nums = values.map((v) => Number(v) || 0);
+  const max = Math.max(1, ...nums), min = Math.min(...nums);
+  const W = 120, H = 30, P = 2, span = Math.max(1, nums.length - 1);
+  const xy = nums.map((v, i) => [
+    P + (i / span) * (W - P * 2),
+    H - P - ((v - min) / Math.max(1, max - min)) * (H - P * 2 - 4),
+  ]);
+  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
+  const area = `${line}L${W - P} ${H - P}L${P} ${H - P}Z`;
+  return `<svg class="sparkline" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path d="${area}" fill="${color}" opacity=".10"/><path d="${line}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+export function severityBar(items) {
+  const total = items.reduce((a, b) => a + b.count, 0) || 1;
+  const bar = items.map((i) => `<span class="sevseg sev-${esc(i.key)}" style="width:${(i.count / total) * 100}%"><i></i></span>`).join('');
+  const legend = items.map((i) => `<span class="sevlg"><b class="sev-${esc(i.key)}">${i.count}</b> ${esc(i.key)}</span>`).join('');
+  return `<div class="sevbar">${bar}</div><div class="sevlegend">${legend}</div>`;
 }
 
 export function panel(title, body, extra = '') {
