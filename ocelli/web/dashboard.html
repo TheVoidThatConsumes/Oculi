@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ocelli SOC</title>
+<link rel="icon" href="/static/icons/spider-face.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body data-theme="siem">
 <a class="skip" href="#app">Skip to main content</a>
 
 <header class="top">
-  <div class="logo"><span class="logo-mark">O</span><span>Ocelli</span><span class="workspace">Local SOC</span></div>
+  <div class="logo"><span class="logo-mark" id="logoMark" aria-hidden="true"></span><span id="logoName">Ocelli</span><span class="workspace" id="workspaceName">Local SOC</span></div>
   <nav class="tabs" id="tabs">
     <button class="tab" data-view="siem">SIEM</button>
     <button class="tab" data-view="sc">Supply Chain</button>
@@ -75,7 +76,7 @@
 
 <div id="login" class="login" hidden>
   <form id="loginForm" class="logincard">
-    <div class="logobig">Ocelli</div>
+    <div class="logobig"><span class="login-mark" aria-hidden="true"></span>Ocelli</div>
     <div class="loginsub">Sign in to the SIEM</div>
     <label class="fldrow">Username<input id="loginUser" class="search" autocomplete="username" autofocus></label>
     <label class="fldrow">Password<input id="loginPass" class="search" type="password" autocomplete="current-password"></label>

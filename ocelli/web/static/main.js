@@ -306,6 +306,13 @@ function syncHash() {
 }
 function render() {
   const scMode = ['sc', 'dependencies', 'reports', 'sc-overview'].includes(s().view);
+  const logoMark = document.getElementById('logoMark');
+  if (logoMark) logoMark.classList.toggle('web', scMode);
+  const logoName = document.getElementById('logoName');
+  const workspaceName = document.getElementById('workspaceName');
+  if (logoName) logoName.textContent = scMode ? 'Gossamer' : 'Ocelli';
+  if (workspaceName) workspaceName.textContent = scMode ? 'Supply Chain' : 'Local SOC';
+  document.title = scMode ? 'Gossamer Web' : 'Ocelli SOC';
   const siemNav = document.getElementById('nav-siem');
   const scNav = document.getElementById('nav-sc');
   if (siemNav) siemNav.hidden = scMode;

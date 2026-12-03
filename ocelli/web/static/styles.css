@@ -30,7 +30,8 @@ button{font-family:inherit;} .mono{font-family:var(--mono);}
 /* OUI app header */
 .top{display:flex;align-items:center;gap:14px;height:52px;padding:0 18px;background:rgba(2,3,4,.97);backdrop-filter:blur(14px);border-bottom:1px solid #1b222d;box-shadow:0 1px 0 rgba(0,212,255,.16);position:sticky;top:0;z-index:30;}
 .logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:15px;color:var(--text);letter-spacing:.04em;text-transform:uppercase;}
-.logo-mark{width:23px;height:23px;border-radius:0;display:inline-flex;align-items:center;justify-content:center;background:#00d4ff;color:#020304;font-size:13px;font-weight:900;box-shadow:0 0 14px rgba(0,212,255,.55);clip-path:polygon(0 0,100% 0,100% 72%,72% 100%,0 100%);}
+.logo-mark{width:25px;height:25px;flex:none;display:inline-block;background:linear-gradient(135deg,var(--primary),var(--success));-webkit-mask:url('/static/icons/spider-face.svg') center/contain no-repeat;mask:url('/static/icons/spider-face.svg') center/contain no-repeat;filter:drop-shadow(0 0 6px rgba(27,169,245,.55));}
+.logo-mark.web{-webkit-mask-image:url('/static/icons/spiderweb.svg');mask-image:url('/static/icons/spiderweb.svg');}
 .workspace{font-size:10px;font-weight:600;color:var(--primary-t);border:1px solid rgba(0,212,255,.35);background:rgba(0,212,255,.07);border-radius:0;padding:2px 8px;margin-left:4px;letter-spacing:.12em;text-transform:uppercase;}
 .tabs{display:flex;gap:2px;height:100%;margin-left:6px;}
 .tab{display:flex;align-items:center;padding:0 12px;font-size:13px;font-weight:500;color:var(--muted);border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;}
@@ -206,7 +207,8 @@ body:has(#login:not([hidden])){overflow:hidden;}
   var(--bg);backdrop-filter:blur(2px);}
 .login[hidden]{display:none;}
 .logincard{width:340px;background:rgba(3,5,8,.94);border:1px solid #1b222d;border-top:2px solid var(--primary);border-radius:0;padding:24px 22px;box-shadow:0 24px 70px rgba(0,0,0,.65),0 0 0 1px rgba(0,212,255,.05);backdrop-filter:blur(16px);}
-.logobig{font-size:26px;font-weight:800;letter-spacing:.01em;background:linear-gradient(100deg,#e5edf8,#5bb8ff 60%,#4fd1a5);-webkit-background-clip:text;background-clip:text;color:transparent;}
+.logobig{display:flex;align-items:center;gap:10px;font-size:26px;font-weight:800;letter-spacing:.01em;background:linear-gradient(100deg,#e5edf8,#5bb8ff 60%,#4fd1a5);-webkit-background-clip:text;background-clip:text;color:transparent;}
+.login-mark{width:30px;height:30px;flex:none;display:inline-block;background:linear-gradient(135deg,var(--primary),var(--success));-webkit-mask:url('/static/icons/spider-face.svg') center/contain no-repeat;mask:url('/static/icons/spider-face.svg') center/contain no-repeat;filter:drop-shadow(0 0 8px rgba(27,169,245,.5));}
 .loginsub{font-size:12px;color:var(--muted);margin:2px 0 18px;}
 .logincard .fldrow{display:flex;flex-direction:column;align-items:stretch;gap:5px;margin-bottom:10px;font-size:11px;color:var(--muted);text-align:left;}
 .logincard .search{width:100%;}
