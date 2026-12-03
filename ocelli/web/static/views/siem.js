@@ -43,6 +43,7 @@ export function renderSiem(state, res, geo) {
   const alerts = (types.find((t) => t.key === 'alert') || {}).count || 0;
   const countries = B(agg.countries); const cmap = {}; countries.forEach((c) => (cmap[c.key] = c.count));
   const countriesDst = B(agg.countries_dst); const cmapDst = {}; countriesDst.forEach((c) => (cmapDst[c.key] = c.count));
+  const hasGeo = countries.length > 0 || countriesDst.length > 0;
   const sources = B(agg.sources);
   const hist = B(agg.over_time);
   const srcCount = V(agg.src_card), hostCount = V(agg.hosts_card);
@@ -74,7 +75,7 @@ export function renderSiem(state, res, geo) {
       ${C.panel('Event types', C.donut(types))}
       ${C.panel('Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, state.groupField || 'data.src_ip') + '<div class="mnote">Click a row to hunt that value.</div>')}
     </div>
-    ${C.panel('Attack origins — world map', C.worldMap(geo, cmap, cmapDst), 'style="margin-bottom:12px"')}
+    ${hasGeo ? C.panel('Attack origins — world map', C.worldMap(geo, cmap, cmapDst), 'style="margin-bottom:12px"') : ''}
     <div class="panel" style="padding:0">
       <div class="pills">${pills}</div>
       <table><thead><tr>
