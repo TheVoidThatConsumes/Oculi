@@ -502,8 +502,11 @@ class _Handler(BaseHTTPRequestHandler):
             if not next_path.startswith("/") or next_path.startswith("//"):
                 next_path = "/"
             flow = self.saml.start(next_path)
+            # SAML HTTP-POST comes from the IdP as a cross-site POST; Lax
+            # cookies are not sent on that request. Use None+Secure on TLS.
+            same_site = "None" if self.tls else "Lax"
             cookie = (f"ocelli_saml={flow['state']}; HttpOnly; "
-                      "SameSite=Lax; Path=/; Max-Age=600")
+                      f"SameSite={same_site}; Path=/; Max-Age=600")
             if self.tls:
                 cookie += "; Secure"
             self._redirect(flow["url"], {"Set-Cookie": cookie})
