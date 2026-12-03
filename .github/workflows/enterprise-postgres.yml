@@ -1,0 +1,52 @@
+name: enterprise-postgres
+
+on:
+  push:
+    paths:
+      - "enterprise/postgres/**"
+      - ".github/workflows/enterprise-postgres.yml"
+  pull_request:
+    paths:
+      - "enterprise/postgres/**"
+      - ".github/workflows/enterprise-postgres.yml"
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ocelli-test
+          POSTGRES_DB: ocelli
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ocelli"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install psql client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Wait for database
+        env:
+          PGPASSWORD: ocelli-test
+        run: |
+          for i in $(seq 1 60); do
+            if psql -h localhost -U postgres -d ocelli -c 'SELECT 1' >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Apply schema
+        env:
+          PGPASSWORD: ocelli-test
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d ocelli -f enterprise/postgres/schema.sql
+      - name: Verify tenant RLS
+        env:
+          PGPASSWORD: ocelli-test
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d ocelli -f enterprise/postgres/verify.sql
