@@ -164,7 +164,8 @@ class SAMLClient:
             raise SAMLError("SAML issuer mismatch")
         if text(assertion, f"{{{NS_SAML}}}Issuer") != self.idp_entity_id:
             raise SAMLError("SAML assertion issuer mismatch")
-        if response.get("InResponseTo") not in (None, request_id):
+        response_in_response_to = response.get("InResponseTo")
+        if response_in_response_to not in (None, request_id):
             raise SAMLError("SAML InResponseTo mismatch")
         if response.get("Destination") not in (None, self.acs_url):
             raise SAMLError("SAML destination mismatch")
@@ -172,13 +173,16 @@ class SAMLClient:
         if conditions is None:
             raise SAMLError("SAML assertion has no conditions")
         not_after = conditions.get("NotOnOrAfter")
-        if not_after:
-            try:
-                if datetime.fromisoformat(
-                        not_after.replace("Z", "+00:00")).timestamp() + 60 < time.time():
-                    raise SAMLError("SAML assertion has expired")
-            except ValueError as exc:
-                raise SAMLError("SAML condition time is invalid") from exc
+        not_before = conditions.get("NotBefore")
+        try:
+            if not_after and datetime.fromisoformat(
+                    not_after.replace("Z", "+00:00")).timestamp() + 60 < time.time():
+                raise SAMLError("SAML assertion has expired")
+            if not_before and datetime.fromisoformat(
+                    not_before.replace("Z", "+00:00")).timestamp() - 60 > time.time():
+                raise SAMLError("SAML assertion is not yet valid")
+        except ValueError as exc:
+            raise SAMLError("SAML condition time is invalid") from exc
         audience = conditions.find(
             f"{{{NS_SAML}}}AudienceRestriction/{{{NS_SAML}}}Audience")
         if audience is None or (audience.text or "").strip() != self.sp_entity_id:
@@ -190,8 +194,11 @@ class SAMLClient:
             raise SAMLError("SAML subject confirmation is missing")
         if confirmation.get("Recipient") not in (None, self.acs_url):
             raise SAMLError("SAML recipient mismatch")
-        if confirmation.get("InResponseTo") not in (None, request_id):
+        confirmation_in_response_to = confirmation.get("InResponseTo")
+        if confirmation_in_response_to not in (None, request_id):
             raise SAMLError("SAML subject InResponseTo mismatch")
+        if response_in_response_to is None and confirmation_in_response_to is None:
+            raise SAMLError("SAML response has no InResponseTo")
         not_after = confirmation.get("NotOnOrAfter")
         if not_after:
             try:
