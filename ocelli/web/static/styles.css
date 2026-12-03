@@ -230,16 +230,17 @@ body:has(#login:not([hidden])){overflow:hidden;}
 .login-name{font-size:22px;font-weight:700;letter-spacing:.24em;text-indent:.24em;color:var(--text);}
 .login-v{width:58px;height:24px;color:var(--primary);opacity:.85;margin-top:-2px;}
 .logincard .fldrow{display:flex;flex-direction:column;align-items:stretch;gap:5px;margin-bottom:11px;font-size:11px;color:var(--muted);text-align:left;}
+.logincard .fldrow[hidden]{display:none;}
 .logincard .search{width:100%;}
 .login-submit{display:block;width:auto;min-width:140px;max-width:170px;margin:5px auto 0;}
 .otp{margin:44px auto 0;max-width:210px;text-align:center;}
-.otp-lock{display:block;width:26px;height:26px;margin:0 auto;padding:0;border:0;background:transparent;color:var(--faint);cursor:pointer;}
+.otp-lock{display:block;width:26px;height:26px;margin:0 auto;padding:0;border:0;background:transparent;color:var(--text);cursor:pointer;}
 .otp-lock svg{width:18px;height:18px;display:block;margin:0 auto;}
-.otp-lock:hover,.otp-lock[aria-expanded="true"]{color:var(--primary-t);}
+.otp-lock[aria-expanded="true"]{display:none;}
 .otp .fldrow{margin:7px 0 0;}
-.otp .search{width:6.8ch;margin:0 auto;text-align:center;font-style:normal;font-size:16px;font-weight:600;letter-spacing:.12em;text-indent:.03em;padding:3px 0;border:0;background:transparent;box-shadow:none;}
+.otp .search{width:8.6ch;margin:0 auto;text-align:center;font-style:normal;font-size:15px;font-weight:500;letter-spacing:.28em;text-indent:.05em;padding:3px 0;border:0;background:transparent;box-shadow:none;}
 .otp .search:focus{outline:0;border:0;box-shadow:none;}
-.otp .search::placeholder{color:var(--primary-t);opacity:1;}
+.otp .search::placeholder{color:#ffffff;opacity:1;}
 .loginerr{color:var(--crit);font-size:12px;min-height:16px;margin-top:10px;text-align:center;}
 #userMenu .umhead{font-size:11px;color:var(--muted);padding:6px 10px;}
 
