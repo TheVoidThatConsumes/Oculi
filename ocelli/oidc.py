@@ -147,9 +147,9 @@ class OIDCClient:
         return doc
 
     # ---- authorization flow ----------------------------------------------
-    def start(self, next_path: str = "/") -> dict:
+    def start(self, next_path: str = "/", state_prefix: str = "") -> dict:
         doc = self.discovery()
-        state = secrets.token_urlsafe(32)
+        state = state_prefix + secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(24)
         verifier = secrets.token_urlsafe(48)
         challenge = _b64encode(hashlib.sha256(verifier.encode()).digest())

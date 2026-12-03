@@ -391,16 +391,20 @@ class _Handler(BaseHTTPRequestHandler):
             cookie += "; Secure"
         return cookie
 
-    def _oidc_retry_or_error(self) -> None:
+    def _oidc_retry_or_error(self, state: str = "") -> None:
         """Recover once from a stale/overwritten flow, then show a clean page."""
-        if self._cookie_map().get(self._OIDC_RETRY_COOKIE):
+        # The state prefix is a cookie-independent loop guard for browsers
+        # that drop the retry cookie between redirects.
+        if (state.startswith("retry-")
+                or self._cookie_map().get(self._OIDC_RETRY_COOKIE)):
             self._oidc_error_page()
             return
         retry = (f"{self._OIDC_RETRY_COOKIE}=1; HttpOnly; SameSite=Lax; "
                  f"Path=/; Max-Age=30")
         if self.tls:
             retry += "; Secure"
-        self._redirect("/auth/oidc/start?next=%2F", {"Set-Cookie": retry})
+        self._redirect("/auth/oidc/start?next=%2F&retry=1",
+                       {"Set-Cookie": retry})
 
     def _oidc_error_page(self) -> None:
         body = """<!doctype html><meta charset=utf-8><title>OCELLI</title>
@@ -649,8 +653,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             next_path = qs.get("next", ["/"])[0]
             if not next_path.startswith("/") or next_path.startswith("//"):
                 next_path = "/"
+            retry = qs.get("retry", [""])[0] == "1"
             try:
-                flow = self.oidc.start(next_path)
+                flow = self.oidc.start(
+                    next_path, state_prefix="retry-" if retry else "")
             except OIDCError:
                 self._json(503, {"error": "OIDC provider unavailable"}); return
             states = [s for s in self._oidc_states() if s != flow["state"]]
@@ -667,14 +673,14 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._audit("login_oidc_state_mismatch", target="oidc",
                             detail={"state_present": bool(state)},
                             actor="anonymous")
-                self._oidc_retry_or_error(); return
+                self._oidc_retry_or_error(state); return
             try:
                 pending = self.oidc.consume(state)
             except OIDCError as exc:
                 self._audit("login_oidc_state_expired", target="oidc",
                             detail={"error": str(exc)[:200]},
                             actor="anonymous")
-                self._oidc_retry_or_error(); return
+                self._oidc_retry_or_error(state); return
             code = qs.get("code", [""])[0]
             if not code:
                 self._audit("login_oidc_failed", target="oidc",

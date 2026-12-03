@@ -186,9 +186,9 @@ def test_http_oidc_start_callback_and_session(tmp_path: Path):
         def public_config(self):
             return {"enabled": True, "name": "Test IdP"}
 
-        def start(self, next_path="/"):
+        def start(self, next_path="/", state_prefix=""):
             FakeOIDC.flows += 1
-            return {"state": f"state-{FakeOIDC.flows}",
+            return {"state": f"{state_prefix}state-{FakeOIDC.flows}",
                     "url": "https://idp.example/auth"}
 
         def consume(self, state):
@@ -262,6 +262,14 @@ def test_http_oidc_start_callback_and_session(tmp_path: Path):
         status, _, body = get(
             "/auth/oidc/callback?state=bad&code=x",
             cookie="ocelli_oidc=bad; ocelli_oidc_retry=1")
+        assert status == 401
+        assert b"Sign in again" in body
+
+        # A retry-prefixed state cannot loop even if the browser drops the
+        # retry cookie between redirects.
+        status, _, body = get(
+            "/auth/oidc/callback?state=retry-bad&code=x",
+            cookie="ocelli_oidc=bad")
         assert status == 401
         assert b"Sign in again" in body
     finally:
