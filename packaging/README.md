@@ -1,0 +1,59 @@
+# Release packaging
+
+Ocelli ships as a Python wheel/sdist and can optionally be frozen into
+single-file binaries with PyInstaller.
+
+## Build artifacts
+
+```bash
+python -m pip install build
+python -m build --outdir dist
+```
+
+Optional native binaries:
+
+```bash
+OCELLI_BUILD_BINARIES=1 ./packaging/build-release.sh
+```
+
+PyInstaller is not a runtime dependency. The build script installs it only
+when binaries are requested.
+
+## Signing
+
+Signing keys are never stored in this repository. Set the relevant
+environment variables and the build script applies the signature after the
+artifact is produced:
+
+| Platform | Variable | Tool |
+|---|---|---|
+| macOS | `APPLE_SIGN_IDENTITY` | `codesign` |
+| Windows | `WINDOWS_CERT_PATH`, `WINDOWS_CERT_PASSWORD` | `signtool` |
+| Linux | `GPG_KEY_ID` | `gpg --detach-sign` |
+
+Examples:
+
+```bash
+APPLE_SIGN_IDENTITY="Developer ID Application: Example (TEAMID)" \
+  OCELLI_BUILD_BINARIES=1 ./packaging/build-release.sh
+```
+
+Windows signing must run in a Windows shell with the Windows SDK `signtool`
+on `PATH`. macOS notarization/stapling is intentionally left to the release
+operator after signing; it requires an Apple notarization credential.
+
+## Services
+
+The repository includes systemd units under `systemd/` and `systemd/user/`.
+Windows and macOS service wrappers are environment-specific; use the native
+service manager (NSSM/Task Scheduler or launchd) and point it at the installed
+`ocelli up`/`ocelli server` command.
+
+## Verification
+
+```bash
+sha256sum -c dist/SHA256SUMS
+```
+
+The release is only as trustworthy as the key used to sign it; publish the
+public key/fingerprint separately from the artifacts.
