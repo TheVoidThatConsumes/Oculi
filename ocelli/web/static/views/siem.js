@@ -60,6 +60,7 @@ export function renderSiem(state, res, geo) {
   const pills = types.map((t) => `<span class="pill${state.eventType === t.key ? ' on' : ''}" data-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
 
   return `
+    ${C.pagehead('Security operations', 'Security overview', 'Live event volume, alert pressure, source geography, and the newest telemetry across the monitored estate.')}
     <div class="kpis">
       ${C.stat('Events', total, { accent: true })}
       ${C.stat('Alerts', alerts, { cls: 'crit' })}

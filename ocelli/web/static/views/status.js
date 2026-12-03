@@ -39,6 +39,7 @@ export function renderStatus(state) {
   const detRows = detections.slice(0, 200).map((d) => `<tr><td class="mono">${C.esc(d.id || '')}</td><td>${C.esc(d.title || '')}</td><td class="dim">${C.esc(d.type || '')}</td><td>${C.esc(d.level || '')}</td><td class="dim">${C.esc((d.tags || []).join(', '))}</td><td class="dim">${d.timeframe ? 'windowed' : 'per-event'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">no detection rules loaded</td></tr>';
 
   return `
+    ${C.pagehead('Operations', 'System health', 'Collector liveness, ingest quality, detection coverage, and the audited operational trail.')}
     <div class="kpis">
       ${C.stat('Events', total, { accent: true })}
       ${C.stat('Alerts', counts.alert || 0, { cls: 'crit' })}

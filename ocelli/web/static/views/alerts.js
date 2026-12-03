@@ -36,6 +36,7 @@ export function renderAlerts(state) {
   }).join('') || '<tr><td colspan="6" class="empty">no alerts</td></tr>';
 
   return `
+    ${C.pagehead('Triage', 'Alerts', 'Detector and Sigma alerts ordered by severity. Select a row to acknowledge, assign, or close it.')}
     <div class="kpis">${C.stat('Alerts', summary.total || 0, { accent: true })}${kpis}</div>
     <div class="grid">
       ${C.panel('Top signatures', top)}

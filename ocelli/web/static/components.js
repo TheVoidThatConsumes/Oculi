@@ -17,6 +17,10 @@ export function panel(title, body, extra = '') {
   return `<div class="panel" ${extra}><h3>${esc(title)}</h3>${body}</div>`;
 }
 
+export function pagehead(eyebrow, title, sub = '', actions = '') {
+  return `<div class="pagehead"><div><div class="eyebrow">${esc(eyebrow)}</div><h1>${esc(title)}</h1>${sub ? `<div class="pagesub">${esc(sub)}</div>` : ''}</div>${actions ? `<div class="pageactions">${actions}</div>` : ''}</div>`;
+}
+
 export function empty(msg) { return `<div class="empty">${esc(msg || '—')}</div>`; }
 
 // buckets: [{key,count}]
