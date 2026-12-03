@@ -329,7 +329,11 @@ Browser-trust prerequisites:
 - **Windows:** per-user trust uses `certutil -user -addstore Root` for
   Chrome/Edge and Firefox enterprise roots. `--shared` uses the LocalMachine
   Root store plus a Firefox policy. The built-in `certutil` is used; no NSS
-  tools are required.
+  tools are required. CI exercises both CurrentUser and LocalMachine trust,
+  including rotation.
+- **macOS login Keychain:** per-user trust requires a one-time interactive
+  Keychain authorization, so headless CI verifies the System Keychain path
+  instead.
 
 
 Repair only — missing/stale trust or a headless install:
