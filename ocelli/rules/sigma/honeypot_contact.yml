@@ -1,0 +1,12 @@
+title: Honeypot interaction
+id: SIGMA-HONEYPOT-CONTACT
+tags: [attack.reconnaissance, attack.t1595]
+level: high
+description: A Wyrm honeypot reported an interaction from a remote peer.
+detection:
+  selection:
+    event_type: alert
+    data.honeypot|exists: true
+  condition: selection
+falsepositives:
+  - Authorized deception testing

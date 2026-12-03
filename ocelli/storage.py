@@ -83,6 +83,7 @@ class Storage:
                 source     TEXT NOT NULL,
                 host       TEXT NOT NULL,
                 ts         TEXT NOT NULL,
+                tenant     TEXT NOT NULL DEFAULT 'default',
                 payload    TEXT NOT NULL
             )
             """
@@ -209,6 +210,20 @@ class Storage:
                     "DEFAULT 'default'")
             except sqlite3.OperationalError:
                 pass  # already present
+        try:
+            self._conn.execute("ALTER TABLE events ADD COLUMN tenant TEXT")
+        except sqlite3.OperationalError:
+            pass  # already present
+        self._conn.execute(
+            "UPDATE events SET tenant=COALESCE("
+            "json_extract(payload,'$.tenant'),'default') "
+            "WHERE tenant IS NULL OR tenant != COALESCE("
+            "json_extract(payload,'$.tenant'),'default')"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_tenant_ts "
+            "ON events(tenant, ts)"
+        )
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS meta (
@@ -347,8 +362,8 @@ class Storage:
         cur = self._conn.execute(
             """
             INSERT OR IGNORE INTO events
-                (event_id, event_type, source, host, ts, payload)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (event_id, event_type, source, host, ts, tenant, payload)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 event_id,
@@ -356,6 +371,7 @@ class Storage:
                 event.get("source", "unknown"),
                 event.get("host", "unknown"),
                 event.get("timestamp", ""),
+                str(event.get("tenant") or "default")[:64],
                 json.dumps(event),
             ),
         )
@@ -517,6 +533,13 @@ class Storage:
                     yield event
             if len(rows) < batch_size:
                 break
+
+    def count_tenant_events(self, tenant: str) -> int:
+        with self._lock:
+            return int(self._conn.execute(
+                "SELECT COUNT(*) FROM events WHERE tenant=?",
+                (str(tenant or "default")[:64],),
+            ).fetchone()[0])
 
     def counts(self, tenant: str | None = None) -> dict[str, int]:
         tenant_sql, tenant_params = self._tenant_clause(tenant)
@@ -1127,6 +1150,17 @@ class Storage:
         ).hexdigest()[:16]
 
     # ---- persistent ingest quality ----
+    def meta_get(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def meta_set(self, key: str, value) -> None:
+        with self._lock:
+            self._meta_set(key, value)
+            self._conn.commit()
+
     def _meta_get(self, key: str) -> str | None:
         row = self._conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return row["value"] if row else None
@@ -1678,8 +1712,7 @@ class Storage:
     def _tenant_clause(tenant: str | None) -> tuple[str, list[Any]]:
         if not tenant:
             return "", []
-        return ("(COALESCE(json_extract(payload,'$.tenant'),'default') = ?)",
-                [tenant])
+        return ("tenant = ?", [tenant])
 
     @staticmethod
     def _case_bucket(ts: str | None, window_seconds: int) -> int:

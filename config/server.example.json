@@ -15,7 +15,7 @@
     "wal": true
   },
   "auth": { "rbac": true, "users_file": "~/.config/ocelli/users.json" },
-  "tenancy": { "enabled": true },
+  "tenancy": { "enabled": true, "max_events_per_tenant": 0, "quotas": {} },
   "rules": { "sigma_dir": "~/.config/ocelli/sigma" },
   "enrichment": { "geoip_db": "~/.config/ocelli/GeoLite2.mmdb" },
   "correlation": { "sagan": false, "sagan_config": "/etc/sagan/sagan.conf" },

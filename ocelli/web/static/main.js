@@ -57,8 +57,10 @@ async function load() {
   }
   if (s().view === 'status') {
     try {
-      const [status, audit] = await Promise.all([api.status(), api.audit(50)]);
-      store.set({ status, audit, error: null });
+      const [status, audit, detections] = await Promise.all([
+        api.status(), api.audit(50), api.detections(),
+      ]);
+      store.set({ status, audit, detections, error: null });
     } catch (e) { store.set({ error: e.message }); }
     return;
   }
@@ -961,7 +963,7 @@ function renderUser() {
   if (!currentUser) { av.textContent = '?'; av.title = 'Sign in'; return; }
   av.textContent = (currentUser.username || '?').slice(0, 1).toUpperCase();
   av.title = currentUser.enforced
-    ? `${currentUser.username} (${currentUser.role}) — click to sign out`
+    ? `${currentUser.username} (${currentUser.role}, tenant ${currentUser.tenant || 'default'}) — click to sign out`
     : 'Local access — authentication disabled';
 }
 
@@ -1033,7 +1035,7 @@ async function boot() {
     umenu.hidden = !umenu.hidden;
     if (umenu.hidden) return;
     if (!currentUser) { showLogin(''); umenu.hidden = true; return; }
-    umenu.innerHTML = `<div class="umhead">${esc(currentUser.username)} · ${esc(currentUser.role)}</div>` +
+    umenu.innerHTML = `<div class="umhead">${esc(currentUser.username)} · ${esc(currentUser.role)} · tenant ${esc(currentUser.tenant || 'default')}</div>` +
       '<button class="btn" data-logout style="margin:4px 10px 8px">Sign out</button>';
     const out = umenu.querySelector('[data-logout]');
     if (out) out.addEventListener('click', async () => { await api.logout(); location.reload(); });

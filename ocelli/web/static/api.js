@@ -233,6 +233,13 @@ export async function me() {
   } catch (_) { return { username: 'local', role: 'admin', enforced: false }; }
 }
 
+export async function detections() {
+  try {
+    const r = await req('/api/detections');
+    return r.ok ? await r.json() : { detections: [] };
+  } catch (_) { return { detections: [] }; }
+}
+
 export async function authConfig() {
   try {
     const r = await req('/api/auth');

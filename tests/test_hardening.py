@@ -232,7 +232,10 @@ def test_bundled_sigma_content_matches_common_events():
     by_id = {r.get("id"): r for r in rules}
     for rule_id in ("SIGMA-SSH-BRUTE-WINDOW", "SIGMA-SSH-ROOT-LOGIN",
                     "SIGMA-AUDIT-USER-ADD", "SIGMA-HTTP-SENSITIVE-PROBE",
-                    "SIGMA-YARA-MATCH", "SIGMA-TLS-NO-SNI"):
+                    "SIGMA-YARA-MATCH", "SIGMA-TLS-NO-SNI",
+                    "SIGMA-FIM-SENSITIVE-CHANGE", "SIGMA-HTTP-SQLI-PROBE",
+                    "SIGMA-DNS-LONG-QUERY", "SIGMA-VPN-AUTH-FAILURE-WINDOW",
+                    "SIGMA-HONEYPOT-CONTACT"):
         assert rule_id in by_id
 
     def ev(event_type, data, second=0):
@@ -261,6 +264,33 @@ def test_bundled_sigma_content_matches_common_events():
     assert not sigma.evaluate(
         by_id["SIGMA-TLS-NO-SNI"],
         ev("tls", {"tls": {"ja4": "t13i090900_f91f431d341e_d4929ced8316"}}))
+
+    assert sigma.evaluate(by_id["SIGMA-FIM-SENSITIVE-CHANGE"],
+                          ev("fim", {"file": {"path": "/etc/passwd"},
+                                     "change": "modified"}))
+    assert not sigma.evaluate(by_id["SIGMA-FIM-SENSITIVE-CHANGE"],
+                              ev("fim", {"file": {"path": "/var/log/app"},
+                                         "change": "modified"}))
+    assert sigma.evaluate(by_id["SIGMA-HTTP-SQLI-PROBE"],
+                          ev("http", {"http": {"url": "/x?id=1%27%20or%201=1"}}))
+    assert not sigma.evaluate(by_id["SIGMA-HTTP-SQLI-PROBE"],
+                              ev("http", {"http": {"url": "/index.html"}}))
+    assert sigma.evaluate(by_id["SIGMA-DNS-LONG-QUERY"],
+                          ev("dns", {"dns": {"query": "a" * 81}}))
+    assert not sigma.evaluate(by_id["SIGMA-DNS-LONG-QUERY"],
+                              ev("dns", {"dns": {"query": "example.com"}}))
+    assert sigma.evaluate(by_id["SIGMA-HONEYPOT-CONTACT"],
+                          ev("alert", {"honeypot": {"port": 22}}))
+
+    vpn = sigma.AggregationEngine()
+    vpn_rule = by_id["SIGMA-VPN-AUTH-FAILURE-WINDOW"]
+    for second in range(3):
+        assert vpn.matches(vpn_rule, ev(
+            "alert", {"vpn": {"event": "auth_failure",
+                              "remote_gateway": "203.0.113.5"}}, second)) is False
+    assert vpn.matches(vpn_rule, ev(
+        "alert", {"vpn": {"event": "auth_failure",
+                          "remote_gateway": "203.0.113.5"}}, 4)) is True
 
     engine = sigma.AggregationEngine()
     window = by_id["SIGMA-SSH-BRUTE-WINDOW"]
@@ -1273,6 +1303,8 @@ def test_replica_pull_once_and_dedupe(tmp_path: Path):
     thread.start()
     try:
         s = Storage(tmp_path / "replica.db")
+        s.meta_set("replica.last_ts", "2026-12-01T00:00:00Z")
+        assert s.meta_get("replica.last_ts") == "2026-12-01T00:00:00Z"
         peer = f"http://127.0.0.1:{server.server_address[1]}"
         result = pull_once(s, peer, "token", allow_http=True)
         assert result["fetched"] == 1 and result["inserted"] == 1

@@ -148,6 +148,8 @@ class _Handler(BaseHTTPRequestHandler):
     request_limiter: TokenBucketLimiter | None = None
     ingest_limiter: TokenBucketLimiter | None = None
     tenancy_enabled: bool = False
+    tenant_max_events: int = 0
+    tenant_quotas: dict = {}
     oidc: OIDCClient | None = None
     saml: SAMLClient | None = None
     last_reject_alert_at: float = 0.0
@@ -391,6 +393,15 @@ class _Handler(BaseHTTPRequestHandler):
             return requested[:64] if requested and requested != "*" else None
         return session.get("tenant", "default")
 
+    def _tenant_quota(self, tenant: str | None) -> int:
+        if not self.tenancy_enabled or not tenant:
+            return 0
+        try:
+            return int(self.tenant_quotas.get(tenant,
+                                              self.tenant_max_events) or 0)
+        except (TypeError, ValueError):
+            return 0
+
     def _case_ok(self, case_id: str) -> bool:
         """Reject cross-tenant case IDs when tenancy is enabled."""
         if not self.tenancy_enabled:
@@ -470,7 +481,9 @@ class _Handler(BaseHTTPRequestHandler):
             if not session:
                 self._json(401, {"error": "unauthorized"})
                 return
-            self._json(200, {"username": session["username"], "role": session["role"],
+            self._json(200, {"username": session["username"],
+                             "role": session["role"],
+                             "tenant": session.get("tenant", "default"),
                              "enforced": True})
             return
 
@@ -707,6 +720,34 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, mitre.aggregate(
                 self.storage.alert_events(tenant=self._tenant_filter()),
                 self.mitre_map))
+        elif path == "/api/detections":
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            items = []
+            for rule in (self.sigma_rules or []):
+                items.append({
+                    "id": rule.get("id") or rule.get("title") or "sigma",
+                    "title": rule.get("title") or "Sigma rule",
+                    "type": "sigma",
+                    "level": str(rule.get("level", "medium")).upper(),
+                    "tags": [str(t) for t in (rule.get("tags") or [])],
+                    "description": str(rule.get("description") or ""),
+                    "timeframe": bool((rule.get("detection") or {}).get("timeframe")),
+                })
+            for rule in (self.correlator.rules or []):
+                items.append({
+                    "id": rule.get("id") or rule.get("title") or "correlation",
+                    "title": rule.get("title") or rule.get("id") or "Correlation rule",
+                    "type": str(rule.get("type") or "match"),
+                    "level": str(rule.get("severity", "MEDIUM")).upper(),
+                    "tags": [],
+                    "description": str(rule.get("description") or ""),
+                    "timeframe": bool(rule.get("threshold") or rule.get("sequence")),
+                })
+            items.sort(key=lambda r: (r["type"], r["title"].lower()))
+            self._json(200, {"detections": items,
+                             "sigma": sum(1 for x in items if x["type"] == "sigma"),
+                             "correlation": sum(1 for x in items if x["type"] != "sigma")})
         elif path == "/api/status":
             self._json(200, self._status())
         elif path == "/api/audit":
@@ -1271,6 +1312,20 @@ class _Handler(BaseHTTPRequestHandler):
                     pass
             valid.append(ev)
 
+        if tenant is not None and not is_admin:
+            quota = self._tenant_quota(tenant)
+            batch_count = sum(
+                1 for ev in valid
+                if str(ev.get("tenant") or "default") == tenant)
+            if quota and (self.storage.count_tenant_events(tenant)
+                          + batch_count > quota):
+                self._json(429, {
+                    "error": "tenant event quota exceeded",
+                    "tenant": tenant,
+                    "limit": quota,
+                }, {"Retry-After": "60"})
+                return
+
         # One transaction for the whole batch: per-event commits force a WAL
         # fsync per event and dominate ingest latency on slow disks.
         rowids = self.storage.insert_many(valid)
@@ -1754,12 +1809,29 @@ def run(config_path: str) -> None:
         case_window = int((cfg.get("cases") or {}).get("window_seconds", 86400))
     except (TypeError, ValueError):
         case_window = 86400
-    tenancy_enabled = bool((cfg.get("tenancy") or {}).get("enabled", True))
+    tenancy_cfg = cfg.get("tenancy") or {}
+    # Single-host deployments stay single-tenant by default. Enabling SSO
+    # implies tenant claims may matter, so tenancy defaults on in that case.
+    tenancy_enabled = bool(tenancy_cfg.get(
+        "enabled", bool(oidc_client or saml_client)))
+    try:
+        tenant_max_events = max(0, int(
+            tenancy_cfg.get("max_events_per_tenant", 0)))
+    except (TypeError, ValueError):
+        tenant_max_events = 0
+    tenant_quotas = {}
+    for name, value in (tenancy_cfg.get("quotas") or {}).items():
+        try:
+            tenant_quotas[str(name)[:64]] = max(0, int(value))
+        except (TypeError, ValueError):
+            continue
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
                              alerting_cfg, alerting_dir, sigma_rules,
                              case_window_seconds=case_window,
                              oidc=oidc_client, saml=saml_client,
                              tenancy_enabled=tenancy_enabled)
+    handler.tenant_max_events = tenant_max_events
+    handler.tenant_quotas = tenant_quotas
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}
     if rate_cfg.get("enabled", True):
         try:

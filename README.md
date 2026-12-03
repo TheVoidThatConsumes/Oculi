@@ -159,7 +159,8 @@ signature-invalid assertions are rejected.
 
 ### Tenancy
 
-`tenancy.enabled` (default on) scopes events, queries, cases, comments,
+`tenancy.enabled` (off for a plain single-host install; on by default when
+OIDC/SAML is configured) scopes events, queries, cases, comments,
 evidence, attachments, saved searches, saved objects, reports, and SLA alerts
 by the authenticated user's tenant. `ocelli user add --tenant NAME` assigns a
 tenant; the default is `default`. Ingest assigns the session tenant and
@@ -167,9 +168,10 @@ rejects events that try to claim another tenant. Admins are cross-tenant and
 can request a specific scope with `?tenant=NAME`.
 
 Existing tenantless events are treated as `default`; non-default case IDs
-include the tenant so they cannot collide with another tenant's cases. This is
-logical tenant isolation in one SQLite instance, not per-tenant encryption or
-resource quotas.
+include the tenant so they cannot collide with another tenant's cases. Set
+`tenancy.max_events_per_tenant` or a per-tenant `tenancy.quotas` map to reject
+further ingest beyond a limit (agents spool and retry). This is logical tenant
+isolation in one SQLite instance, not per-tenant encryption.
 
 The dashboard's canonical origin is `https://localhost:7777`; other loopback
 names redirect to it. The session cookie is Secure and host-only. For
@@ -239,9 +241,10 @@ ocelli rules test --config server.json --limit 20000 --json
   previews the move.
 - **Read-only replica** — `ocelli replica --config server.json --peer
   https://primary:6969 --token … --once` pulls events into a local SQLite
-  node. Use `OCELLI_REPLICA_TOKEN` instead of argv for long-running service
-  use. This is replication, not a multi-writer consensus cluster; failover and
-  write forwarding are not implemented.
+  node and persists its timestamp checkpoint. Use `OCELLI_REPLICA_TOKEN`
+  instead of argv for long-running service use. This is replication, not a
+  multi-writer consensus cluster; cases/comments/audit are not replicated, and
+  failover/write forwarding are not implemented.
 - **Retention** — `storage.retention_days` is enforced every five minutes with
   a WAL checkpoint; case attachments follow the same window.
   `storage.vacuum_interval_days` reclaims deleted pages periodically (`0`

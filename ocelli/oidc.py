@@ -273,7 +273,8 @@ class OIDCClient:
         if isinstance(raw_role, list):
             raw_role = raw_role[0] if raw_role else None
         role = self.role_map.get(str(raw_role), self.default_role)
-        if email.lower() in self.admin_emails:
+        if (email.lower() in self.admin_emails
+                and claims.get("email_verified", True) is not False):
             role = "admin"
         if role not in ROLES:
             role = "viewer"

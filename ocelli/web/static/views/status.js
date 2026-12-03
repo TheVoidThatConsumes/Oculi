@@ -35,6 +35,8 @@ export function renderStatus(state) {
 
   const typeRows = Object.entries(counts).sort((a, b) => b[1] - a[1])
     .map(([k, v]) => `<div class="bar"><span class="nm">${C.esc(k)}</span><span class="tk"><span class="fl" style="width:${Math.round((v / Math.max(1, total)) * 100)}%"></span></span><span class="vl">${v}</span></div>`).join('') || '<div class="empty">no data</div>';
+  const detections = (state.detections && state.detections.detections) || [];
+  const detRows = detections.slice(0, 200).map((d) => `<tr><td class="mono">${C.esc(d.id || '')}</td><td>${C.esc(d.title || '')}</td><td class="dim">${C.esc(d.type || '')}</td><td>${C.esc(d.level || '')}</td><td class="dim">${C.esc((d.tags || []).join(', '))}</td><td class="dim">${d.timeframe ? 'windowed' : 'per-event'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">no detection rules loaded</td></tr>';
 
   return `
     <div class="kpis">
@@ -67,6 +69,10 @@ export function renderStatus(state) {
         <div class="kv"><span>Retention</span><b>${cfg.retention_days || 0} days</b></div>
         <div class="kv"><span>Database</span><b class="mono dim">${C.esc(cfg.database || '')}</b></div>`)}
       ${C.panel('Event mix', typeRows)}
+    </div>
+    <div class="panel"><h3>Detection coverage · ${C.esc(String((state.detections && state.detections.sigma) || 0))} Sigma · ${C.esc(String((state.detections && state.detections.correlation) || 0))} correlation</h3>
+      <table><thead><tr><th>Rule ID</th><th>Title</th><th>Type</th><th>Level</th><th>Tags</th><th>Mode</th></tr></thead><tbody>${detRows}</tbody></table>
+      <div class="mnote">Loaded from the bundled pack plus configured rule directories. Windowed rules keep their state in the server process.</div>
     </div>
     <div class="panel"><h3>Recent ingest rejects</h3>
       ${(ingest.recent_rejects || []).length ? `<table><thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Error</th></tr></thead><tbody>${(ingest.recent_rejects || []).slice().reverse().map((r) => `<tr><td class="dim">${C.esc(ago(r.time))}</td><td>${C.esc(r.event_type || '')}</td><td class="dim">${C.esc(r.source || '')}</td><td class="dim">${C.esc(r.error || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No rejected events since this server started.</div>'}

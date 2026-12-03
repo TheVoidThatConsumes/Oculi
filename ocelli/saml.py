@@ -232,7 +232,9 @@ class SAMLClient:
             raise SAMLError("SAML identity has no usable username")
         raw_role = attrs.get(self.role_attribute)
         role = self.role_map.get(str(raw_role), self.default_role)
-        if email.lower() in self.admin_emails:
+        verified = str(attrs.get("email_verified", "true")).lower()
+        if (email.lower() in self.admin_emails
+                and verified not in ("false", "0", "no")):
             role = "admin"
         if role not in ROLES:
             role = "viewer"

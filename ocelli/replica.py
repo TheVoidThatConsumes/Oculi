@@ -71,11 +71,13 @@ def pull_once(storage: Storage, peer: str, token: str,
 def run(storage: Storage, peer: str, token: str, interval: float = 10,
         limit: int = 1000, cafile: str | None = None,
         allow_http: bool = False, once: bool = False) -> None:
-    since = None
+    since = storage.meta_get("replica.last_ts")
     while True:
         result = pull_once(storage, peer, token, since, limit, cafile,
                            allow_http)
-        since = result["newest"] or since
+        if result["newest"]:
+            since = result["newest"]
+            storage.meta_set("replica.last_ts", since)
         if once:
             return
         time.sleep(max(1.0, float(interval)))

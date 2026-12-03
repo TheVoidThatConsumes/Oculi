@@ -1,0 +1,15 @@
+title: Sensitive account or sudoers file changed
+id: SIGMA-FIM-SENSITIVE-CHANGE
+tags: [attack.persistence, attack.t1098, attack.t1548.003]
+level: high
+description: File-integrity monitoring observed a change to a sensitive account or privilege file.
+detection:
+  path:
+    event_type: fim
+    data.file.path|re: '(^|/)(passwd|shadow|sudoers|sshd_config)$'
+  changed:
+    event_type: fim
+    change: [added, modified]
+  condition: path and changed
+falsepositives:
+  - Approved account or SSH configuration management

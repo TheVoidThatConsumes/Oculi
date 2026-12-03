@@ -1,0 +1,12 @@
+title: Very long DNS query name
+id: SIGMA-DNS-LONG-QUERY
+tags: [attack.command_and_control, attack.t1071.004]
+level: medium
+description: A DNS query name was unusually long, which can indicate tunnelling or encoded exfiltration.
+detection:
+  selection:
+    event_type: dns
+    data.dns.query|re: '^.{80,}$'
+  condition: selection
+falsepositives:
+  - Long but legitimate service-discovery or anti-spam names

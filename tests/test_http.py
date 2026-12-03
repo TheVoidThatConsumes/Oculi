@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from ocelli import mfa
+from ocelli import sigma as sigma_engine
 from ocelli.auth import Auth, RateLimiter
 from ocelli.correlate import Correlator
 from ocelli.server import _build_handler
@@ -63,8 +64,10 @@ def http_server(tmp_path: Path):
     auth.save_users()
 
     storage = Storage(tmp_path / "events.db")
+    bundled = sigma_engine.load_rules(
+        Path(__file__).parent.parent / "ocelli" / "rules" / "sigma")
     handler = _build_handler(storage, auth, Correlator(), None,
-                             ["http://allowed.example"], {}, tmp_path, [])
+                             ["http://allowed.example"], {}, tmp_path, bundled)
     handler.login_limiter = RateLimiter()
     # Treat the test transport as the TLS/API listener so ingest is allowed;
     # the loopback HTTP listener deliberately rejects /ingest.
@@ -232,6 +235,10 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert request(base, "/events")[0] == 401
     viewer = login(base, "viewer")
     assert request(base, "/events", token=viewer)[0] == 200
+    status, body, _ = request(base, "/api/detections", token=viewer)
+    assert status == 200
+    det = json.loads(body)
+    assert det["sigma"] >= 10 and det["detections"]
     # A viewer cannot mutate alert state.
     assert request(base, "/api/alerts/1", "POST", {"status": "ack"}, viewer)[0] == 401
     admin = login(base, "admin")

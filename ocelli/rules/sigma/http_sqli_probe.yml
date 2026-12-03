@@ -1,0 +1,19 @@
+title: HTTP SQL-injection probe
+id: SIGMA-HTTP-SQLI-PROBE
+tags: [attack.initial_access, attack.t1190]
+level: medium
+description: An HTTP request URL carried a common SQL-injection probe pattern.
+detection:
+  union:
+    event_type: http
+    data.http.url|re: '(?i)union(\s|/\*.*?\*/)+select'
+  tautology:
+    event_type: http
+    data.http.url|re: "(?i)(%27|')(\\s|%20)*(or|and)(\\s|%20)+1=1"
+  sleep:
+    event_type: http
+    data.http.url|re: '(?i)(sleep|benchmark|pg_sleep)\\s*\\('
+  condition: union or tautology or sleep
+falsepositives:
+  - Authorized web application testing
+  - Security scanners
