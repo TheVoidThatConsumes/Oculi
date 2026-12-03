@@ -1736,7 +1736,8 @@ def _clone_handler(source, tls_enabled: bool,
     for name in (
         "storage", "auth", "correlator", "geoip_db", "cors",
         "alerting_cfg", "alerting_dir", "sigma_rules", "sigma_agg",
-        "case_window_seconds",
+        "case_window_seconds", "oidc", "saml", "scim",
+        "tenancy_enabled", "tenant_max_events", "tenant_quotas",
         "request_limiter", "ingest_limiter", "health_stale_after", "mitre_map",
         "started_at", "ingest_stats", "recent_rejects", "login_limiter", "hsts",
     ):
