@@ -79,3 +79,15 @@ checks because the IdP is cross-site; the signed token is the control.
 user, runs a real authorization-code browser flow against a test Ocelli
 server, verifies the ID token through Keycloak JWKS, and tests back-channel
 logout. It uses Docker and is not part of the default unit suite.
+
+Validated 2026-12-03 against Keycloak 26.0 with Chromium:
+
+- authorization-code + PKCE login reached `/events` with an analyst session;
+- Keycloak JWKS signature and issuer/audience checks passed;
+- Keycloak-initiated back-channel logout revoked the Ocelli session.
+
+Run it with:
+
+```bash
+python enterprise/keycloak/validate_flow.py --browser --keep
+```

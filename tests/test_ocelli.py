@@ -155,6 +155,7 @@ def test_sigma_alert_carries_mitre_tags():
     ev = _ev("syslog", "2026-11-30T12:00:00Z", {"message": "x"})
     alert = sigma.to_alert(rule, ev)
     assert alert["data"]["alert"]["metadata"]["mitre_technique_id"] == ["T1110"]
+    assert alert["data"]["alert"]["category"] == "credential-access"
     assert "attack.t1110" in alert["data"]["sigma"]["tags"]
 
 

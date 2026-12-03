@@ -60,7 +60,7 @@ services:
       - "127.0.0.1:8008:8008"
       - "127.0.0.1:5433:5432"
     volumes:
-      - patroni1:/data/patroni
+      - patroni1:/data
     depends_on: [etcd1, etcd2, etcd3]
 
   patroni2:
@@ -75,7 +75,7 @@ services:
       - "127.0.0.1:8009:8008"
       - "127.0.0.1:5434:5432"
     volumes:
-      - patroni2:/data/patroni
+      - patroni2:/data
     depends_on: [etcd1, etcd2, etcd3]
 
   haproxy:

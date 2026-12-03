@@ -16,6 +16,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "1. starting etcd + two Patroni nodes + HAProxy"
+"${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
 "${COMPOSE[@]}" up -d --build
 
 echo "2. waiting for the HAProxy primary"
@@ -54,7 +55,7 @@ fi
 echo "   leader=${leader} port=${leader_port}"
 
 echo "3. killing the leader (${leader})"
-docker stop "$leader" >/dev/null
+"${COMPOSE[@]}" stop "$leader" >/dev/null
 
 echo "4. waiting for automatic failover"
 for _ in $(seq 1 90); do
@@ -72,7 +73,7 @@ rows=$("${PSQL[@]}" -d ocelli -tAc "SELECT count(*) FROM events")
 echo "   PASS: new primary accepted writes; both rows present"
 
 echo "5. restarting the old leader and waiting for replica rejoin"
-docker start "$leader" >/dev/null
+"${COMPOSE[@]}" start "$leader" >/dev/null
 rejoined=0
 for _ in $(seq 1 90); do
   if curl -fsS "http://127.0.0.1:${leader_port}/replica" >/dev/null 2>&1; then

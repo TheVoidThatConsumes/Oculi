@@ -624,7 +624,7 @@ def _cmd_tls(args) -> int:
         print(f"public cert backup: {result['backup']}")
         print("local agent pin updated" if getattr(args, "agent_config", None)
               else "update local agent config's tls.ca_sha256 before restart")
-        print("remote agents/Wyrm must receive the new ca.crt and pin; restart "
+        print("remote agents/Wyrmwood must receive the new ca.crt and pin; restart "
               "the server and fully restart browsers")
         return 0
 

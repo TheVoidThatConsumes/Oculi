@@ -11,7 +11,7 @@
 <a class="skip" href="#app">Skip to main content</a>
 
 <header class="top">
-  <div class="logo"><span class="logo-mark" id="logoMark" aria-hidden="true"></span><span id="logoName">Ocelli</span><span class="workspace" id="workspaceName">Local SOC</span></div>
+  <div class="logo"><span class="logo-mark" id="logoMark" aria-hidden="true"></span><span id="logoName">Ocelli</span></div>
   <nav class="tabs" id="tabs">
     <button class="tab" data-view="siem">SIEM</button>
     <button class="tab" data-view="sc">Supply Chain</button>
@@ -76,12 +76,18 @@
 
 <div id="login" class="login" hidden>
   <form id="loginForm" class="logincard">
-    <div class="logobig"><span class="login-mark" aria-hidden="true"></span>Ocelli</div>
-    <div class="loginsub">Sign in to the SIEM</div>
+    <div class="login-brand">
+      <span class="login-mark" aria-hidden="true"></span>
+      <div class="login-name">OCELLI</div>
+      <div class="login-rule" aria-hidden="true"></div>
+    </div>
     <label class="fldrow">Username<input id="loginUser" class="search" autocomplete="username" autofocus></label>
     <label class="fldrow">Password<input id="loginPass" class="search" type="password" autocomplete="current-password"></label>
-    <label class="fldrow">Authenticator code<input id="loginOtp" class="search" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code or recovery code"></label>
-    <button class="btn pri" type="submit" style="width:100%">Sign in</button>
+    <button class="btn pri login-submit" type="submit">Sign in</button>
+    <details class="otp">
+      <summary>Authenticator code</summary>
+      <label class="fldrow"><input id="loginOtp" class="search" inputmode="numeric" autocomplete="one-time-code" placeholder="code or recovery code"></label>
+    </details>
     <div id="loginErr" class="loginerr" role="alert" aria-live="assertive"></div>
   </form>
 </div>

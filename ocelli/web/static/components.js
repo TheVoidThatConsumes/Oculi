@@ -158,8 +158,8 @@ export function worldMap(geo, src, dst) {
     }
     const t = Math.max(n / maxS, m / maxD);
     const source = n > 0;
-    const fill = source ? `rgba(200,255,0,${(0.14 + t * 0.58).toFixed(2)})` : 'rgba(249,144,192,0.14)';
-    const stroke = source ? '#e2ff66' : '#f990c0';
+    const fill = source ? `rgba(229,72,77,${(0.14 + t * 0.58).toFixed(2)})` : 'rgba(249,144,192,0.14)';
+    const stroke = source ? '#ff8a80' : '#f990c0';
     const pivot = source ? 'src_ip' : 'dest_ip';
     countries += `<path class="mapcountry" d="${d}" data-pivot-field="data.geoip.${pivot}.iso" data-pivot-value="${esc(c.iso)}" fill="${fill}" stroke="${stroke}" stroke-width="${(0.7 + t * 0.8).toFixed(1)}"><title>${esc(c.name)} — source ×${n} · destination ×${m} (click to hunt)</title></path>`;
     if (m) countries += `<path d="${d}" fill="url(#destHatch)" stroke="none" pointer-events="none"/>`;
@@ -169,7 +169,7 @@ export function worldMap(geo, src, dst) {
   topSrc.forEach(([iso, n]) => {
     const c = byIso[iso]; if (!c) return;
     const [x, y] = P(c.c[0], c.c[1]);
-    labels += `<g class="maplabel"><path d="M${x.toFixed(1)} ${(y - 4).toFixed(1)}l-4 8h8z" fill="#c8ff00"/><text x="${(x + 7).toFixed(1)}" y="${(y + 1).toFixed(1)}" fill="#e2ff66" font-size="8" font-weight="800">${esc(iso)} ${n}</text></g>`;
+    labels += `<g class="maplabel"><path d="M${x.toFixed(1)} ${(y - 4).toFixed(1)}l-4 8h8z" fill="#e5484d"/><text x="${(x + 7).toFixed(1)}" y="${(y + 1).toFixed(1)}" fill="#ff8a80" font-size="8" font-weight="800">${esc(iso)} ${n}</text></g>`;
   });
   const topDst = Object.entries(dst).sort((a, b) => b[1] - a[1]).slice(0, 6);
   topDst.forEach(([iso, n]) => {

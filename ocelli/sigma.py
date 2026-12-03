@@ -265,6 +265,11 @@ def to_alert(rule: dict, event: dict) -> dict:
         meta["mitre_technique_id"] = tids
     if tactics:
         meta["mitre_tactic"] = tactics
+    category = str(rule.get("category") or "").strip()
+    if not category and tactics:
+        category = tactics[0].replace("_", "-")
+    if not category:
+        category = "network-threat"
     return {
         "event_type": "alert",
         "timestamp": event.get("timestamp"),
@@ -276,7 +281,7 @@ def to_alert(rule: dict, event: dict) -> dict:
             "alert": {
                 "signature_id": sig,
                 "signature": rule.get("title", "Sigma rule"),
-                "category": "network-threat",
+                "category": category,
                 "severity": SEV_NUM.get(sev, 3),
                 "metadata": meta,
             },

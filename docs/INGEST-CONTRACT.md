@@ -60,7 +60,8 @@ older than the configured retention window.
 
 ## Health
 
-`source=wyrm-health`, `event_type=health` is stale after 900 seconds by
+Wyrmwood (formerly Wyrm) emits `source=wyrm-health`, `event_type=health`; it
+is stale after 900 seconds by
 default (`health.stale_after_seconds`). A 60-second heartbeat is aligned. The
 health contract requires `data.status`; extra backlog fields under
 `data.health` are accepted and visible in the API.

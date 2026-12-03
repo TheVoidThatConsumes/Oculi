@@ -102,7 +102,10 @@ Periodic collectors use collection time.
 - Inventory carries OS/system/release/machine/python/hostname.
 - Malware carries `path`, `rules`, `file.path`, and a message.
 
-## Wyrm producers
+## Wyrmwood producers (formerly Wyrm)
+
+Wyrmwood is the edge sensor. The event source values intentionally keep the
+`wyrm-*` prefix for compatibility; nothing on the Ocelli boundary is renamed.
 
 - `wyrm`, `wyrm-ids`: alert with signature/category/severity.
 - `wyrm-vpn`: alert with `data.vpn.event` plus alert metadata.

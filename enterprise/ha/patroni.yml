@@ -25,7 +25,6 @@ bootstrap:
         wal_keep_size: 128MB
   initdb:
     - encoding: UTF8
-      data-checksums: true
   pg_hba:
     - host replication replicator 0.0.0.0/0 scram-sha-256
     - host all all 0.0.0.0/0 scram-sha-256

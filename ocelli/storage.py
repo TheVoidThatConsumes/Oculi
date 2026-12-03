@@ -1592,7 +1592,7 @@ class Storage:
             if isinstance(value, str) and value.strip():
                 out.add((kind, value.strip()[:200]))
 
-        # Producers such as Wyrm put normalized identity fields in the
+        # Producers such as Wyrmwood put normalized identity fields in the
         # envelope's top-level ``entities`` object.  Older events only had
         # them under ``data``; support both so case correlation does not
         # silently miss wireless/VPN/honeypot entities.

@@ -138,6 +138,26 @@ def login(base: str, username: str) -> str:
     return json.loads(body)["token"]
 
 
+def test_suricata_dns_query_is_normalized_for_aggregations(http_server: str):
+    base = http_server
+    token = login(base, "admin")
+    event = {
+        "event_type": "dns", "timestamp": "2026-12-03T00:00:00Z",
+        "source": "suricata", "host": "sensor", "id": "dns-1",
+        "data": {"dns": {"queries": [{"rrname": "example.com",
+                                      "rrtype": "A"}]}},
+    }
+    assert request(base, "/ingest", "POST", event, token)[0] == 200
+    status, body, _ = request(base, "/api/search", "POST", {
+        "q": "", "size": 1,
+        "aggs": [{"name": "dns", "type": "terms",
+                  "field": "data.dns.query", "size": 10}],
+    }, token)
+    assert status == 200
+    buckets = json.loads(body)["aggregations"]["dns"]["buckets"]
+    assert any(b["key"] == "example.com" for b in buckets)
+
+
 def test_tenant_event_quota(quota_server: str):
     base = quota_server
     token = login(base, "alice")

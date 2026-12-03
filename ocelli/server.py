@@ -227,7 +227,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self._cors()
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _redirect(self, location: str, headers: dict | None = None) -> None:
         self.send_response(302)
@@ -249,7 +252,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self._cors()
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _origin_ok(self) -> bool:
         """Reject cross-site state-changing requests from browsers.
@@ -1425,6 +1431,16 @@ class _Handler(BaseHTTPRequestHandler):
 
             # enrichment (offline GeoIP; no-op if unavailable)
             ev = enrich(ev, self.geoip_db)
+            if ev.get("event_type") == "dns":
+                # Suricata stores DNS names under data.dns.queries[]; expose
+                # the first qname as data.dns.query for search/aggregations.
+                dns = (ev.get("data") or {}).get("dns")
+                if isinstance(dns, dict) and not dns.get("query"):
+                    queries = dns.get("queries")
+                    if (isinstance(queries, list) and queries
+                            and isinstance(queries[0], dict)
+                            and queries[0].get("rrname")):
+                        dns["query"] = str(queries[0]["rrname"])[:512]
             if ev.get("event_type") == "alert":
                 # Normalise the display/filter severity once, at ingest, so the
                 # table, KPIs and filters all agree (metadata labels can be

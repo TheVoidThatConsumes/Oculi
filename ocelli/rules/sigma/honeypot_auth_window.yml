@@ -1,0 +1,17 @@
+title: Repeated honeypot authentication attempts from one peer
+id: SIGMA-HONEYPOT-AUTH-WINDOW
+status: experimental
+description: More than three honeypot authentication attempts from one peer in five minutes.
+references:
+  - https://attack.mitre.org/techniques/T1110/
+tags: [attack.credential_access, attack.t1110]
+level: medium
+detection:
+  selection:
+    event_type: alert
+    data.alert.category: honeypot
+    data.honeypot.outcome: auth_attempt
+  timeframe: 5m
+  condition: selection | count() by data.honeypot.peer_ip > 3
+falsepositives:
+  - Internet scanners that retry credentials

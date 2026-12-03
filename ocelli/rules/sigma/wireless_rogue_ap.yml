@@ -1,0 +1,16 @@
+title: Rogue access point observed
+id: SIGMA-WIFI-ROGUE-AP
+status: experimental
+description: Wyrm observed a BSSID that is not in the authorized AP allowlist.
+references:
+  - https://attack.mitre.org/techniques/T1557/
+tags: [attack.initial_access, attack.t1557]
+level: high
+detection:
+  selection:
+    event_type: alert
+    data.alert.category: wireless-ids
+    data.alert.signature|contains: ROGUE_AP
+  condition: selection
+falsepositives:
+  - Authorized temporary AP or lab equipment not yet allowlisted

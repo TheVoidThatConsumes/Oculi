@@ -10,7 +10,8 @@ RUN apt-get update \
 
 ENV PATH=/opt/patroni/bin:$PATH
 COPY patroni.yml /etc/patroni.yml
-RUN mkdir -p /data/patroni && chown postgres:postgres /data/patroni
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod 755 /entrypoint.sh && mkdir -p /data/patroni \
+    && chown postgres:postgres /data/patroni
 
-USER postgres
-ENTRYPOINT ["patroni", "/etc/patroni.yml"]
+ENTRYPOINT ["/entrypoint.sh"]

@@ -135,8 +135,10 @@ async function loadNetwork() {
       { name: 'ports', type: 'terms', field: 'data.dest_port', size: 10 },
       { name: 'dns', type: 'terms', field: 'data.dns.query', size: 10 },
       { name: 'sni', type: 'terms', field: 'data.tls.sni', size: 10 },
+      { name: 'hosts', type: 'terms', field: 'host', size: 12 },
       { name: 'src_card', type: 'cardinality', field: 'data.src_ip' },
       { name: 'dst_card', type: 'cardinality', field: 'data.dest_ip' },
+      { name: 'host_card', type: 'cardinality', field: 'host' },
       { name: 'over_time', type: 'date_histogram', interval: intervalFor(s().range), split: 'event_type' },
     ],
   };
@@ -309,9 +311,7 @@ function render() {
   const logoMark = document.getElementById('logoMark');
   if (logoMark) logoMark.classList.toggle('web', scMode);
   const logoName = document.getElementById('logoName');
-  const workspaceName = document.getElementById('workspaceName');
   if (logoName) logoName.textContent = scMode ? 'Gossamer' : 'Ocelli';
-  if (workspaceName) workspaceName.textContent = scMode ? 'Supply Chain' : 'Local SOC';
   document.title = scMode ? 'Gossamer Web' : 'Ocelli SOC';
   const siemNav = document.getElementById('nav-siem');
   const scNav = document.getElementById('nav-sc');

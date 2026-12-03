@@ -361,7 +361,7 @@ sudo ocelli tls rotate --config server.json --agent-config agent.json \
   --yes --system
 ```
 
-Remote agents (including Wyrm) must receive the new `ca.crt` and pin before
+Remote agents (including Wyrmwood, formerly Wyrm) must receive the new `ca.crt` and pin before
 they can reconnect. Restart Ocelli and fully restart browsers afterwards.
 
 ### TLS model
@@ -506,7 +506,7 @@ Continuous log collectors accept optional noise filters in `agent.json`:
 `journald_max_priority` (0 emerg … 7 debug). Without them, every syslog/journal
 line is shipped. A bad unit that logs bare strings can be excluded by unit name.
 
-The common-field mapping for every collector, including Wyrm producers, is in
+The common-field mapping for every collector, including Wyrmwood producers, is in
 [`docs/NORMALIZATION.md`](docs/NORMALIZATION.md). WiFi IDS capture paths and
 the WPA2/WPA3 coverage limits are covered in
 [`docs/WIFI-IDS.md`](docs/WIFI-IDS.md).

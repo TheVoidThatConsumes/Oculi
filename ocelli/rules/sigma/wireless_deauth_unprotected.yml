@@ -1,0 +1,16 @@
+title: Unprotected wireless deauthentication
+id: SIGMA-WIFI-DEAUTH-UNPROTECTED
+status: experimental
+description: A deauthentication frame was observed outside protected management-frame protection.
+references:
+  - https://attack.mitre.org/techniques/T1498/
+tags: [attack.impact, attack.t1498]
+level: high
+detection:
+  selection:
+    event_type: alert
+    data.alert.category: wireless-ids
+    data.alert.signature|contains: DEAUTH_UNPROTECTED
+  condition: selection
+falsepositives:
+  - Legacy clients or APs that do not support 802.11w

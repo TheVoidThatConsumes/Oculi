@@ -84,7 +84,8 @@ def validate_event_contract(event: dict[str, Any]) -> None:
     if source not in WYRM_SOURCES:
         return
 
-    # Stable id is required for retry/idempotency.  Wyrm already generates one;
+    # Stable id is required for retry/idempotency.  Wyrmwood (formerly Wyrm)
+    # already generates one;
     # making it explicit prevents a producer from accidentally relying on
     # at-least-once duplicates.
     _require_string(event.get("id"), "id")
