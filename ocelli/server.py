@@ -32,6 +32,7 @@ import json
 import os
 import queue
 import ssl
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -60,6 +61,18 @@ from . import sigma as sigma_engine
 WEB_DIR = Path(__file__).parent / "web"   # resolved at runtime from gossamer-suite
 STATIC_DIR = WEB_DIR / "static"
 DASHBOARD = WEB_DIR / "dashboard.html"
+
+
+class _OcelliHTTPServer(ThreadingHTTPServer):
+    """Threaded server that treats client disconnects as normal."""
+
+    def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ssl.SSLError, BrokenPipeError,
+                            ConnectionResetError, ConnectionAbortedError,
+                            TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def resolve_web_dir(cfg: dict | None = None) -> Path:
@@ -2235,7 +2248,7 @@ def run(config_path: str) -> None:
             "force the Web port to HTTPS"
         )
     handler.tls = has_tls
-    server = ThreadingHTTPServer((host, port), handler)
+    server = _OcelliHTTPServer((host, port), handler)
 
     tls_ctx = None
     if has_tls:
@@ -2277,7 +2290,7 @@ def run(config_path: str) -> None:
         http_handler.idp_upstream = (
             str(web_cfg.get("idp_upstream") or "").strip() or None
         )
-        http_server = ThreadingHTTPServer((http_host, http_port), http_handler)
+        http_server = _OcelliHTTPServer((http_host, http_port), http_handler)
         if web_tls:
             http_server.socket = tls_ctx.wrap_socket(
                 http_server.socket, server_side=True
