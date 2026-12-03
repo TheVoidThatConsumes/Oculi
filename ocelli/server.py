@@ -2113,6 +2113,10 @@ def run(config_path: str) -> None:
             f"127.0.0.1:{http_port}", f"[::1]:{http_port}",
             "localhost", "localhost", "127.0.0.1", "[::1]",
         }
+        public_host = str(web_cfg.get("public_host") or "").strip().lower()
+        if public_host:
+            allowed_hosts.add(public_host)
+            allowed_hosts.add(public_host.split(":", 1)[0])
         http_handler = _clone_handler(
             handler, tls_enabled=web_tls, allowed_hosts=allowed_hosts,
             agent_only=False,
