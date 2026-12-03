@@ -1050,6 +1050,9 @@ async function boot() {
       loginForm.insertBefore(sso, err);
     });
   }
+  const otpToggle = document.getElementById('otpToggle');
+  const otpField = document.getElementById('otpField');
+  const otpInput = document.getElementById('loginOtp');
   if (loginForm && authCfg && authCfg.local === false) {
     ['loginUser', 'loginPass', 'loginOtp'].forEach((id) => {
       const el = document.getElementById(id); if (el) el.parentElement.hidden = true;
@@ -1058,9 +1061,6 @@ async function boot() {
     const submit = loginForm.querySelector('button[type="submit"]');
     if (submit) submit.hidden = true;
   }
-  const otpToggle = document.getElementById('otpToggle');
-  const otpField = document.getElementById('otpField');
-  const otpInput = document.getElementById('loginOtp');
   if (otpToggle && otpField) {
     otpToggle.addEventListener('click', () => {
       const show = otpField.hidden;
