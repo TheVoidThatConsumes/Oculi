@@ -636,9 +636,12 @@ def test_cases_are_time_windowed(tmp_path: Path):
 
 
 def test_source_health_uses_source_specific_thresholds(tmp_path: Path):
+    from datetime import datetime, timedelta, timezone
     s = Storage(tmp_path / "e.db")
+    recent = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
     s.insert(_event(event_type="inventory", source="inventory", host="h",
-                    timestamp="2026-12-01T12:00:00Z", data={}))
+                    timestamp=recent, data={}))
     row = s.source_health(stale_after=60)[0]
     assert row["source"] == "inventory"
     # Daily inventory is allowed to be older than the heartbeat threshold.
