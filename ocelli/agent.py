@@ -306,6 +306,29 @@ def _tail_state(state_dir, name: str, path) -> Path | None:
     return Path(state_dir) / f"{name}-{key}.json"
 
 
+def _suricata_sources(value) -> list[tuple[str, str | None]]:
+    """Accept one eve path, a list, or [{path, sensor_id}, ...]."""
+    if isinstance(value, str):
+        return [(value, None)] if value else []
+    if isinstance(value, dict):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    out: list[tuple[str, str | None]] = []
+    for item in value:
+        if isinstance(item, str):
+            path, sid = item, None
+        elif isinstance(item, dict):
+            path, sid = item.get("path"), item.get("sensor_id")
+        else:
+            continue
+        if not path:
+            continue
+        sid = str(sid).strip()[:64] if sid else None
+        out.append((str(path), sid))
+    return out
+
+
 def _build_streams(c: dict, host: str,
                    state_dir: str | Path | None = None) -> list[tuple[str, callable]]:
     """Return [(name, generator-factory)] for continuous collectors.
@@ -316,11 +339,18 @@ def _build_streams(c: dict, host: str,
     offset under ``state_dir`` so an agent restart does not miss log lines.
     """
     streams: list[tuple[str, callable]] = []
-    if c.get("suricata_eve"):
-        path = c["suricata_eve"]
-        cp = _tail_state(state_dir, "suricata", path)
-        streams.append(("suricata", lambda path=path, cp=cp:
-                        collectors.suricata_stream(path, host, cp)))
+    for idx, (path, sid) in enumerate(_suricata_sources(c.get("suricata_eve"))):
+        name = "suricata" if idx == 0 else f"suricata-{idx + 1}"
+        cp = _tail_state(state_dir, name, path)
+
+        def _factory(path=path, sid=sid, cp=cp):
+            def _gen():
+                for ev in collectors.suricata_stream(path, host, cp):
+                    if sid and isinstance(ev, dict):
+                        ev.setdefault("sensor_id", sid)
+                    yield ev
+            return _gen()
+        streams.append((name, _factory))
     if c.get("rsyslog"):
         path = c["rsyslog"]
         include = c.get("rsyslog_include")
