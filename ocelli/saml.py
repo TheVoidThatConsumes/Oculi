@@ -139,6 +139,8 @@ class SAMLClient:
                 root, x509_cert=self.idp_cert, expect_references=1)
         except Exception as exc:
             raise SAMLError("SAML signature verification failed") from exc
+        if isinstance(verified, list):
+            verified = verified[0] if verified else None
         signed = getattr(verified, "signed_xml", None)
         if signed is None:
             raise SAMLError("SAML response was not signed")
