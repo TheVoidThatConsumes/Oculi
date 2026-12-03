@@ -165,9 +165,10 @@ ocelli rules test --config server.json --limit 20000 --json
   carry status, assignee, note, and an ISO due date; comments and structured
   evidence (`link`, `hash`, `path`, `text`) are stored separately. Overdue
   open cases emit a throttled `CASE-SLA` alert, duplicate cases can be merged
-  without losing history, the case flyout shows the host/entity timeline and
-  bounded evidence attachments, and a case can be exported as JSON. All
-  mutations are admin/analyst actions and are audited. Attachments are capped
+  without losing history, the case flyout shows the host/entity timeline,
+  related cases sharing entities, and bounded evidence attachments, and a
+  case can be exported as JSON. All mutations are admin/analyst actions and
+  are audited. Attachments are capped
   at 8 MiB, stored in SQLite so `ocelli backup` includes them, and served only
   as `application/octet-stream` downloads.
 
@@ -341,6 +342,7 @@ fetch only — nothing is downloaded automatically.
 | `GET/POST` | `/api/cases/<id>/attachments` | list or upload bounded evidence files |
 | `GET` | `/api/cases/<id>/attachments/<aid>` | download an attachment as octet-stream |
 | `GET` | `/api/cases/<id>/timeline` | recent host/entity events for the case |
+| `GET` | `/api/cases/<id>/related` | other cases sharing entities (IPs/users/hosts) |
 | `GET` | `/api/cases/<id>/export` | JSON export of case + comments + evidence + attachment metadata |
 | `GET/POST/DELETE` | `/api/searches` | saved searches |
 | `GET` | `/api/status` | counts, source health/staleness, ingest quality |

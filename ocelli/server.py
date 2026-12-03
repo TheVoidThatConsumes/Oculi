@@ -490,6 +490,21 @@ class _Handler(BaseHTTPRequestHandler):
             if timeline is None:
                 self._json(404, {"error": "case host not found"}); return
             self._json(200, timeline)
+        elif path.startswith("/api/cases/") and path.endswith("/related"):
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            case_id = path[len("/api/cases/"):-len("/related")][:64]
+            if not case_id or "/" in case_id:
+                self._json(404, {"error": "not found"}); return
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                limit = int(qs.get("limit", ["50"])[0])
+            except (TypeError, ValueError):
+                self._json(400, {"error": "limit must be an integer"}); return
+            related = self.storage.case_related(case_id, limit=limit)
+            if related is None:
+                self._json(404, {"error": "case host not found"}); return
+            self._json(200, related)
         elif path.startswith("/api/cases/") and "/attachments" in path:
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return

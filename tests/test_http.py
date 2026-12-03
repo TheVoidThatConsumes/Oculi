@@ -274,3 +274,22 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert request(base, "/api/cases/case-2/attachments/1")[0] == 401
     assert request(base, "/api/cases/case-2/attachments", "POST",
                    {"filename": "x", "content_b64": "!!!"}, admin)[0] == 400
+
+    for sig, host in (("Related A", "case-a"), ("Related B", "case-b")):
+        alert = {
+            "event_type": "alert",
+            "timestamp": "2026-12-03T00:00:00Z",
+            "source": "test", "host": host,
+            "data": {"alert": {"signature": sig, "severity": 2},
+                     "src_ip": "10.1.2.3"},
+        }
+        assert request(base, "/ingest", "POST", alert, admin)[0] == 200
+    status, body, _ = request(base, "/api/cases", token=viewer)
+    cases = {c["title"]: c for c in json.loads(body)["cases"]}
+    assert "Related A" in cases and "Related B" in cases
+    status, body, _ = request(
+        base, f"/api/cases/{cases['Related A']['id']}/related", token=viewer)
+    related = json.loads(body)
+    assert status == 200
+    assert any(r["title"] == "Related B" for r in related["related"])
+    assert any(e["value"] == "10.1.2.3" for e in related["entities"])

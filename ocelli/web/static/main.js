@@ -412,6 +412,12 @@ function openAlert(ev) {
   });
 }
 
+async function openCaseById(id) {
+  let target = (s().cases || []).find((c) => c.id === id);
+  if (!target) target = (await api.cases(0)).find((c) => c.id === id);
+  if (target) openCase(target);
+}
+
 function openCase(g) {
   const f = document.getElementById('flyout');
   document.getElementById('flyTitle').textContent = g.title + ' · ' + g.host + ' (' + g.count + ')';
@@ -462,6 +468,7 @@ function openCase(g) {
     <div class="cfrow"><label>File<input type="file" id="caseAttachmentFile" class="sel"></label></div>
     <div class="cfactions"><button class="btn" id="caseAttachmentAdd">Upload attachment</button><span id="caseAttachmentMsg" class="loginerr"></span></div>
     <div class="cfnote"><b>Host timeline</b><div id="caseTimeline">loading…</div></div>
+    <div class="cfnote"><b>Related cases</b><div id="caseRelated">loading…</div></div>
     ${others.length ? `<div class="cfrow"><label>Merge into<select id="caseMergeTarget" class="sel">${mergeOptions}</select></label></div>
     <div class="cfactions"><button class="btn" id="caseMerge">Merge this case</button><span id="caseMergeMsg" class="loginerr"></span></div>` : ''}
   </div>`;
@@ -515,6 +522,44 @@ function openCase(g) {
       row.className = 'dim';
       row.style.whiteSpace = 'pre-wrap';
       row.textContent = `${e.timestamp || ''} [${e.event_type || ''}/${e.source || ''}] ${msg}`;
+      list.appendChild(row);
+    });
+    box.appendChild(list);
+  })();
+  (async () => {
+    const box = document.getElementById('caseRelated');
+    if (!box) return;
+    const data = await api.caseRelated(g.id, 50);
+    box.textContent = '';
+    const entities = ((data && data.entities) || []).slice(0, 8)
+      .map((e) => `${e.type}=${e.value}`).join(', ');
+    if (entities) {
+      const erow = document.createElement('div');
+      erow.className = 'dim';
+      erow.textContent = 'Entities: ' + entities;
+      box.appendChild(erow);
+    }
+    const rows = (data && data.related) || [];
+    if (!rows.length) {
+      const row = document.createElement('div');
+      row.className = 'dim';
+      row.textContent = 'No related cases.';
+      box.appendChild(row);
+      return;
+    }
+    const list = document.createElement('div');
+    rows.forEach((r) => {
+      const row = document.createElement('div');
+      row.className = 'dim';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn';
+      btn.textContent = `${r.title} · ${r.host} (${r.count})`;
+      btn.addEventListener('click', () => openCaseById(r.id));
+      row.appendChild(btn);
+      const shared = (r.shared || [])
+        .map((s) => `${s.type}=${s.value}`).join(', ');
+      if (shared) row.appendChild(document.createTextNode(' shared: ' + shared));
       list.appendChild(row);
     });
     box.appendChild(list);

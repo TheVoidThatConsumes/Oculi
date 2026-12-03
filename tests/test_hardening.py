@@ -1139,6 +1139,34 @@ def test_retention_prunes_case_attachments(tmp_path: Path):
     assert s.case_attachments("case-a") == []
 
 
+def test_case_related_finds_shared_entities(tmp_path: Path):
+    s = Storage(tmp_path / "e.db")
+    ts = "2026-12-01T00:00:00Z"
+    bucket = s._case_bucket(ts, 86400)
+
+    def alert(sig, host, src):
+        s.insert({
+            "event_type": "alert", "timestamp": ts, "source": "test",
+            "host": host,
+            "data": {"alert": {"signature": sig}, "src_ip": src},
+        })
+
+    alert("SSH brute", "host-a", "1.2.3.4")
+    alert("Web probe", "host-b", "1.2.3.4")
+    alert("Unrelated", "host-c", "9.9.9.9")
+    s.set_case_state(s.case_key("SSH brute", "host-a", bucket),
+                     title="SSH brute", host="host-a")
+    result = s.case_related(
+        s.case_key("SSH brute", "host-a", bucket), window_seconds=86400)
+    assert result["host"] == "host-a"
+    assert any(e["type"] == "ip" and e["value"] == "1.2.3.4"
+               for e in result["entities"])
+    related = {(r["title"], r["host"]): r for r in result["related"]}
+    assert ("Web probe", "host-b") in related
+    assert ("Unrelated", "host-c") not in related
+    assert any(e["value"] == "1.2.3.4" for e in related[("Web probe", "host-b")]["shared"])
+
+
 def test_case_timeline_returns_host_events_in_order(tmp_path: Path):
     s = Storage(tmp_path / "e.db")
     s.set_case_state("case-a", title="SSH brute", host="host-a")

@@ -103,6 +103,14 @@ export async function caseAttachmentUpload(id, filename, contentB64, note) {
   } catch (_) { return null; }
 }
 
+export async function caseRelated(id, limit = 50) {
+  try {
+    const r = await req('/api/cases/' + encodeURIComponent(id) +
+      '/related?limit=' + encodeURIComponent(limit));
+    return r.ok ? await r.json() : null;
+  } catch (_) { return null; }
+}
+
 export async function caseTimeline(id, limit = 200) {
   try {
     const r = await req('/api/cases/' + encodeURIComponent(id) +

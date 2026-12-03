@@ -1377,6 +1377,107 @@ class Storage:
             "case": merged,
         }
 
+    @staticmethod
+    def _event_entities(ev: dict) -> set[tuple[str, str]]:
+        data = ev.get("data") or {}
+        out: set[tuple[str, str]] = set()
+        mapping = (
+            ("src_ip", "ip"), ("dest_ip", "ip"), ("src_user", "user"),
+            ("user", "user"), ("mac", "mac"), ("bssid", "mac"),
+            ("session_id", "session"), ("hostname", "hostname"),
+            ("remote_gateway", "ip"), ("peer", "ip"),
+        )
+        for field, kind in mapping:
+            value = data.get(field)
+            if isinstance(value, str) and value.strip():
+                out.add((kind, value.strip()[:200]))
+        vpn = data.get("vpn")
+        if isinstance(vpn, dict):
+            for field, kind in (("remote_gateway", "ip"), ("peer", "ip"),
+                                ("connection", "vpn")):
+                value = vpn.get(field)
+                if isinstance(value, str) and value.strip():
+                    out.add((kind, value.strip()[:200]))
+        host = ev.get("host")
+        if isinstance(host, str) and host.strip():
+            out.add(("host", host.strip()[:200]))
+        return out
+
+    def case_related(self, case_id: str, window_seconds: int = 86400,
+                     limit: int = 50, max_alerts: int = 20_000) -> dict | None:
+        """Find other cases sharing entities with this case (bounded scan)."""
+        case_id = str(case_id or "").strip()[:64]
+        limit = max(1, min(int(limit), 100))
+        window_seconds = max(0, int(window_seconds))
+        state = self.get_case_state(case_id)
+        title = state.get("title")
+        host = state.get("host")
+        if not host:
+            for group in self.cases(limit=500, window_seconds=window_seconds):
+                if group.get("id") == case_id:
+                    title = group.get("title")
+                    host = group.get("host")
+                    break
+        if not host:
+            return None
+
+        grouped: dict[str, dict] = {}
+        for ev in self.alert_events(limit=max_alerts):
+            data = ev.get("data") or {}
+            alert = data.get("alert") or {}
+            sig = alert.get("signature") or "alert"
+            ev_host = ev.get("host") or "?"
+            bucket = self._case_bucket(ev.get("timestamp"), window_seconds)
+            cid = self.case_key(sig, ev_host, bucket)
+            entry = grouped.setdefault(cid, {
+                "id": cid, "title": sig, "host": ev_host, "count": 0,
+                "entities": {},
+            })
+            entry["count"] += 1
+            for entity in self._event_entities(ev):
+                entry["entities"][entity] = entry["entities"].get(entity, 0) + 1
+
+        current = grouped.get(case_id)
+        if current is None:
+            # The case may be older than the bounded scan; retain at least the
+            # persisted host so related same-host cases still surface.
+            entities = {("host", host): 1}
+        else:
+            entities = current["entities"]
+            if not title:
+                title = current["title"]
+            if not host:
+                host = current["host"]
+
+        related = []
+        for cid, entry in grouped.items():
+            if cid == case_id:
+                continue
+            shared = [
+                {"type": kind, "value": value,
+                 "count": min(entities[(kind, value)], entry["entities"][(kind, value)])}
+                for (kind, value) in entities
+                if (kind, value) in entry["entities"]
+            ]
+            if not shared:
+                continue
+            related.append({
+                "id": cid, "title": entry["title"], "host": entry["host"],
+                "count": entry["count"], "shared": shared,
+            })
+        related.sort(key=lambda r: (-len(r["shared"]), -r["count"], r["title"]))
+        return {
+            "case_id": case_id,
+            "title": title or "case",
+            "host": host,
+            "entities": [
+                {"type": kind, "value": value, "count": count}
+                for (kind, value), count in sorted(
+                    entities.items(), key=lambda item: (-item[1], item[0]))
+            ],
+            "related": related[:limit],
+        }
+
     def case_timeline(self, case_id: str, limit: int = 200,
                       window_seconds: int = 86400) -> dict | None:
         """Return recent host events related to a case (an entity timeline).
