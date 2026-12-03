@@ -228,7 +228,6 @@ body:has(#login:not([hidden])){overflow:hidden;}
 .login-brand{display:flex;flex-direction:column;align-items:center;gap:10px;margin:2px 0 20px;}
 .login-mark{width:84px;height:84px;flex:none;display:inline-block;border-radius:50%;overflow:hidden;background:url('/static/icons/spider-face.svg') center/cover no-repeat;filter:drop-shadow(0 0 14px rgba(181,84,79,.30));}
 .login-name{font-size:22px;font-weight:700;letter-spacing:.24em;text-indent:.24em;color:var(--text);}
-.login-v{width:58px;height:24px;color:var(--primary);opacity:.85;margin-top:-2px;}
 .logincard .fldrow{display:flex;flex-direction:column;align-items:stretch;gap:5px;margin-bottom:11px;font-size:11px;color:var(--muted);text-align:left;}
 .logincard .fldrow[hidden]{display:none;}
 .logincard .search{width:100%;}
