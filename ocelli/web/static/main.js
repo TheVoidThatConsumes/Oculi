@@ -468,6 +468,7 @@ function openCase(g) {
     <div class="cfrow"><label>File<input type="file" id="caseAttachmentFile" class="sel"></label></div>
     <div class="cfactions"><button class="btn" id="caseAttachmentAdd">Upload attachment</button><span id="caseAttachmentMsg" class="loginerr"></span></div>
     <div class="cfnote"><b>Host timeline</b><div id="caseTimeline">loading…</div></div>
+    <div class="cfnote"><b>Entity graph</b><div id="caseGraph"></div></div>
     <div class="cfnote"><b>Related cases</b><div id="caseRelated">loading…</div></div>
     ${others.length ? `<div class="cfrow"><label>Merge into<select id="caseMergeTarget" class="sel">${mergeOptions}</select></label></div>
     <div class="cfactions"><button class="btn" id="caseMerge">Merge this case</button><span id="caseMergeMsg" class="loginerr"></span></div>` : ''}
@@ -526,10 +527,91 @@ function openCase(g) {
     });
     box.appendChild(list);
   })();
+  const renderCaseGraph = (data) => {
+    const box = document.getElementById('caseGraph');
+    if (!box) return;
+    box.textContent = '';
+    const entities = ((data && data.entities) || []).slice(0, 8);
+    const related = ((data && data.related) || []).slice(0, 8);
+    if (!entities.length && !related.length) return;
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 640 340');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Case entity graph');
+    const cx = 320, cy = 170;
+    const add = (tag, attrs, text) => {
+      const el = document.createElementNS(NS, tag);
+      Object.entries(attrs || {}).forEach(([k, v]) => el.setAttribute(k, v));
+      if (text !== undefined) el.textContent = text;
+      svg.appendChild(el);
+      return el;
+    };
+    const nodes = [];
+    const epos = {};
+    entities.forEach((e, i) => {
+      const angle = (Math.PI * 2 * i) / Math.max(1, entities.length) - Math.PI / 2;
+      const x = cx + Math.cos(angle) * 105;
+      const y = cy + Math.sin(angle) * 85;
+      epos[`${e.type}=${e.value}`] = { x, y };
+      nodes.push({ x, y, label: `${e.type}=${e.value}`, kind: 'entity' });
+    });
+    related.forEach((r, i) => {
+      const angle = (Math.PI * 2 * i) / Math.max(1, related.length) - Math.PI / 2;
+      const x = cx + Math.cos(angle) * 190;
+      const y = cy + Math.sin(angle) * 130;
+      nodes.push({ x, y, label: r.title, kind: 'related', id: r.id });
+      (r.shared || []).forEach((s) => {
+        const p = epos[`${s.type}=${s.value}`];
+        if (p) add('line', {
+          x1: x, y1: y, x2: p.x, y2: p.y,
+          stroke: '#3b4658', 'stroke-width': 1,
+        });
+      });
+    });
+    add('circle', { cx, cy, r: 26, fill: '#36a2ef', opacity: 0.9 });
+    add('text', {
+      x: cx, y: cy + 44, 'text-anchor': 'middle', fill: '#dfe5ef',
+      'font-size': 11, 'font-weight': 600,
+    }, (data && data.title) || 'case');
+    nodes.forEach((n) => {
+      add('line', {
+        x1: cx, y1: cy, x2: n.x, y2: n.y,
+        stroke: n.kind === 'related' ? '#54b399' : '#2b313d',
+        'stroke-width': 1,
+      });
+      const g = add('g', { tabindex: 0, role: n.kind === 'related' ? 'button' : 'img' });
+      const circle = document.createElementNS(NS, 'circle');
+      circle.setAttribute('cx', n.x);
+      circle.setAttribute('cy', n.y);
+      circle.setAttribute('r', n.kind === 'related' ? 18 : 12);
+      circle.setAttribute('fill', n.kind === 'related' ? '#233b34' : '#232833');
+      circle.setAttribute('stroke', n.kind === 'related' ? '#54b399' : '#3b4658');
+      g.appendChild(circle);
+      const label = document.createElementNS(NS, 'text');
+      label.setAttribute('x', n.x);
+      label.setAttribute('y', n.y + 30);
+      label.setAttribute('text-anchor', 'middle');
+      label.setAttribute('fill', '#98a2b3');
+      label.setAttribute('font-size', '9');
+      label.textContent = n.label.length > 28 ? n.label.slice(0, 27) + '…' : n.label;
+      g.appendChild(label);
+      if (n.kind === 'related') {
+        g.style.cursor = 'pointer';
+        g.addEventListener('click', () => openCaseById(n.id));
+        g.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCaseById(n.id); }
+        });
+      }
+      svg.appendChild(g);
+    });
+    box.appendChild(svg);
+  };
   (async () => {
     const box = document.getElementById('caseRelated');
     if (!box) return;
     const data = await api.caseRelated(g.id, 50);
+    renderCaseGraph(data);
     box.textContent = '';
     const entities = ((data && data.entities) || []).slice(0, 8)
       .map((e) => `${e.type}=${e.value}`).join(', ');
@@ -901,7 +983,24 @@ async function boot() {
     }
   } catch (_) { /* keep the optimistic default */ }
   if (!currentUser) showLogin('');
+  const authCfg = await api.authConfig();
   const loginForm = document.getElementById('loginForm');
+  if (loginForm && authCfg && authCfg.oidc && authCfg.oidc.enabled) {
+    const sso = document.createElement('a');
+    sso.className = 'btn pri';
+    sso.style.cssText = 'display:block;text-align:center;margin:8px 0;text-decoration:none';
+    sso.textContent = 'Sign in with ' + (authCfg.oidc.name || 'SSO');
+    sso.href = '/auth/oidc/start?next=' + encodeURIComponent('/');
+    const err = document.getElementById('loginErr');
+    loginForm.insertBefore(sso, err);
+  }
+  if (loginForm && authCfg && authCfg.local === false) {
+    ['loginUser', 'loginPass', 'loginOtp'].forEach((id) => {
+      const el = document.getElementById(id); if (el) el.parentElement.hidden = true;
+    });
+    const submit = loginForm.querySelector('button[type="submit"]');
+    if (submit) submit.hidden = true;
+  }
   if (loginForm) loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const err = document.getElementById('loginErr');

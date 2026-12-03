@@ -233,6 +233,13 @@ export async function me() {
   } catch (_) { return { username: 'local', role: 'admin', enforced: false }; }
 }
 
+export async function authConfig() {
+  try {
+    const r = await req('/api/auth');
+    return r.ok ? await r.json() : { oidc: { enabled: false }, local: true };
+  } catch (_) { return { oidc: { enabled: false }, local: true }; }
+}
+
 export async function login(username, password, otp) {
   try {
     const r = await req('/auth/login', {

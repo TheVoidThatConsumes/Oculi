@@ -74,9 +74,11 @@ def token_matches(stored: str, token: str) -> bool:
 
 class Auth:
     def __init__(self, users_file: str | Path | None = None,
-                 require_auth: bool = False, session_ttl: int = 86400):
+                 require_auth: bool = False, session_ttl: int = 86400,
+                 allow_external: bool = False):
         self.users_file = Path(users_file) if users_file else None
         self.require_auth = require_auth
+        self.allow_external = bool(allow_external)
         self.session_ttl = int(session_ttl)
         self._users: dict[str, dict[str, Any]] = {}
         self._sessions: dict[str, dict[str, Any]] = {}
@@ -153,6 +155,7 @@ class Auth:
                 str(u["username"]): (
                     u.get("hash"), u.get("salt"), u.get("iterations"),
                     u.get("role", "viewer"),
+                    u.get("tenant", "default"),
                     bool(u.get("disabled")),
                     bool((u.get("mfa") or {}).get("enabled")),
                 )
@@ -181,7 +184,7 @@ class Auth:
         """Return a fatal startup reason, or None when auth is usable."""
         if self.load_error:
             return self.load_error
-        if self.enforced and not self.has_users:
+        if self.enforced and not self.has_users and not self.allow_external:
             return (
                 "authentication is enforced but no users exist; "
                 f"run `ocelli user add --username admin --role admin` "
@@ -246,10 +249,31 @@ class Auth:
         self._sessions[token] = {
             "username": username,
             "role": u.get("role", "viewer"),
+            "tenant": u.get("tenant", "default"),
             "created": time.time(),
             "mfa": bool(record.get("enabled")),
         }
         return "ok", token
+
+    def external_login(self, username: str, role: str = "viewer",
+                       tenant: str = "default") -> str:
+        """Create an in-memory session for an externally authenticated user.
+
+        OIDC/SAML users are not written to users.json; the identity provider
+        owns their credentials and lifecycle.
+        """
+        if role not in ROLES:
+            role = "viewer"
+        token = secrets.token_urlsafe(32)
+        self._sessions[token] = {
+            "username": str(username)[:200],
+            "role": role,
+            "tenant": str(tenant or "default")[:64],
+            "created": time.time(),
+            "mfa": False,
+            "external": True,
+        }
+        return token
 
     def enable_mfa(self, username: str) -> tuple[str, str, list[str]]:
         """Enable TOTP for a user and return secret, URI and recovery codes."""
@@ -325,6 +349,7 @@ class Auth:
                 return {
                     "username": u["username"],
                     "role": u.get("role", "viewer"),
+                    "tenant": u.get("tenant", "default"),
                     "created": 0.0,
                     "persistent": True,
                 }
@@ -401,19 +426,22 @@ class Auth:
     def list_users(self) -> list[dict[str, Any]]:
         return [
             {"username": u["username"], "role": u.get("role", "viewer"),
+             "tenant": u.get("tenant", "default"),
              "tokens": len(u.get("tokens") or []),
              "mfa": bool((u.get("mfa") or {}).get("enabled")),
              "disabled": bool(u.get("disabled"))}
             for u in self._users.values()
         ]
 
-    def add_user(self, username: str, password: str, role: str = "viewer") -> None:
+    def add_user(self, username: str, password: str, role: str = "viewer",
+                 tenant: str = "default") -> None:
         if role not in ROLES:
             raise ValueError(f"role must be one of {ROLES}")
         digest, salt = hash_password(password)
         self._users[username] = {
             "username": username, "hash": digest, "salt": salt,
             "iterations": _PBKDF2_ITERS, "role": role,
+            "tenant": str(tenant or "default")[:64],
         }
 
     def save_users(self) -> None:

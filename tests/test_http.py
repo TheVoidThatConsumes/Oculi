@@ -22,6 +22,32 @@ TEST_RECOVERY = "AAAAA-BBBBB"
 
 
 @pytest.fixture()
+def tenant_server(tmp_path: Path):
+    from ocelli.server import _build_handler
+    users = tmp_path / "users.json"
+    auth = Auth(users, require_auth=True)
+    auth.add_user("admin", "pw", role="admin")
+    auth.add_user("alice", "pw", role="analyst", tenant="tenant-a")
+    auth.add_user("bob", "pw", role="analyst", tenant="tenant-b")
+    auth.save_users()
+    storage = Storage(tmp_path / "events.db")
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [], tenancy_enabled=True)
+    handler.tls = True
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        yield base
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
+
+
+@pytest.fixture()
 def http_server(tmp_path: Path):
     users = tmp_path / "users.json"
     auth = Auth(users)
@@ -83,6 +109,65 @@ def login(base: str, username: str) -> str:
     assert "Secure" in cookie
     assert "Domain=" not in cookie
     return json.loads(body)["token"]
+
+
+def test_tenant_isolation_ingest_query_and_cases(tenant_server: str):
+    base = tenant_server
+    alice = login(base, "alice")
+    bob = login(base, "bob")
+    admin = login(base, "admin")
+
+    def event(host, etype="flow", **data):
+        return {"event_type": etype, "timestamp": "2026-12-03T00:00:00Z",
+                "source": "test", "host": host, "data": data}
+
+    assert request(base, "/ingest", "POST", event("host-a"), alice)[0] == 200
+    assert request(base, "/ingest", "POST", event("host-b"), bob)[0] == 200
+    assert request(base, "/events", token=alice)[0] == 200
+    a_events = json.loads(request(base, "/events", token=alice)[1])["events"]
+    b_events = json.loads(request(base, "/events", token=bob)[1])["events"]
+    all_events = json.loads(request(base, "/events", token=admin)[1])["events"]
+    assert [e["host"] for e in a_events] == ["host-a"]
+    assert [e["host"] for e in b_events] == ["host-b"]
+    assert {e["host"] for e in all_events} == {"host-a", "host-b"}
+
+    mismatch = request(base, "/ingest", "POST",
+                       {**event("host-a"), "tenant": "tenant-b"}, alice)
+    assert mismatch[0] == 200
+    assert json.loads(mismatch[1])["accepted"] == 0
+
+    for token, host in ((alice, "host-a"), (bob, "host-b")):
+        alert = event(host, etype="alert",
+                      alert={"signature": "Tenant alert", "severity": 2})
+        assert request(base, "/ingest", "POST", alert, token)[0] == 200
+    a_cases = [c for c in json.loads(request(
+        base, "/api/cases?window_seconds=0", token=alice)[1])["cases"]
+        if c["title"] == "Tenant alert"]
+    b_cases = [c for c in json.loads(request(
+        base, "/api/cases?window_seconds=0", token=bob)[1])["cases"]
+        if c["title"] == "Tenant alert"]
+    assert len(a_cases) == 1 and a_cases[0]["host"] == "host-a"
+    assert len(b_cases) == 1 and b_cases[0]["host"] == "host-b"
+    case_id = a_cases[0]["id"]
+    assert request(base, f"/api/cases/{case_id}", token=alice)[0] == 200
+    assert request(base, f"/api/cases/{case_id}", token=bob)[0] == 404
+    admin_a = json.loads(request(
+        base, "/api/cases?window_seconds=0&tenant=tenant-a", token=admin)[1])
+    assert {c["host"] for c in admin_a["cases"]} == {"host-a"}
+
+    assert request(base, "/api/searches", "POST",
+                   {"name": "alice hunt", "query": "host:host-a"},
+                   alice)[0] == 200
+    assert json.loads(request(base, "/api/searches", token=alice)[1])["searches"]
+    assert json.loads(request(base, "/api/searches", token=bob)[1])["searches"] == []
+
+    status, body, _ = request(base, "/api/objects", "POST",
+                              {"type": "dashboard", "name": "a",
+                               "payload": {"q": "x"}}, alice)
+    assert status == 200
+    oid = json.loads(body)["id"]
+    assert request(base, f"/api/objects/{oid}", token=alice)[0] == 200
+    assert request(base, f"/api/objects/{oid}", token=bob)[0] == 404
 
 
 def test_http_mfa_challenge_replay_and_recovery(http_server: str):

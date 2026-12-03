@@ -170,9 +170,11 @@ def _cmd_user(args) -> int:
         if not password:
             print("a password is required", file=sys.stderr)
             return 2
-        auth.add_user(args.username, password, args.role)
+        auth.add_user(args.username, password, args.role,
+                      getattr(args, "tenant", "default"))
         auth.save_users()
-        audit("user_add", args.username, {"role": args.role})
+        audit("user_add", args.username,
+              {"role": args.role, "tenant": getattr(args, "tenant", "default")})
         print(f"user {args.username!r} ({args.role}) added to {users_file}")
         return 0
 
@@ -259,7 +261,8 @@ def _cmd_user(args) -> int:
             print(f"no users in {users_file}")
             return 0
         for u in users:
-            print(f"{u['username']}\t{u['role']}\t{u['tokens']} token(s)"
+            print(f"{u['username']}\t{u['role']}\t{u['tenant']}"
+                  f"\t{u['tokens']} token(s)"
                   f"\tmfa={'yes' if u['mfa'] else 'no'}"
                   f"\t{'disabled' if u['disabled'] else 'active'}")
         return 0
@@ -1079,6 +1082,8 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--password", default=None)
             p.add_argument("--role", choices=["admin", "analyst", "viewer", "agent"],
                            default="viewer")
+            p.add_argument("--tenant", default="default",
+                           help="tenant identifier (default: default)")
         if action == "passwd":
             p.add_argument("--password", default=None)
             p.add_argument("--revoke-tokens", action="store_true",

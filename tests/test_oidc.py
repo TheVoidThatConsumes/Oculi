@@ -1,0 +1,195 @@
+"""OIDC unit tests using a locally generated RSA key (no network)."""
+from __future__ import annotations
+
+import base64
+import json
+import time
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from ocelli.auth import Auth
+from ocelli.correlate import Correlator
+from ocelli.oidc import OIDCClient, OIDCError
+from ocelli.server import _build_handler
+from ocelli.storage import Storage
+
+
+def _b64(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+
+def _int_b64(value: int) -> str:
+    return _b64(value.to_bytes((value.bit_length() + 7) // 8, "big"))
+
+
+def _client(public_jwk: dict, token: str | None = None) -> OIDCClient:
+    client = OIDCClient({
+        "issuer": "https://idp.example",
+        "client_id": "ocelli",
+        "redirect_uri": "https://ocelli.example/auth/oidc/callback",
+        "authorization_endpoint": "https://idp.example/authorize",
+        "token_endpoint": "https://idp.example/token",
+        "jwks_uri": "https://idp.example/jwks",
+        "default_role": "viewer",
+        "admin_emails": ["admin@example.com"],
+    })
+
+    def fake(url, data=None):
+        if url.endswith("/jwks"):
+            return {"keys": [public_jwk]}
+        if url.endswith("/token"):
+            return {"id_token": token}
+        raise AssertionError(url)
+
+    client._fetch_json = fake  # type: ignore[method-assign]
+    return client
+
+
+def _signed(key, claims: dict, kid: str = "k1") -> str:
+    header = {"alg": "RS256", "kid": kid, "typ": "JWT"}
+    signing = (_b64(json.dumps(header, separators=(",", ":")).encode())
+               + "." + _b64(json.dumps(claims, separators=(",", ":")).encode()))
+    signature = key.sign(signing.encode(), padding.PKCS1v15(), hashes.SHA256())
+    return signing + "." + _b64(signature)
+
+
+def test_oidc_start_consume_and_identity():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nums = key.public_key().public_numbers()
+    jwk = {"kty": "RSA", "kid": "k1", "alg": "RS256",
+           "n": _int_b64(nums.n), "e": _int_b64(nums.e)}
+    client = _client(jwk)
+    flow = client.start("/cases")
+    assert flow["url"].startswith("https://idp.example/authorize?")
+    assert "code_challenge_method=S256" in flow["url"]
+    pending = client.consume(flow["state"])
+    assert pending["next"] == "/cases"
+    with pytest.raises(OIDCError):
+        client.consume(flow["state"])
+
+    now = time.time()
+    claims = {
+        "iss": "https://idp.example", "aud": "ocelli",
+        "exp": now + 300, "iat": now, "nonce": "nonce-1",
+        "preferred_username": "alice", "email": "admin@example.com",
+        "role": "analyst", "tenant": "tenant-a",
+    }
+    token = _signed(key, claims)
+    verified = client.verify_id_token(token, "nonce-1")
+    identity = client.identity(verified)
+    assert identity == {"username": "alice", "role": "admin",
+                        "tenant": "tenant-a", "email": "admin@example.com"}
+
+
+def test_oidc_exchange_and_reject_bad_nonce():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nums = key.public_key().public_numbers()
+    jwk = {"kty": "RSA", "kid": "k1",
+           "n": _int_b64(nums.n), "e": _int_b64(nums.e)}
+    now = time.time()
+    claims = {
+        "iss": "https://idp.example", "aud": ["ocelli"],
+        "exp": now + 300, "nonce": "good-nonce",
+        "sub": "subject-1", "preferred_username": "bob",
+    }
+    token = _signed(key, claims)
+    client = _client(jwk, token)
+    assert client.exchange("code", "verifier", "good-nonce")["sub"] == "subject-1"
+    with pytest.raises(OIDCError):
+        client.verify_id_token(token, "wrong-nonce")
+    bad = _signed(key, {**claims, "aud": "someone-else"})
+    with pytest.raises(OIDCError):
+        client.verify_id_token(bad, "good-nonce")
+
+
+def test_http_oidc_start_callback_and_session(tmp_path: Path):
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    class FakeOIDC:
+        cfg = {"disable_local": False}
+
+        def public_config(self):
+            return {"enabled": True, "name": "Test IdP"}
+
+        def start(self, next_path="/"):
+            return {"state": "state-1", "url": "https://idp.example/auth"}
+
+        def consume(self, state):
+            if state != "state-1":
+                raise OIDCError("bad state")
+            return {"verifier": "v", "nonce": "n", "next": "/"}
+
+        def exchange(self, code, verifier, nonce):
+            return {"email": "alice@example.com"}
+
+        def identity(self, claims):
+            return {"username": "alice", "role": "viewer",
+                    "tenant": "default", "email": claims["email"]}
+
+    auth = Auth(tmp_path / "users.json", require_auth=True,
+                allow_external=True)
+    storage = Storage(tmp_path / "events.db")
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [], oidc=FakeOIDC())
+    handler.tls = False
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect)
+
+    def get(path, cookie=None):
+        req = urllib.request.Request(base + path)
+        if cookie:
+            req.add_header("Cookie", cookie)
+        try:
+            with opener.open(req, timeout=5) as resp:
+                return resp.status, dict(resp.headers), resp.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, dict(exc.headers), exc.read()
+
+    try:
+        status, headers, _ = get("/auth/oidc/start")
+        assert status == 302 and headers["Location"] == "https://idp.example/auth"
+        assert "ocelli_oidc=state-1" in headers.get("Set-Cookie", "")
+
+        status, headers, body = get(
+            "/auth/oidc/callback?state=state-1&code=abc",
+            cookie="ocelli_oidc=state-1")
+        assert status == 302
+        cookie = headers.get("Set-Cookie", "")
+        assert "ocelli_session=" in cookie
+        token = cookie.split("ocelli_session=", 1)[1].split(";", 1)[0]
+        assert auth.session(token)["username"] == "alice"
+
+        status, _, _ = get("/events", cookie=f"ocelli_session={token}")
+        assert status == 200
+        assert get("/auth/oidc/callback?state=bad&code=x",
+                   cookie="ocelli_oidc=bad")[0] == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
+
+
+def test_external_session_carries_tenant(tmp_path: Path):
+    auth = Auth(tmp_path / "users.json", require_auth=True,
+                allow_external=True)
+    token = auth.external_login("alice", "analyst", "tenant-a")
+    session = auth.session(token)
+    assert session["tenant"] == "tenant-a"
+    assert session["external"] is True
+    assert auth.authorized(token, "read")
+    assert not auth.authorized(token, "user_manage")

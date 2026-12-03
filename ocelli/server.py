@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hmac
 import json
 import os
 import queue
@@ -44,6 +45,7 @@ from .schema import validate_event, ValidationError
 from .contracts import validate_event_contract
 from .storage import Storage, MAX_ATTACHMENT_BYTES
 from .auth import Auth, RateLimiter, TokenBucketLimiter
+from .oidc import OIDCClient, OIDCError
 from .correlate import Correlator
 from .enrich import enrich
 from .alerting import emit as emit_alert
@@ -144,6 +146,8 @@ class _Handler(BaseHTTPRequestHandler):
     login_limiter: RateLimiter | None = None
     request_limiter: TokenBucketLimiter | None = None
     ingest_limiter: TokenBucketLimiter | None = None
+    tenancy_enabled: bool = False
+    oidc: OIDCClient | None = None
     last_reject_alert_at: float = 0.0
     _ingest_lock = threading.Lock()
 
@@ -215,6 +219,15 @@ class _Handler(BaseHTTPRequestHandler):
         self._cors()
         self.end_headers()
         self.wfile.write(body)
+
+    def _redirect(self, location: str, headers: dict | None = None) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self._security_headers()
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self._cors()
+        self.end_headers()
 
     def _bytes(self, code: int, body: bytes, content_type: str,
                headers: dict | None = None) -> None:
@@ -356,9 +369,41 @@ class _Handler(BaseHTTPRequestHandler):
     def _ok(self, action: str) -> bool:
         return self.auth.authorized(self._token(), action)
 
+    def _session(self) -> dict:
+        return self.auth.session(self._token()) or {}
+
     def _actor(self) -> str:
-        session = self.auth.session(self._token())
+        session = self._session()
         return session.get("username", "local") if session else "local"
+
+    def _tenant_filter(self) -> str | None:
+        """Return the tenant filter for this request; None means all."""
+        if not self.tenancy_enabled:
+            return None
+        session = self._session()
+        if not session:
+            return "default"
+        if session.get("role") == "admin":
+            qs = parse_qs(urlparse(self.path).query)
+            requested = qs.get("tenant", [""])[0]
+            return requested[:64] if requested and requested != "*" else None
+        return session.get("tenant", "default")
+
+    def _case_ok(self, case_id: str) -> bool:
+        """Reject cross-tenant case IDs when tenancy is enabled."""
+        if not self.tenancy_enabled:
+            return True
+        tenant = self._tenant_filter()
+        if tenant is None:
+            return True
+        state = self.storage.get_case_state(case_id)
+        if state.get("tenant"):
+            return state["tenant"] == tenant
+        for window in (0, self.case_window_seconds):
+            if any(g.get("id") == case_id for g in self.storage.cases(
+                    limit=500, window_seconds=window, tenant=tenant)):
+                return True
+        return False
 
     def _audit(self, action: str, target: str | None = None, detail=None,
                actor: str | None = None) -> None:
@@ -431,12 +476,74 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"tabs": self._tabs()})
             return
 
+        if path == "/api/auth":
+            self._json(200, {
+                "local": not bool(self.oidc and
+                                  self.oidc.cfg.get("disable_local")),
+                "oidc": self.oidc.public_config() if self.oidc else
+                        {"enabled": False},
+            })
+        elif path == "/auth/oidc/start":
+            if not self.oidc:
+                self._json(404, {"error": "OIDC is not configured"}); return
+            qs = parse_qs(urlparse(self.path).query)
+            next_path = qs.get("next", ["/"])[0]
+            if not next_path.startswith("/") or next_path.startswith("//"):
+                next_path = "/"
+            try:
+                flow = self.oidc.start(next_path)
+            except OIDCError:
+                self._json(503, {"error": "OIDC provider unavailable"}); return
+            cookie = f"ocelli_oidc={flow['state']}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600"
+            if self.tls:
+                cookie += "; Secure"
+            self._redirect(flow["url"], {"Set-Cookie": cookie})
+        elif path == "/auth/oidc/callback":
+            if not self.oidc:
+                self._json(404, {"error": "OIDC is not configured"}); return
+            qs = parse_qs(urlparse(self.path).query)
+            state = qs.get("state", [""])[0]
+            cookie_state = ""
+            for part in self.headers.get("Cookie", "").split(";"):
+                name, _, value = part.strip().partition("=")
+                if name == "ocelli_oidc":
+                    cookie_state = value
+            if not state or not hmac.compare_digest(cookie_state, state):
+                self._json(401, {"error": "OIDC state mismatch"}); return
+            try:
+                pending = self.oidc.consume(state)
+                code = qs.get("code", [""])[0]
+                if not code:
+                    raise OIDCError("provider returned no authorization code")
+                claims = self.oidc.exchange(
+                    code, pending["verifier"], pending["nonce"])
+                identity = self.oidc.identity(claims)
+            except OIDCError as exc:
+                self._audit("login_oidc_failed", target="oidc",
+                            detail={"error": str(exc)[:200]},
+                            actor="anonymous")
+                self._json(401, {"error": "OIDC login failed"}); return
+            token = self.auth.external_login(
+                identity["username"], identity["role"], identity["tenant"])
+            session = self.auth.session(token) or {}
+            max_age = self.auth.session_ttl if self.auth.session_ttl > 0 else 86400
+            cookie = (f"ocelli_session={token}; HttpOnly; SameSite=Strict; "
+                      f"Path=/; Max-Age={max_age}")
+            if self.tls:
+                cookie += "; Secure"
+            self._audit("login_oidc", target=identity["username"],
+                        detail={"ip": self.client_address[0]
+                                if self.client_address else "?"},
+                        actor=identity["username"])
+            self._redirect(pending["next"], {"Set-Cookie": cookie})
+
         if not self._ok("read"):
             self._json(401, {"error": "unauthorized"})
             return
 
         if path == "/counts":
-            self._json(200, {"counts": self.storage.counts()})
+            self._json(200, {"counts": self.storage.counts(
+                tenant=self._tenant_filter())})
         elif path == "/events":
             qs = parse_qs(urlparse(self.path).query)
             try:
@@ -457,12 +564,14 @@ class _Handler(BaseHTTPRequestHandler):
                 until=qs.get("until", [None])[0],
                 q=q,
                 limit=limit,
+                tenant=self._tenant_filter(),
             )
             self._json(200, {"events": events})
         elif path == "/stream":
             self._sse()
         elif path == "/api/searches":
-            self._json(200, {"searches": self.storage.list_saved_searches()})
+            self._json(200, {"searches": self.storage.list_saved_searches(
+                tenant=self._tenant_filter())})
         elif path == "/api/report":
             self._serve_report()
         elif path == "/api/cases":
@@ -474,19 +583,22 @@ class _Handler(BaseHTTPRequestHandler):
             # 0 groups across all retained alerts; cap at 30 days.
             window = max(0, min(window, 30 * 86400))
             self._json(200, {"window_seconds": window,
-                             "cases": self.storage.cases(window_seconds=window)})
+                             "cases": self.storage.cases(
+                                 window_seconds=window,
+                                 tenant=self._tenant_filter())})
         elif path.startswith("/api/cases/") and path.endswith("/timeline"):
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):-len("/timeline")][:64]
-            if not case_id or "/" in case_id:
+            if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
             qs = parse_qs(urlparse(self.path).query)
             try:
                 limit = int(qs.get("limit", ["200"])[0])
             except (TypeError, ValueError):
                 self._json(400, {"error": "limit must be an integer"}); return
-            timeline = self.storage.case_timeline(case_id, limit=limit)
+            timeline = self.storage.case_timeline(
+                case_id, limit=limit, tenant=self._tenant_filter())
             if timeline is None:
                 self._json(404, {"error": "case host not found"}); return
             self._json(200, timeline)
@@ -494,14 +606,15 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):-len("/related")][:64]
-            if not case_id or "/" in case_id:
+            if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
             qs = parse_qs(urlparse(self.path).query)
             try:
                 limit = int(qs.get("limit", ["50"])[0])
             except (TypeError, ValueError):
                 self._json(400, {"error": "limit must be an integer"}); return
-            related = self.storage.case_related(case_id, limit=limit)
+            related = self.storage.case_related(
+                case_id, limit=limit, tenant=self._tenant_filter())
             if related is None:
                 self._json(404, {"error": "case host not found"}); return
             self._json(200, related)
@@ -511,13 +624,15 @@ class _Handler(BaseHTTPRequestHandler):
             rest = path[len("/api/cases/"):]
             if rest.endswith("/attachments"):
                 case_id = rest[:-len("/attachments")][:64]
-                if not case_id or "/" in case_id:
+                if not case_id or "/" in case_id or not self._case_ok(case_id):
                     self._json(404, {"error": "not found"}); return
                 self._json(200, {"attachments":
                                  self.storage.case_attachments(case_id)})
             elif "/attachments/" in rest:
                 case_id, raw_id = rest.split("/attachments/", 1)
                 case_id = case_id[:64]
+                if not self._case_ok(case_id):
+                    self._json(404, {"error": "not found"}); return
                 try:
                     attachment_id = int(raw_id)
                 except ValueError:
@@ -540,7 +655,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):-len("/export")][:64]
-            if not case_id or "/" in case_id:
+            if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
             self._json(200, {
                 "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -553,7 +668,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):][:64]
-            if not case_id or "/" in case_id:
+            if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
             self._json(200, {
                 "case": self.storage.get_case_state(case_id),
@@ -562,7 +677,9 @@ class _Handler(BaseHTTPRequestHandler):
                 "attachments": self.storage.case_attachments(case_id),
             })
         elif path == "/api/mitre":
-            self._json(200, mitre.aggregate(self.storage.alert_events(), self.mitre_map))
+            self._json(200, mitre.aggregate(
+                self.storage.alert_events(tenant=self._tenant_filter()),
+                self.mitre_map))
         elif path == "/api/status":
             self._json(200, self._status())
         elif path == "/api/audit":
@@ -575,9 +692,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "limit must be an integer"}); return
             self._json(200, {"audit": self.storage.list_audit(limit)})
         elif path == "/api/alerts":
-            self._json(200, self.storage.alert_summary())
+            self._json(200, self.storage.alert_summary(
+                tenant=self._tenant_filter()))
         elif path == "/api/reports":
-            self._json(200, {"reports": self.storage.list_reports()})
+            self._json(200, {"reports": self.storage.list_reports(
+                tenant=self._tenant_filter())})
         elif path == "/api/reports/diff":
             qs = parse_qs(urlparse(self.path).query)
             try:
@@ -585,7 +704,8 @@ class _Handler(BaseHTTPRequestHandler):
                 target = int(qs.get("target", ["0"])[0])
             except ValueError:
                 self._json(400, {"error": "bad ids"}); return
-            diff = self.storage.report_diff(base, target)
+            diff = self.storage.report_diff(
+                base, target, tenant=self._tenant_filter())
             if diff is None:
                 self._json(404, {"error": "report not found"})
             else:
@@ -595,7 +715,7 @@ class _Handler(BaseHTTPRequestHandler):
                 rid = int(path.rsplit("/", 1)[1])
             except ValueError:
                 self._json(400, {"error": "bad id"}); return
-            rep = self.storage.get_report(rid)
+            rep = self.storage.get_report(rid, tenant=self._tenant_filter())
             if rep is None:
                 self._json(404, {"error": "not found"})
             else:
@@ -604,13 +724,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"fields": self.storage.discover_fields()})
         elif path == "/api/objects":
             qs = parse_qs(urlparse(self.path).query)
-            self._json(200, {"objects": self.storage.list_objects(qs.get("type", [None])[0])})
+            self._json(200, {"objects": self.storage.list_objects(
+                qs.get("type", [None])[0], tenant=self._tenant_filter())})
         elif path.startswith("/api/objects/"):
             try:
                 oid = int(path.rsplit("/", 1)[1])
             except ValueError:
                 self._json(400, {"error": "bad id"}); return
-            obj = self.storage.get_object(oid)
+            obj = self.storage.get_object(oid, tenant=self._tenant_filter())
             if obj is None:
                 self._json(404, {"error": "not found"})
             else:
@@ -664,6 +785,7 @@ class _Handler(BaseHTTPRequestHandler):
                     sort=body.get("sort", "ts"), order=body.get("order", "desc"),
                     aggs=body.get("aggs"), interval=body.get("interval", 60),
                     filters=body.get("filters"),
+                    tenant=self._tenant_filter(),
                 )
             except (TypeError, ValueError) as exc:
                 self._json(400, {"error": str(exc)})
@@ -693,7 +815,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok("alert_ack"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):-len("/attachments")][:64]
-            if not case_id or "/" in case_id:
+            if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
             length = int(self.headers.get("Content-Length", "0"))
             try:
@@ -727,6 +849,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok("alert_ack"):
                 self._json(401, {"error": "unauthorized"}); return
             target = path[len("/api/cases/"):-len("/merge")][:64]
+            if not target or "/" in target or not self._case_ok(target):
+                self._json(404, {"error": "not found"}); return
             length = int(self.headers.get("Content-Length", "0"))
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
@@ -734,9 +858,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "invalid JSON"}); return
             if not isinstance(body, dict):
                 self._json(400, {"error": "invalid JSON"}); return
+            source_id = str(body.get("source", ""))[:64]
+            if not self._case_ok(source_id):
+                self._json(404, {"error": "not found"}); return
             try:
-                merged = self.storage.merge_cases(
-                    target, str(body.get("source", "")))
+                merged = self.storage.merge_cases(target, source_id)
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("case_merge", target=target,
@@ -750,7 +876,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok("alert_ack"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):-len("/evidence")][:64]
-            if not case_id or "/" in case_id:
+            if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
             length = int(self.headers.get("Content-Length", "0"))
             try:
@@ -773,7 +899,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok("alert_ack"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):-len("/comments")][:64]
-            if not case_id or "/" in case_id:
+            if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
             length = int(self.headers.get("Content-Length", "0"))
             try:
@@ -794,6 +920,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok("alert_ack"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path.rsplit("/", 1)[1][:64]
+            if not self._case_ok(case_id):
+                self._json(404, {"error": "not found"}); return
             length = int(self.headers.get("Content-Length", "0"))
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
@@ -803,7 +931,7 @@ class _Handler(BaseHTTPRequestHandler):
                 state = self.storage.set_case_state(
                     case_id, body.get("status"), body.get("assignee"),
                     body.get("note"), body.get("due"), body.get("title"),
-                    body.get("host"))
+                    body.get("host"), self._tenant_filter())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("case_state", target=case_id, detail=state)
@@ -841,7 +969,9 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(report, dict):
                 self._json(400, {"error": "report object required"}); return
             report = sbom.normalize(report)
-            rid = self.storage.save_report(report, body.get("name") if isinstance(body, dict) else None)
+            rid = self.storage.save_report(
+                report, body.get("name") if isinstance(body, dict) else None,
+                tenant=self._tenant_filter() or "default")
             self._audit("report_save", target=str(rid), detail={"name": body.get("name")})
             self._json(200, {"id": rid}); return
 
@@ -853,7 +983,10 @@ class _Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length) or b"{}")
             except json.JSONDecodeError:
                 self._json(400, {"error": "invalid JSON"}); return
-            oid = self.storage.save_object(body.get("type", "dashboard"), body.get("name", "untitled"), body.get("payload", {}))
+            oid = self.storage.save_object(
+                body.get("type", "dashboard"), body.get("name", "untitled"),
+                body.get("payload", {}),
+                tenant=self._tenant_filter() or "default")
             self._audit("object_save", target=str(oid),
                         detail={"type": body.get("type"), "name": body.get("name")})
             self._json(200, {"id": oid})
@@ -871,7 +1004,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             name = body.get("name", "untitled")
             query = body.get("query", "")
-            sid = self.storage.save_search(name, query)
+            sid = self.storage.save_search(
+                name, query, tenant=self._tenant_filter() or "default")
             self._audit("search_save", target=str(sid), detail={"name": name})
             self._json(200, {"id": sid})
             return
@@ -894,7 +1028,9 @@ class _Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length) or b"{}")
             except json.JSONDecodeError:
                 self._json(400, {"error": "invalid JSON"}); return
-            updated = self.storage.update_object(oid, body.get("payload"), body.get("name"))
+            updated = self.storage.update_object(
+                oid, body.get("payload"), body.get("name"),
+                tenant=self._tenant_filter())
             self._audit("object_update", target=str(oid), detail={"updated": updated})
             self._json(200, {"updated": updated})
             return
@@ -911,7 +1047,8 @@ class _Handler(BaseHTTPRequestHandler):
                 oid = int(path.rsplit("/", 1)[1])
             except ValueError:
                 self._json(400, {"error": "bad id"}); return
-            removed = self.storage.delete_object(oid)
+            removed = self.storage.delete_object(
+                oid, tenant=self._tenant_filter())
             self._audit("object_delete", target=str(oid), detail={"removed": removed})
             self._json(200, {"removed": removed})
             return
@@ -922,7 +1059,8 @@ class _Handler(BaseHTTPRequestHandler):
                 rid = int(path.rsplit("/", 1)[1])
             except ValueError:
                 self._json(400, {"error": "bad id"}); return
-            removed = self.storage.delete_report(rid)
+            removed = self.storage.delete_report(
+                rid, tenant=self._tenant_filter())
             self._audit("report_delete", target=str(rid), detail={"removed": removed})
             self._json(200, {"removed": removed}); return
         if path.startswith("/api/searches/"):
@@ -934,7 +1072,8 @@ class _Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self._json(400, {"error": "bad id"})
                 return
-            removed = self.storage.delete_saved_search(sid)
+            removed = self.storage.delete_saved_search(
+                sid, tenant=self._tenant_filter())
             self._audit("search_delete", target=str(sid), detail={"removed": removed})
             self._json(200, {"removed": removed})
             return
@@ -942,6 +1081,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     # ---- handlers ----
     def _login(self) -> None:
+        if self.oidc and self.oidc.cfg.get("disable_local"):
+            self._json(403, {"error": "local login is disabled; use SSO"})
+            return
         length = int(self.headers.get("Content-Length", "0"))
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -1002,11 +1144,30 @@ class _Handler(BaseHTTPRequestHandler):
         events = payload if isinstance(payload, list) else [payload]
         accepted, rejected, generated, duplicates = 0, [], 0, 0
         reject_records = []
+        session = self._session()
+        tenant = (session.get("tenant", "default")
+                  if self.tenancy_enabled else None)
+        is_admin = session.get("role") == "admin"
 
         valid = []
         for ev in events:
             if isinstance(ev, dict):
                 ev["timestamp"] = _normalize_ts(ev.get("timestamp"))
+                if tenant is not None and not is_admin:
+                    event_tenant = str(ev.get("tenant") or tenant)[:64]
+                    if event_tenant != tenant:
+                        rejected.append({"error": "tenant mismatch"})
+                        reject_records.append({
+                            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            "error": "tenant mismatch",
+                            "event_type": ev.get("event_type"),
+                            "source": ev.get("source"),
+                            "host": ev.get("host"),
+                        })
+                        continue
+                    ev["tenant"] = tenant
+                elif self.tenancy_enabled and is_admin:
+                    ev["tenant"] = str(ev.get("tenant") or "default")[:64]
             try:
                 validate_event_contract(ev)
             except (ValidationError, TypeError) as exc:
@@ -1046,6 +1207,8 @@ class _Handler(BaseHTTPRequestHandler):
             # correlation -> generated alerts
             for alert in self.correlator.evaluate(ev):
                 try:
+                    if ev.get("tenant"):
+                        alert["tenant"] = ev["tenant"]
                     validate_event(alert)
                     if self.storage.insert(alert):
                         generated += 1
@@ -1058,6 +1221,8 @@ class _Handler(BaseHTTPRequestHandler):
                 try:
                     if self.sigma_agg.matches(rule, ev):
                         sa = sigma_engine.to_alert(rule, ev)
+                        if ev.get("tenant"):
+                            sa["tenant"] = ev["tenant"]
                         validate_event(sa)
                         if self.storage.insert(sa):
                             generated += 1
@@ -1078,6 +1243,7 @@ class _Handler(BaseHTTPRequestHandler):
                     dq = {
                         "event_type": "alert", "timestamp": ts,
                         "source": "ocelli-ingest", "host": (last or {}).get("host") or "ocelli",
+                        "tenant": tenant or "default",
                         "data": {
                             "alert": {
                                 "signature_id": 990001,
@@ -1114,7 +1280,7 @@ class _Handler(BaseHTTPRequestHandler):
             "version": __version__,
             "status": "ok",
             "uptime_seconds": int(time.time() - self.started_at) if self.started_at else 0,
-            "counts": self.storage.counts(),
+            "counts": self.storage.counts(tenant=self._tenant_filter()),
             "sources": self.storage.source_health(
                 stale_after=self.health_stale_after
             ),
@@ -1160,8 +1326,11 @@ class _Handler(BaseHTTPRequestHandler):
             {"name": "src_card", "type": "cardinality", "field": "data.src_ip"},
             {"name": "host_card", "type": "cardinality", "field": "host"},
         ]
-        res = self.storage.search(q=q, event_type=et, since=since, until=until, size=1, aggs=aggs)
-        cases = self.storage.cases(window_seconds=self.case_window_seconds)
+        res = self.storage.search(q=q, event_type=et, since=since, until=until,
+                                  size=1, aggs=aggs,
+                                  tenant=self._tenant_filter())
+        cases = self.storage.cases(window_seconds=self.case_window_seconds,
+                                   tenant=self._tenant_filter())
         sevcount = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
         for c in cases:
             sevcount[c["severity"]] = sevcount.get(c["severity"], 0) + 1
@@ -1234,6 +1403,7 @@ th{{color:#6b7280;font-weight:600;}}
         self._html(200, html.encode())
 
     def _sse(self) -> None:
+        tenant = self._tenant_filter()
         q = self.storage.subscribe()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -1247,6 +1417,8 @@ th{{color:#6b7280;font-weight:600;}}
                 except queue.Empty:
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
+                    continue
+                if tenant and str(ev.get("tenant") or "default") != tenant:
                     continue
                 self.wfile.write(f"event: ocelli\ndata: {json.dumps(ev)}\n\n".encode())
                 self.wfile.flush()
@@ -1301,7 +1473,9 @@ def _clone_handler(source, tls_enabled: bool,
 def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    geoip_db: str | None, cors: list[str] | None,
                    alerting_cfg: dict | None = None, alerting_dir=None,
-                   sigma_rules=None, case_window_seconds: int = 86400):
+                   sigma_rules=None, case_window_seconds: int = 86400,
+                   oidc: OIDCClient | None = None,
+                   tenancy_enabled: bool = False):
     class Handler(_Handler):
         pass
     Handler.storage = storage
@@ -1314,6 +1488,8 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.sigma_rules = sigma_rules or []
     Handler.sigma_agg = sigma_engine.AggregationEngine()
     Handler.case_window_seconds = max(0, min(int(case_window_seconds), 30 * 86400))
+    Handler.oidc = oidc
+    Handler.tenancy_enabled = bool(tenancy_enabled)
     return Handler
 
 
@@ -1338,6 +1514,7 @@ def _case_sla_loop(storage: Storage, alerting_cfg: dict | None,
                     "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "source": "ocelli-case",
                     "host": case.get("host") or "ocelli",
+                    "tenant": case.get("tenant") or "default",
                     "id": rid,
                     "data": {
                         "alert": {
@@ -1403,10 +1580,20 @@ def run(config_path: str) -> None:
         session_ttl = int(auth_cfg.get("session_ttl", 86400))
     except (TypeError, ValueError):
         session_ttl = 86400
+    oidc_client = None
+    oidc_cfg = auth_cfg.get("oidc") or {}
+    if oidc_cfg.get("enabled"):
+        try:
+            oidc_client = OIDCClient(oidc_cfg)
+        except OIDCError as exc:
+            raise SystemExit(f"ocelli: invalid OIDC configuration: {exc}")
     auth = Auth(
         users_file=auth_cfg.get("users_file"),
-        require_auth=bool(auth_cfg.get("rbac", False) or auth_cfg.get("require_auth", False)),
+        require_auth=bool(auth_cfg.get("rbac", False)
+                          or auth_cfg.get("require_auth", False)
+                          or oidc_client),
         session_ttl=session_ttl,
+        allow_external=bool(oidc_client),
     )
     if auth.startup_error:
         raise SystemExit(f"ocelli: refusing to start with unsafe auth state: {auth.startup_error}")
@@ -1482,9 +1669,12 @@ def run(config_path: str) -> None:
         case_window = int((cfg.get("cases") or {}).get("window_seconds", 86400))
     except (TypeError, ValueError):
         case_window = 86400
+    tenancy_enabled = bool((cfg.get("tenancy") or {}).get("enabled", True))
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
                              alerting_cfg, alerting_dir, sigma_rules,
-                             case_window_seconds=case_window)
+                             case_window_seconds=case_window,
+                             oidc=oidc_client,
+                             tenancy_enabled=tenancy_enabled)
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}
     if rate_cfg.get("enabled", True):
         try:

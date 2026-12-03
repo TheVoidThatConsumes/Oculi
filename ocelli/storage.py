@@ -114,6 +114,7 @@ class Storage:
                 type       TEXT NOT NULL,
                 name       TEXT NOT NULL,
                 payload    TEXT NOT NULL,
+                tenant     TEXT NOT NULL DEFAULT 'default',
                 created    TEXT NOT NULL DEFAULT (datetime('now')),
                 updated    TEXT NOT NULL DEFAULT (datetime('now'))
             )
@@ -125,6 +126,7 @@ class Storage:
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 name       TEXT NOT NULL,
                 query      TEXT NOT NULL,
+                tenant     TEXT NOT NULL DEFAULT 'default',
                 created    TEXT NOT NULL DEFAULT (datetime('now'))
             )
             """
@@ -139,6 +141,7 @@ class Storage:
                 due      TEXT,
                 title    TEXT,
                 host     TEXT,
+                tenant   TEXT,
                 updated  TEXT NOT NULL DEFAULT (datetime('now'))
             )
             """
@@ -194,9 +197,16 @@ class Storage:
             "CREATE INDEX IF NOT EXISTS idx_case_attachments_case "
             "ON case_attachments(case_id, id)"
         )
-        for column in ("due", "title", "host"):
+        for column in ("due", "title", "host", "tenant"):
             try:
                 self._conn.execute(f"ALTER TABLE case_state ADD COLUMN {column} TEXT")
+            except sqlite3.OperationalError:
+                pass  # already present
+        for table in ("saved_objects", "saved_searches", "reports"):
+            try:
+                self._conn.execute(
+                    f"ALTER TABLE {table} ADD COLUMN tenant TEXT NOT NULL "
+                    "DEFAULT 'default'")
             except sqlite3.OperationalError:
                 pass  # already present
         self._conn.execute(
@@ -257,6 +267,7 @@ class Storage:
                 info     INTEGER NOT NULL DEFAULT 0,
                 dependencies INTEGER NOT NULL DEFAULT 0,
                 payload  TEXT NOT NULL,
+                tenant   TEXT NOT NULL DEFAULT 'default',
                 created  TEXT NOT NULL DEFAULT (datetime('now'))
             )
             """
@@ -328,6 +339,11 @@ class Storage:
     def _insert_one(self, event: dict[str, Any]) -> int:
         event_id = event.get("id")
         event_id = str(event_id) if event_id not in (None, "") else None
+        tenant = str(event.get("tenant") or "default")
+        if event_id and tenant != "default":
+            # Stable IDs are tenant-scoped so one tenant cannot suppress
+            # another tenant's event by guessing/reusing an ID.
+            event_id = f"{tenant}:{event_id}"
         cur = self._conn.execute(
             """
             INSERT OR IGNORE INTO events
@@ -403,9 +419,14 @@ class Storage:
         since: str | None = None,
         until: str | None = None,
         q: str | None = None,
+        tenant: str | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
+        tenant_sql, tenant_params = self._tenant_clause(tenant)
+        if tenant_sql:
+            clauses.append(tenant_sql)
+            params.extend(tenant_params)
         if event_type:
             clauses.append("event_type = ?")
             params.append(event_type)
@@ -454,7 +475,8 @@ class Storage:
 
     def iter_events_filtered(self, since: str | None = None,
                              until: str | None = None,
-                             batch_size: int = 1000) -> Iterator[dict]:
+                             batch_size: int = 1000,
+                             tenant: str | None = None) -> Iterator[dict]:
         """Yield events oldest-first in bounded batches for export.
 
         The lock is held only while each batch is read, so a large export does
@@ -465,6 +487,10 @@ class Storage:
         while True:
             clauses = ["id > ?"]
             params: list[Any] = [last_id]
+            tenant_sql, tenant_params = self._tenant_clause(tenant)
+            if tenant_sql:
+                clauses.append(tenant_sql)
+                params.extend(tenant_params)
             if since:
                 clauses.append("ts >= ?")
                 params.append(since)
@@ -492,10 +518,14 @@ class Storage:
             if len(rows) < batch_size:
                 break
 
-    def counts(self) -> dict[str, int]:
+    def counts(self, tenant: str | None = None) -> dict[str, int]:
+        tenant_sql, tenant_params = self._tenant_clause(tenant)
+        where = f"WHERE {tenant_sql}" if tenant_sql else ""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT event_type, COUNT(*) AS n FROM events GROUP BY event_type"
+                f"SELECT event_type, COUNT(*) AS n FROM events {where} "
+                "GROUP BY event_type",
+                tenant_params,
             ).fetchall()
         return {r["event_type"]: r["n"] for r in rows}
 
@@ -626,7 +656,8 @@ class Storage:
 
     def search(self, *, q=None, event_type=None, event_types=None, source=None, host=None,
                since=None, until=None, size=50, offset=0, sort="ts",
-               order="desc", aggs=None, interval=60, filters=None):
+               order="desc", aggs=None, interval=60, filters=None,
+               tenant=None):
         try:
             size = int(size)
             offset = int(offset)
@@ -680,6 +711,10 @@ class Storage:
                     raise ValueError("aggregation interval must be between 1 and 86400")
 
         clauses, params = [], []
+        tenant_sql, tenant_params = self._tenant_clause(tenant)
+        if tenant_sql:
+            clauses.append(tenant_sql)
+            params.extend(tenant_params)
         if event_types:
             clauses.append("event_type IN (%s)" % ",".join("?" * len(event_types)))
             params.extend(event_types)
@@ -869,31 +904,43 @@ class Storage:
                 c[sev.lower()] += 1
         return c
 
-    def save_report(self, report: dict, name: str | None = None) -> int:
+    def save_report(self, report: dict, name: str | None = None,
+                    tenant: str = "default") -> int:
         c = self._report_counts(report)
         with self._lock:
             cur = self._conn.execute(
-                """INSERT INTO reports (name, repo, ts, findings, critical, high, medium, low, info, dependencies, payload)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO reports
+                   (name, repo, ts, findings, critical, high, medium, low, info,
+                    dependencies, payload, tenant)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (name or report.get("name") or (report.get("repo") or "report"),
                  report.get("repo"), report.get("timestamp"), c["findings"], c["critical"],
-                 c["high"], c["medium"], c["low"], c["info"], c["dependencies"], json.dumps(report)),
+                 c["high"], c["medium"], c["low"], c["info"], c["dependencies"],
+                 json.dumps(report), tenant or "default"),
             )
             self._conn.commit()
             return int(cur.lastrowid)
 
-    def list_reports(self, limit: int = 100) -> list[dict]:
+    def list_reports(self, limit: int = 100,
+                     tenant: str | None = None) -> list[dict]:
+        extra, params = ("", []) if not tenant else (" WHERE tenant=?", [tenant])
         with self._lock:
             rows = self._conn.execute(
-                """SELECT id, name, repo, ts, findings, critical, high, medium, low, info, dependencies, created
-                   FROM reports ORDER BY id DESC LIMIT ?""", (int(limit),)
+                """SELECT id, name, repo, ts, findings, critical, high, medium,
+                          low, info, dependencies, tenant, created
+                   FROM reports"""
+                + extra + " ORDER BY id DESC LIMIT ?",
+                [*params, int(limit)],
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def get_report(self, report_id: int) -> dict | None:
+    def get_report(self, report_id: int,
+                   tenant: str | None = None) -> dict | None:
+        extra, params = ("", []) if not tenant else (" AND tenant=?", [tenant])
         with self._lock:
             row = self._conn.execute(
-                "SELECT * FROM reports WHERE id=?", (int(report_id),)
+                "SELECT * FROM reports WHERE id=?" + extra,
+                [int(report_id), *params],
             ).fetchone()
         if not row:
             return None
@@ -947,9 +994,10 @@ class Storage:
         return tuple(int(x) if x.isdigit() else x.lower()
                      for x in _re.split(r"[.\-+_]", str(v)))
 
-    def report_diff(self, base_id: int, target_id: int) -> dict | None:
-        base = self.get_report(base_id)
-        target = self.get_report(target_id)
+    def report_diff(self, base_id: int, target_id: int,
+                    tenant: str | None = None) -> dict | None:
+        base = self.get_report(base_id, tenant)
+        target = self.get_report(target_id, tenant)
         if not base or not target:
             return None
         b = self._dep_map(base.get("report") or {})
@@ -986,22 +1034,29 @@ class Storage:
                        "changed": len(changed), "base": len(b), "target": len(t)},
         }
 
-    def delete_report(self, report_id: int) -> bool:
+    def delete_report(self, report_id: int, tenant: str | None = None) -> bool:
+        extra, params = ("", []) if not tenant else (" AND tenant=?", [tenant])
         with self._lock:
-            cur = self._conn.execute("DELETE FROM reports WHERE id=?", (int(report_id),))
+            cur = self._conn.execute(
+                "DELETE FROM reports WHERE id=?" + extra,
+                [int(report_id), *params])
             self._conn.commit()
             return cur.rowcount > 0
 
     # ---- alarms ----
-    def alert_summary(self, limit: int = 5000) -> dict:
+    def alert_summary(self, limit: int = 5000, tenant: str | None = None) -> dict:
         limit = max(1, min(int(limit), 20000))
+        tenant_sql, tenant_params = self._tenant_clause(tenant)
+        extra = f" AND {tenant_sql}" if tenant_sql else ""
         with self._lock:
             total_count = self._conn.execute(
                 "SELECT COUNT(*) FROM events WHERE event_type='alert'"
+                + extra, tenant_params
             ).fetchone()[0]
             rows = self._conn.execute(
-                "SELECT payload FROM events WHERE event_type='alert' ORDER BY ts DESC LIMIT ?",
-                (limit,),
+                "SELECT payload FROM events WHERE event_type='alert'"
+                + extra + " ORDER BY ts DESC LIMIT ?",
+                [*tenant_params, limit],
             ).fetchall()
         sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
         sigs: dict[str, int] = {}
@@ -1036,13 +1091,17 @@ class Storage:
                       for k, v in sorted(hosts.items(), key=lambda x: -x[1])[:20]],
         }
 
-    def alert_events(self, limit: int = 50000) -> list[dict]:
+    def alert_events(self, limit: int = 50000,
+                     tenant: str | None = None) -> list[dict]:
         """Return recent alert payloads (used by the MITRE ATT&CK view)."""
         limit = max(1, min(int(limit), 200000))
+        tenant_sql, tenant_params = self._tenant_clause(tenant)
+        extra = f" AND {tenant_sql}" if tenant_sql else ""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT payload FROM events WHERE event_type='alert' ORDER BY ts DESC LIMIT ?",
-                (limit,),
+                "SELECT payload FROM events WHERE event_type='alert'"
+                + extra + " ORDER BY ts DESC LIMIT ?",
+                [*tenant_params, limit],
             ).fetchall()
         out = []
         for r in rows:
@@ -1054,11 +1113,14 @@ class Storage:
 
     # ---- case / incident grouping (group related alerts) ----
     @staticmethod
-    def case_key(title: str, host: str, bucket: int | None = None) -> str:
+    def case_key(title: str, host: str, bucket: int | None = None,
+                 tenant: str | None = None) -> str:
         import hashlib
         raw = f"{title}|{host}"
         if bucket is not None:
             raw += f"|{bucket}"
+        if tenant and tenant != "default":
+            raw += f"|{tenant}"
         # Stable display key, not a security primitive.
         return hashlib.sha1(
             raw.encode(), usedforsecurity=False
@@ -1179,7 +1241,8 @@ class Storage:
     def set_case_state(self, case_id: str, status: str | None = None,
                        assignee: str | None = None, note: str | None = None,
                        due: str | None = None, title: str | None = None,
-                       host: str | None = None) -> dict:
+                       host: str | None = None,
+                       tenant: str | None = None) -> dict:
         if status is not None and status not in ("open", "ack", "closed"):
             raise ValueError("status must be open, ack or closed")
         if due is not None:
@@ -1191,7 +1254,7 @@ class Storage:
                     raise ValueError("due must be an ISO date/datetime") from exc
         with self._lock:
             row = self._conn.execute(
-                "SELECT status, assignee, note, due, title, host "
+                "SELECT status, assignee, note, due, title, host, tenant "
                 "FROM case_state WHERE id=?", (case_id,)
             ).fetchone()
             cur = {
@@ -1201,6 +1264,7 @@ class Storage:
                 "due": row["due"] if row else None,
                 "title": row["title"] if row else None,
                 "host": row["host"] if row else None,
+                "tenant": row["tenant"] if row else (tenant or "default"),
             }
             if status is not None: cur["status"] = status
             if assignee is not None: cur["assignee"] = str(assignee)[:200]
@@ -1208,17 +1272,20 @@ class Storage:
             if due is not None: cur["due"] = due
             if title is not None: cur["title"] = str(title)[:500]
             if host is not None: cur["host"] = str(host)[:200]
+            if tenant is not None: cur["tenant"] = str(tenant)[:64] or "default"
             self._conn.execute(
                 """INSERT INTO case_state
-                     (id, status, assignee, note, due, title, host, updated)
-                   VALUES (?,?,?,?,?,?,?,datetime('now'))
+                     (id, status, assignee, note, due, title, host, tenant,
+                      updated)
+                   VALUES (?,?,?,?,?,?,?,?,datetime('now'))
                    ON CONFLICT(id) DO UPDATE SET
                      status=excluded.status, assignee=excluded.assignee,
                      note=excluded.note, due=excluded.due,
                      title=excluded.title, host=excluded.host,
+                     tenant=excluded.tenant,
                      updated=datetime('now')""",
                 (case_id, cur["status"], cur["assignee"], cur["note"],
-                 cur["due"], cur["title"], cur["host"]),
+                 cur["due"], cur["title"], cur["host"], cur["tenant"]),
             )
             self._conn.commit()
         return {"id": case_id, **cur}
@@ -1226,8 +1293,8 @@ class Storage:
     def get_case_state(self, case_id: str) -> dict:
         with self._lock:
             row = self._conn.execute(
-                "SELECT status, assignee, note, due, title, host, updated "
-                "FROM case_state WHERE id=?",
+                "SELECT status, assignee, note, due, title, host, tenant, "
+                "updated FROM case_state WHERE id=?",
                 (case_id,),
             ).fetchone()
         return {
@@ -1238,6 +1305,7 @@ class Storage:
             "due": row["due"] if row else None,
             "title": row["title"] if row else None,
             "host": row["host"] if row else None,
+            "tenant": row["tenant"] if row else None,
             "updated": row["updated"] if row else None,
         }
 
@@ -1368,11 +1436,11 @@ class Storage:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with self._lock:
             trow = self._conn.execute(
-                "SELECT status, assignee, note, due, title, host "
+                "SELECT status, assignee, note, due, title, host, tenant "
                 "FROM case_state WHERE id=?", (target,),
             ).fetchone()
             srow = self._conn.execute(
-                "SELECT status, assignee, note, due, title, host "
+                "SELECT status, assignee, note, due, title, host, tenant "
                 "FROM case_state WHERE id=?", (source,),
             ).fetchone()
             t = dict(trow) if trow else {}
@@ -1382,6 +1450,7 @@ class Storage:
             assignee = t.get("assignee") or s.get("assignee")
             due = t.get("due") or s.get("due")
             status = t.get("status") or "open"
+            tenant = t.get("tenant") or s.get("tenant") or "default"
             note = t.get("note") or ""
             if s.get("note"):
                 extra = f"Merged from {source}: {s['note']}"
@@ -1389,27 +1458,29 @@ class Storage:
             note = note[:10_000] or None
             self._conn.execute(
                 """INSERT INTO case_state
-                     (id, status, assignee, note, due, title, host, updated)
-                   VALUES (?,?,?,?,?,?,?,datetime('now'))
+                     (id, status, assignee, note, due, title, host, tenant,
+                      updated)
+                   VALUES (?,?,?,?,?,?,?,?,datetime('now'))
                    ON CONFLICT(id) DO UPDATE SET
                      status=excluded.status, assignee=excluded.assignee,
                      note=excluded.note, due=excluded.due,
                      title=excluded.title, host=excluded.host,
-                     updated=datetime('now')""",
-                (target, status, assignee, note, due, title, host),
+                     tenant=excluded.tenant, updated=datetime('now')""",
+                (target, status, assignee, note, due, title, host, tenant),
             )
             source_note = (s.get("note") or "").strip()
             marker = f"Merged into {target} on {now}."
             source_note = f"{source_note}\n\n{marker}".strip() if source_note else marker
             self._conn.execute(
                 """INSERT INTO case_state
-                     (id, status, assignee, note, due, title, host, updated)
-                   VALUES (?, 'closed', ?, ?, NULL, ?, ?, datetime('now'))
+                     (id, status, assignee, note, due, title, host, tenant,
+                      updated)
+                   VALUES (?, 'closed', ?, ?, NULL, ?, ?, ?, datetime('now'))
                    ON CONFLICT(id) DO UPDATE SET
                      status='closed', note=excluded.note, due=NULL,
-                     updated=datetime('now')""",
+                     tenant=excluded.tenant, updated=datetime('now')""",
                 (source, s.get("assignee"), source_note[:10_000],
-                 s.get("title"), s.get("host")),
+                 s.get("title"), s.get("host"), tenant),
             )
             comments = self._conn.execute(
                 "UPDATE case_comments SET case_id=? WHERE case_id=?",
@@ -1461,16 +1532,21 @@ class Storage:
         return out
 
     def case_related(self, case_id: str, window_seconds: int = 86400,
-                     limit: int = 50, max_alerts: int = 20_000) -> dict | None:
+                     limit: int = 50, max_alerts: int = 20_000,
+                     tenant: str | None = None) -> dict | None:
         """Find other cases sharing entities with this case (bounded scan)."""
         case_id = str(case_id or "").strip()[:64]
         limit = max(1, min(int(limit), 100))
         window_seconds = max(0, int(window_seconds))
         state = self.get_case_state(case_id)
+        if tenant and state.get("tenant") and state["tenant"] != tenant:
+            return None
         title = state.get("title")
         host = state.get("host")
         if not host:
-            for group in self.cases(limit=500, window_seconds=window_seconds):
+            for group in self.cases(limit=500,
+                                    window_seconds=window_seconds,
+                                    tenant=tenant):
                 if group.get("id") == case_id:
                     title = group.get("title")
                     host = group.get("host")
@@ -1479,13 +1555,14 @@ class Storage:
             return None
 
         grouped: dict[str, dict] = {}
-        for ev in self.alert_events(limit=max_alerts):
+        for ev in self.alert_events(limit=max_alerts, tenant=tenant):
             data = ev.get("data") or {}
             alert = data.get("alert") or {}
             sig = alert.get("signature") or "alert"
             ev_host = ev.get("host") or "?"
+            ev_tenant = str(ev.get("tenant") or "default")
             bucket = self._case_bucket(ev.get("timestamp"), window_seconds)
-            cid = self.case_key(sig, ev_host, bucket)
+            cid = self.case_key(sig, ev_host, bucket, ev_tenant)
             entry = grouped.setdefault(cid, {
                 "id": cid, "title": sig, "host": ev_host, "count": 0,
                 "entities": {},
@@ -1536,7 +1613,8 @@ class Storage:
         }
 
     def case_timeline(self, case_id: str, limit: int = 200,
-                      window_seconds: int = 86400) -> dict | None:
+                      window_seconds: int = 86400,
+                      tenant: str | None = None) -> dict | None:
         """Return recent host events related to a case (an entity timeline).
 
         The case title/host is persisted when an analyst saves the case.  For
@@ -1546,17 +1624,21 @@ class Storage:
         case_id = str(case_id or "").strip()[:64]
         limit = max(1, min(int(limit), 500))
         state = self.get_case_state(case_id)
+        if tenant and state.get("tenant") and state["tenant"] != tenant:
+            return None
         title = state.get("title")
         host = state.get("host")
         if not host:
-            for group in self.cases(limit=500, window_seconds=window_seconds):
+            for group in self.cases(limit=500,
+                                    window_seconds=window_seconds,
+                                    tenant=tenant):
                 if group.get("id") == case_id:
                     title = group.get("title")
                     host = group.get("host")
                     break
         if not host:
             return None
-        events = self.query(host=host, limit=limit)
+        events = self.query(host=host, limit=limit, tenant=tenant)
         events.reverse()
         return {
             "case_id": case_id,
@@ -1566,15 +1648,20 @@ class Storage:
         }
 
     def overdue_cases(self, now: str | None = None,
-                      limit: int = 500) -> list[dict]:
+                      limit: int = 500, tenant: str | None = None) -> list[dict]:
         now = now or datetime.now(timezone.utc).strftime("%Y-%m-%d")
         limit = max(1, min(int(limit), 5000))
+        extra, params = "", []
+        if tenant:
+            extra = " AND tenant=?"
+            params.append(tenant)
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, status, assignee, note, due, title, host "
+                "SELECT id, status, assignee, note, due, title, host, tenant "
                 "FROM case_state WHERE due IS NOT NULL AND due != '' "
-                "AND due < ? AND status != 'closed' ORDER BY due ASC LIMIT ?",
-                (now, limit),
+                "AND due < ? AND status != 'closed'" + extra +
+                " ORDER BY due ASC LIMIT ?",
+                [now, *params, limit],
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -1586,6 +1673,13 @@ class Storage:
                  "minor": "MEDIUM", "low": "LOW", "info": "INFO", "informational": "INFO"}
             return m.get(str(labels[0]).lower(), "MEDIUM")
         return {1: "CRITICAL", 2: "HIGH", 3: "MEDIUM", 4: "LOW", 5: "INFO"}.get(a.get("severity"), "MEDIUM")
+
+    @staticmethod
+    def _tenant_clause(tenant: str | None) -> tuple[str, list[Any]]:
+        if not tenant:
+            return "", []
+        return ("(COALESCE(json_extract(payload,'$.tenant'),'default') = ?)",
+                [tenant])
 
     @staticmethod
     def _case_bucket(ts: str | None, window_seconds: int) -> int:
@@ -1600,15 +1694,18 @@ class Storage:
             return 0
 
     def cases(self, limit: int = 200, members_cap: int = 60,
-              max_alerts: int = 50000, window_seconds: int = 86400) -> list[dict]:
+              max_alerts: int = 50000, window_seconds: int = 86400,
+              tenant: str | None = None) -> list[dict]:
         order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
         max_alerts = max(1, min(int(max_alerts), 200000))
         window_seconds = max(0, int(window_seconds))
+        tenant_sql, tenant_params = self._tenant_clause(tenant)
+        extra = f" AND {tenant_sql}" if tenant_sql else ""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT payload FROM events WHERE event_type='alert' "
-                "ORDER BY ts DESC LIMIT ?",
-                (max_alerts,),
+                "SELECT payload FROM events WHERE event_type='alert'"
+                + extra + " ORDER BY ts DESC LIMIT ?",
+                [*tenant_params, max_alerts],
             ).fetchall()
         # Restore ascending order for first/last calculations within the
         # bounded recent window.
@@ -1623,12 +1720,13 @@ class Storage:
             a = d.get("alert") or {}
             sig = a.get("signature") or "alert"
             host = ev.get("host", "?")
+            ev_tenant = str(ev.get("tenant") or "default")
             bucket = self._case_bucket(ev.get("timestamp"), window_seconds)
-            key = (sig, host, bucket)
+            key = (sig, host, bucket, ev_tenant)
             g = groups.get(key)
             if g is None:
                 g = groups[key] = {"title": sig, "host": host, "bucket": bucket,
-                                   "count": 0,
+                                   "tenant": ev_tenant, "count": 0,
                                    "first": ev.get("timestamp"), "last": ev.get("timestamp"),
                                    "severity": "INFO", "members": []}
             g["count"] += 1
@@ -1647,15 +1745,19 @@ class Storage:
                 })
         with self._lock:
             states = {r["id"]: r for r in self._conn.execute(
-                "SELECT id, status, assignee, note, due, updated FROM case_state"
+                "SELECT id, status, assignee, note, due, tenant, updated "
+                "FROM case_state"
             ).fetchall()}
         for g in groups.values():
-            g["id"] = self.case_key(g["title"], g["host"], g["bucket"])
+            g["id"] = self.case_key(g["title"], g["host"], g["bucket"],
+                                    g["tenant"])
             srow = states.get(g["id"])
             g["status"] = srow["status"] if srow else "open"
             g["assignee"] = srow["assignee"] if srow else None
             g["note"] = srow["note"] if srow else None
             g["due"] = srow["due"] if srow else None
+            g["tenant"] = (srow["tenant"] if srow and srow["tenant"]
+                           else tenant or "default")
             g["updated"] = srow["updated"] if srow else None
         return sorted(groups.values(), key=lambda g: (order[g["severity"]], -g["count"]))[:limit]
 
@@ -1707,31 +1809,41 @@ class Storage:
         return out
 
     # ---- saved objects (dashboards/searches; Kibana-style) ----
-    def save_object(self, type_: str, name: str, payload: dict) -> int:
+    def save_object(self, type_: str, name: str, payload: dict,
+                    tenant: str = "default") -> int:
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO saved_objects (type, name, payload) VALUES (?,?,?)",
-                (type_, name, json.dumps(payload)),
+                "INSERT INTO saved_objects (type, name, payload, tenant) "
+                "VALUES (?,?,?,?)",
+                (type_, name, json.dumps(payload), tenant or "default"),
             )
             self._conn.commit()
             return cur.lastrowid
 
-    def list_objects(self, type_: str | None = None) -> list[dict]:
+    def list_objects(self, type_: str | None = None,
+                     tenant: str | None = None) -> list[dict]:
+        clauses, params = [], []
+        if type_:
+            clauses.append("type=?")
+            params.append(type_)
+        if tenant:
+            clauses.append("tenant=?")
+            params.append(tenant)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._lock:
-            if type_:
-                rows = self._conn.execute(
-                    "SELECT id, type, name, created, updated FROM saved_objects WHERE type=? ORDER BY id DESC", (type_,)
-                ).fetchall()
-            else:
-                rows = self._conn.execute(
-                    "SELECT id, type, name, created, updated FROM saved_objects ORDER BY id DESC"
-                ).fetchall()
+            rows = self._conn.execute(
+                "SELECT id, type, name, tenant, created, updated FROM "
+                f"saved_objects {where} ORDER BY id DESC", params
+            ).fetchall()
         return [dict(r) for r in rows]
 
-    def get_object(self, oid: int) -> dict | None:
+    def get_object(self, oid: int, tenant: str | None = None) -> dict | None:
+        extra, params = ("", []) if not tenant else (" AND tenant=?", [tenant])
         with self._lock:
             r = self._conn.execute(
-                "SELECT id, type, name, payload, created, updated FROM saved_objects WHERE id=?", (oid,)
+                "SELECT id, type, name, payload, tenant, created, updated "
+                "FROM saved_objects WHERE id=?" + extra,
+                [oid, *params],
             ).fetchone()
         if not r:
             return None
@@ -1742,7 +1854,9 @@ class Storage:
             d["payload"] = {}
         return d
 
-    def update_object(self, oid: int, payload: dict | None = None, name: str | None = None) -> bool:
+    def update_object(self, oid: int, payload: dict | None = None,
+                      name: str | None = None,
+                      tenant: str | None = None) -> bool:
         sets, params = [], []
         if payload is not None:
             sets.append("payload=?"); params.append(json.dumps(payload))
@@ -1751,37 +1865,51 @@ class Storage:
         if not sets:
             return False
         sets.append("updated=datetime('now')")
+        extra, xparams = ("", []) if not tenant else (" AND tenant=?", [tenant])
         params.append(oid)
         with self._lock:
-            cur = self._conn.execute(f"UPDATE saved_objects SET {', '.join(sets)} WHERE id=?", params)
+            cur = self._conn.execute(
+                f"UPDATE saved_objects SET {', '.join(sets)} WHERE id=?" + extra,
+                [*params, *xparams])
             self._conn.commit()
             return cur.rowcount > 0
 
-    def delete_object(self, oid: int) -> bool:
+    def delete_object(self, oid: int, tenant: str | None = None) -> bool:
+        extra, params = ("", []) if not tenant else (" AND tenant=?", [tenant])
         with self._lock:
-            cur = self._conn.execute("DELETE FROM saved_objects WHERE id=?", (oid,))
+            cur = self._conn.execute(
+                "DELETE FROM saved_objects WHERE id=?" + extra,
+                [oid, *params])
             self._conn.commit()
             return cur.rowcount > 0
 
     # ---- saved searches ----
-    def save_search(self, name: str, query: str) -> int:
+    def save_search(self, name: str, query: str,
+                    tenant: str = "default") -> int:
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO saved_searches (name, query) VALUES (?, ?)", (name, query)
+                "INSERT INTO saved_searches (name, query, tenant) "
+                "VALUES (?,?,?)", (name, query, tenant or "default")
             )
             self._conn.commit()
             return cur.lastrowid
 
-    def list_saved_searches(self) -> list[dict[str, Any]]:
+    def list_saved_searches(self, tenant: str | None = None) -> list[dict[str, Any]]:
+        extra, params = ("", []) if not tenant else (" WHERE tenant=?", [tenant])
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, name, query, created FROM saved_searches ORDER BY id DESC"
+                "SELECT id, name, query, tenant, created FROM saved_searches"
+                + extra + " ORDER BY id DESC", params
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def delete_saved_search(self, search_id: int) -> bool:
+    def delete_saved_search(self, search_id: int,
+                            tenant: str | None = None) -> bool:
+        extra, params = ("", []) if not tenant else (" AND tenant=?", [tenant])
         with self._lock:
-            cur = self._conn.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,))
+            cur = self._conn.execute(
+                "DELETE FROM saved_searches WHERE id=?" + extra,
+                [search_id, *params])
             self._conn.commit()
             return cur.rowcount > 0
 

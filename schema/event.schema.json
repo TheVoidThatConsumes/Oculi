@@ -54,6 +54,11 @@
       "type": "string",
       "description": "Hostname or identifier of the originating endpoint."
     },
+    "tenant": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "Optional tenant identifier; the server assigns the authenticated user's tenant when tenancy is enabled."
+    },
     "id": {
       "type": "string",
       "description": "Optional stable identifier for deduplication."

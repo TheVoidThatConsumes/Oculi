@@ -100,6 +100,53 @@ like any other credential store. Disabling a user clears that user's browser
 sessions, blocks login, and revokes persistent tokens; re-enabling does not
 restore revoked tokens.
 
+### SSO / OIDC
+
+OIDC authorization-code login is optional. It uses PKCE, state and nonce
+checks, and verifies RS256/ES256 ID tokens against the provider JWKS:
+
+```json
+"auth": {
+  "rbac": true,
+  "users_file": "~/.config/ocelli/users.json",
+  "oidc": {
+    "enabled": true,
+    "issuer": "https://idp.example",
+    "client_id": "ocelli",
+    "client_secret": "…",
+    "redirect_uri": "https://localhost:7777/auth/oidc/callback",
+    "scopes": "openid profile email",
+    "default_role": "viewer",
+    "admin_emails": ["soc-admin@example.com"],
+    "role_claim": "role",
+    "role_map": {"SecOps": "analyst", "SOC-Admin": "admin"},
+    "tenant_claim": "tenant",
+    "default_tenant": "default"
+  }
+}
+```
+
+Keep a local admin user as breakglass unless you explicitly set
+`"disable_local": true`. OIDC users get in-memory sessions mapped from signed
+claims; roles and tenants come only from the IdP. Discovery/JWKS are fetched
+lazily, so an IdP outage does not prevent the server from starting or local
+password login from working. Endpoints must be HTTPS; plain HTTP is allowed
+only for loopback providers with `allow_insecure_http`.
+
+### Tenancy
+
+`tenancy.enabled` (default on) scopes events, queries, cases, comments,
+evidence, attachments, saved searches, saved objects, reports, and SLA alerts
+by the authenticated user's tenant. `ocelli user add --tenant NAME` assigns a
+tenant; the default is `default`. Ingest assigns the session tenant and
+rejects events that try to claim another tenant. Admins are cross-tenant and
+can request a specific scope with `?tenant=NAME`.
+
+Existing tenantless events are treated as `default`; non-default case IDs
+include the tenant so they cannot collide with another tenant's cases. This is
+logical tenant isolation in one SQLite instance, not per-tenant encryption or
+resource quotas.
+
 The dashboard's canonical origin is `https://localhost:7777`; other loopback
 names redirect to it. The session cookie is Secure and host-only. For
 shared/multi-user hosts, `--shared` deploys the CA and browser policies
@@ -345,6 +392,8 @@ fetch only — nothing is downloaded automatically.
 | `GET`  | `/stream` | Server-Sent Events push |
 | `POST` | `/ingest` | accept one event or a JSON array (runs correlation -> generated alerts) |
 | `POST` | `/auth/login` · `/auth/logout` | session token; accepts `otp` when MFA is enabled |
+| `GET` | `/api/auth` | public login-method discovery (local/OIDC) |
+| `GET` | `/auth/oidc/start` · `/auth/oidc/callback` | OIDC PKCE login flow |
 | `GET` | `/api/cases/<id>` | case state, comments, evidence |
 | `POST` | `/api/cases/<id>/comments` | append an investigation comment |
 | `POST` | `/api/cases/<id>/evidence` | append structured evidence |
