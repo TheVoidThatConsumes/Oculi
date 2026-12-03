@@ -77,7 +77,7 @@ button{font-family:inherit;} .mono{font-family:var(--mono);}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:14px;align-items:stretch;}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:10px;}
-.panel{background:#05070b;border:1px solid #1b222d;border-radius:0;padding:14px 15px;box-shadow:none;min-width:0;transition:border-color .1s;}
+.panel{background:#05070b;border:1px solid #1b222d;border-radius:0;padding:14px 15px;box-shadow:none;min-width:0;overflow-x:auto;transition:border-color .1s;}
 .panel:hover{border-color:#2a3a4d;}
 .panel h3{margin:0 0 12px;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:800;}
 .pagehead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 18px;}
