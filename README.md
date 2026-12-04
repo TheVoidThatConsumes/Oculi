@@ -32,6 +32,8 @@ ocelli doctor                  # verify schema + runtime
 
 For reproducible, hash-locked, no-network installs (wheelhouse + digest-pinned
 container archives), see [`docs/OFFLINE-INSTALL.md`](docs/OFFLINE-INSTALL.md).
+For the CI security gates and fail-closed release verification, see
+[`docs/CI-SECURITY.md`](docs/CI-SECURITY.md).
 
 For a shared/multi-user host, deploy trust for every user in one root command:
 

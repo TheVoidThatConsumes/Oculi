@@ -16,7 +16,7 @@ if ! command -v "${PIP_COMPILE}" >/dev/null 2>&1; then
 fi
 
 cd "${ROOT}"
-for base in runtime dev build; do
+for base in runtime dev build ci; do
   echo "compiling requirements/${base}.txt"
   "${PIP_COMPILE}" \
     --generate-hashes \

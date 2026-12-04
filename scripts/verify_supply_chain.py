@@ -72,7 +72,7 @@ WORKFLOW_IMAGE_FILES = (
     ".github/workflows/enterprise-postgres.yml",
 )
 
-REQUIRED_LOCKS = ("runtime", "dev", "build")
+REQUIRED_LOCKS = ("runtime", "dev", "build", "ci")
 
 
 def _rel(root: Path, path: Path) -> str:

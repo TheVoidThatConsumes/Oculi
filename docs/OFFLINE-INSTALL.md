@@ -11,6 +11,7 @@ possible to move a release across an air gap.
 | Python runtime dependencies | `requirements/runtime.txt` | every pin has a `--hash=sha256:`; `scripts/verify_supply_chain.py` fails otherwise |
 | Python test/dev dependencies | `requirements/dev.txt` | same |
 | Build tools (`build`, `hatchling`) | `requirements/build.txt`; `pyproject.toml` pins `hatchling==1.33.0` | same |
+| CI security tools (Bandit, pip-audit, Semgrep, VSAC) | `requirements/ci.txt` | same |
 | Container images | `config/container-images.txt`, enterprise/HA compose files, `Dockerfile.patroni` | `@sha256:` digest required; `:latest` rejected |
 | Web assets | `ocelli/web/` | no external URLs/CDNs/fonts; vendored font and icons |
 | Release artifacts | `dist/` | `scripts/verify-release.sh` checks checksums and GPG signatures, fails closed |
