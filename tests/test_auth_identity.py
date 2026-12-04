@@ -1,0 +1,180 @@
+"""Identity lifecycle: deletion safeguards, validation and MFA invalidation."""
+from __future__ import annotations
+
+import json
+import stat
+from pathlib import Path
+
+import pytest
+
+from ocelli import mfa
+from ocelli.auth import Auth
+
+
+def _auth(tmp_path: Path) -> Auth:
+    auth = Auth(tmp_path / "users.json")
+    auth.add_user("admin", "admin-password", role="admin")
+    auth.save_users()
+    return auth
+
+
+def test_delete_user_removes_account_sessions_and_tokens(tmp_path: Path):
+    auth = _auth(tmp_path)
+    auth.add_user("bob", "bob-password", role="viewer")
+    auth.save_users()
+
+    admin_token = auth.authenticate("admin", "admin-password")
+    bob_token = auth.authenticate("bob", "bob-password")
+    bob_api_token = auth.issue_token("bob")
+    assert auth.session(bob_token)
+    assert auth.session(bob_api_token)
+
+    result = auth.delete_user("bob", actor="admin")
+    assert result == {
+        "username": "bob",
+        "deleted": True,
+        "sessions_revoked": 1,
+    }
+    assert auth.session(bob_token) is None
+    assert auth.session(bob_api_token) is None
+    assert auth.session(admin_token)["username"] == "admin"
+    assert all(u["username"] != "bob" for u in auth.list_users())
+    assert auth.authenticate("bob", "bob-password") is None
+
+    # Deletion is durable and users.json remains private, parseable JSON.
+    users_file = tmp_path / "users.json"
+    assert stat.S_IMODE(users_file.stat().st_mode) == 0o600
+    stored = json.loads(users_file.read_text())
+    assert [u["username"] for u in stored] == ["admin"]
+    reopened = Auth(users_file)
+    assert all(u["username"] != "bob" for u in reopened.list_users())
+
+
+def test_delete_user_protects_last_enabled_admin(tmp_path: Path):
+    auth = _auth(tmp_path)
+    with pytest.raises(ValueError, match="last enabled admin"):
+        auth.delete_user("admin")
+    assert auth.authenticate("admin", "admin-password")
+
+    auth.add_user("admin2", "admin2-password", role="admin")
+    auth.save_users()
+    auth.delete_user("admin")
+    with pytest.raises(ValueError, match="last enabled admin"):
+        auth.delete_user("admin2")
+
+    # Disabled admins do not satisfy the enabled-admin requirement, and can
+    # themselves be deleted when another enabled admin remains.
+    auth.add_user("admin3", "admin3-password", role="admin")
+    auth.save_users()
+    auth.set_disabled("admin2", True)
+    auth.delete_user("admin2")
+    with pytest.raises(ValueError, match="last enabled admin"):
+        auth.delete_user("admin3")
+
+
+def test_delete_user_refuses_self_delete(tmp_path: Path):
+    auth = _auth(tmp_path)
+    auth.add_user("admin2", "admin2-password", role="admin")
+    auth.save_users()
+    with pytest.raises(ValueError, match="own account"):
+        auth.delete_user("admin", actor="admin")
+    assert any(u["username"] == "admin" for u in auth.list_users())
+
+
+def test_delete_user_validates_and_requires_existing_account(tmp_path: Path):
+    auth = _auth(tmp_path)
+    for invalid in ("", " admin", "admin ", "bad name", "x" * 201,
+                    "line\nbreak"):
+        with pytest.raises(ValueError):
+            auth.delete_user(invalid)
+    with pytest.raises(ValueError, match="no such user"):
+        auth.delete_user("missing")
+
+
+def test_user_input_validation(tmp_path: Path):
+    auth = Auth(tmp_path / "users.json")
+    with pytest.raises(ValueError):
+        auth.add_user("", "password", role="viewer")
+    with pytest.raises(ValueError):
+        auth.add_user("bad name", "password", role="viewer")
+    with pytest.raises(ValueError):
+        auth.add_user("x" * 201, "password", role="viewer")
+    with pytest.raises(ValueError, match="role"):
+        auth.add_user("alice", "password", role="root")
+    with pytest.raises(ValueError, match="tenant"):
+        auth.add_user("alice", "password", tenant="t" * 65)
+    with pytest.raises(ValueError, match="tenant"):
+        auth.add_user("alice", "password", tenant="tenant\nbreak")
+
+    auth.add_user("alice@example.com", "password", role="analyst",
+                  tenant="tenant-a")
+    with pytest.raises(ValueError, match="role"):
+        auth.update_user("alice@example.com", role="root")
+    with pytest.raises(ValueError, match="tenant"):
+        auth.update_user("alice@example.com", tenant="t" * 65)
+    user = auth.scim_user("alice@example.com")
+    assert user["role"] == "analyst" and user["tenant"] == "tenant-a"
+
+
+def test_mfa_enrollment_returns_one_time_api_payload(tmp_path: Path):
+    auth = _auth(tmp_path)
+    token = auth.authenticate("admin", "admin-password")
+
+    payload = auth.enroll_mfa("admin")
+    assert payload["enabled"] is True
+    assert payload["username"] == "admin"
+    assert payload["provisioning_uri"].startswith("otpauth://totp/")
+    assert payload["secret"] in payload["provisioning_uri"]
+    assert len(payload["recovery_codes"]) == 10
+    assert auth.session(token) is None
+
+    status = auth.mfa_status("admin")
+    assert status == {"enabled": True, "recovery_codes": 10}
+    assert "secret" not in status
+
+    # The one-time values are not returned again.
+    with pytest.raises(ValueError, match="already enabled"):
+        auth.enroll_mfa("admin")
+    assert auth.authenticate_ex("admin", "admin-password")[0] == "mfa_required"
+
+    stored = (tmp_path / "users.json").read_text()
+    assert payload["secret"] in stored  # needed to verify future TOTP codes
+    assert all(code not in stored for code in payload["recovery_codes"])
+    assert "sha256:" in stored
+
+    # A new process sees the enrolled state.
+    reopened = Auth(tmp_path / "users.json")
+    assert reopened.mfa_status("admin")["enabled"] is True
+
+
+def test_mfa_rotation_and_disable_invalidate_sessions(tmp_path: Path):
+    auth = _auth(tmp_path)
+    secret, uri, codes = auth.enable_mfa("admin")
+    assert uri.startswith("otpauth://totp/")
+    assert codes
+
+    token = auth.authenticate("admin", "admin-password", mfa.code_at(secret))
+    assert token and auth.session(token)
+
+    new_codes = auth.regenerate_recovery("admin")
+    assert len(new_codes) == 10
+    assert auth.session(token) is None
+
+    # A new recovery code still works after rotation.
+    token = auth.authenticate("admin", "admin-password", new_codes[0])
+    assert token and auth.session(token)
+    auth.disable_mfa("admin")
+    assert auth.session(token) is None
+    assert auth.mfa_status("admin") == {
+        "enabled": False, "recovery_codes": 0}
+    assert auth.authenticate_ex("admin", "admin-password")[0] == "ok"
+
+
+def test_mfa_requires_enabled_state_for_disable_and_regenerate(tmp_path: Path):
+    auth = _auth(tmp_path)
+    with pytest.raises(ValueError, match="not enabled"):
+        auth.disable_mfa("admin")
+    with pytest.raises(ValueError, match="not enabled"):
+        auth.regenerate_recovery("admin")
+    with pytest.raises(ValueError, match="no such user"):
+        auth.enroll_mfa("missing")
