@@ -104,7 +104,13 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
         count = len(re.findall(r"\.innerHTML\s*=", text))
         if count:
             counts[str(path.relative_to(STATIC))] = count
-    assert counts == {"main.js": 6}
+    # New settings/protection dialogs use C.dialog/C.field with escaped
+    # values. Keep this inventory narrow and reviewed.
+    assert counts == {
+        "main.js": 6,
+        "views/protection.js": 5,
+        "views/settings.js": 2,
+    }
 
 
 def test_csp_is_restrictive_and_same_origin():

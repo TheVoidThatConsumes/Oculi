@@ -48,7 +48,7 @@ function edgeSection(state) {
   const alerts = res.total || 0;
   const severities = B_('severity');
   const signatures = B_('signatures');
-  const sigIds = {};
+  const sigIds = Object.create(null);
   hits.forEach((ev) => {
     const a = (ev.data || {}).alert || {};
     if (a.signature && a.signature_id != null) sigIds[a.signature] = a.signature_id;
@@ -196,8 +196,8 @@ export function renderSiem(state, res, geo) {
   const hits = (res && res.hits) || [];
   const types = B(agg.types);
   const alerts = (types.find((t) => t.key === 'alert') || {}).count || 0;
-  const countries = B(agg.countries); const cmap = {}; countries.forEach((c) => (cmap[c.key] = c.count));
-  const countriesDst = B(agg.countries_dst); const cmapDst = {}; countriesDst.forEach((c) => (cmapDst[c.key] = c.count));
+  const countries = B(agg.countries); const cmap = Object.create(null); countries.forEach((c) => (cmap[c.key] = c.count));
+  const countriesDst = B(agg.countries_dst); const cmapDst = Object.create(null); countriesDst.forEach((c) => (cmapDst[c.key] = c.count));
   const hasGeo = countries.length > 0 || countriesDst.length > 0;
   const sources = B(agg.sources);
   const hist = B(agg.over_time);

@@ -80,7 +80,7 @@ export function radial(items) {
 
 export function histStacked(buckets) {
   if (!buckets || !buckets.length) return empty('no events');
-  const totals = {};
+  const totals = Object.create(null);
   buckets.forEach((b) => { const s = b.series || { events: b.count }; for (const k in s) totals[k] = (totals[k] || 0) + s[k]; });
   const series = Object.keys(totals).sort((a, b) => totals[b] - totals[a]).slice(0, 7);
   const W = 560, H = 150, PL = 30, PB = 16, PT = 6, PR = 6, plotW = W - PL - PR, plotH = H - PT - PB;
@@ -145,7 +145,7 @@ export function worldMap(geo, src, dst) {
   const hatch = `<defs><pattern id="destHatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#f990c0" stroke-width="1" opacity="0.55"/></pattern></defs>`;
   const conts = [['NORTH AMERICA', -100, 45], ['SOUTH AMERICA', -60, -15], ['EUROPE', 18, 52], ['AFRICA', 20, 3], ['ASIA', 95, 45], ['OCEANIA', 140, -25]];
   const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#6a6a6a" font-size="8" font-weight="800" letter-spacing="2" text-anchor="middle" pointer-events="none">${t}</text>`; }).join('');
-  const byIso = {};
+  const byIso = Object.create(null);
   geo.forEach((c) => { if (c.iso) byIso[c.iso] = c; });
   let countries = '';
   geo.forEach((c) => {
@@ -185,3 +185,235 @@ export function worldMap(geo, src, dst) {
 }
 
 export function severityBadge(sev) { return `<span class="badge s-${esc(sev)}"><span class="d"></span>${esc(sev)}</span>`; }
+
+/* ===== control-surface primitives =====
+   The admin/settings pages deliberately share these so capability states,
+   dialogs, danger confirmations, and job progress cannot drift apart. */
+
+const STATE_CLASS = {
+  yes: 'ok', ok: 'ok', success: 'ok', available: 'ok', complete: 'ok',
+  no: 'off', off: 'off', disabled: 'off',
+  warn: 'warn', warning: 'warn', limited: 'warn', degraded: 'warn',
+  bad: 'bad', error: 'bad', failed: 'bad', critical: 'bad',
+  unknown: 'unknown', pending: 'unknown', loading: 'unknown',
+};
+
+export function stateClass(state) { return STATE_CLASS[String(state || 'unknown').toLowerCase()] || 'unknown'; }
+
+export function statusPill(state, label) {
+  const cls = stateClass(state);
+  return `<span class="cap-badge ${cls}"><span class="d" aria-hidden="true"></span>${esc(label ?? state ?? 'unknown')}</span>`;
+}
+
+export function capabilityBadge(state, label) {
+  return statusPill(state, label ?? ({ yes: 'available', no: 'not available', unknown: 'not reported' }[state] || state));
+}
+
+export function capabilityRow(label, state, detail = '', stateLabel = undefined) {
+  return `<div class="cap-row"><span class="cap-label">${esc(label)}</span><span class="cap-value">${capabilityBadge(state, stateLabel)}${detail ? `<span class="cap-detail">${esc(detail)}</span>` : ''}</span></div>`;
+}
+
+export function callout(kind, title, body = '', actions = '') {
+  const cls = stateClass(kind);
+  const role = cls === 'bad' ? 'alert' : 'status';
+  return `<div class="callout ${cls}" role="${role}"><div class="callout-body">${title ? `<div class="callout-title">${esc(title)}</div>` : ''}${body ? `<div class="callout-text">${body}</div>` : ''}</div>${actions ? `<div class="callout-actions">${actions}</div>` : ''}</div>`;
+}
+
+export function emptyState(title, body = '', action = '') {
+  return `<div class="empty-state"><div class="empty-mark" aria-hidden="true"></div><h3>${esc(title)}</h3>${body ? `<p>${body}</p>` : ''}${action ? `<div class="empty-action">${action}</div>` : ''}</div>`;
+}
+
+export function loading(label = 'Loading…') {
+  return `<div class="loading" role="status" aria-live="polite"><span class="spin" aria-hidden="true"></span>${esc(label)}</div>`;
+}
+
+export function field(opts = {}) {
+  const id = opts.id || '';
+  const label = opts.label || id;
+  const type = opts.type || 'text';
+  const value = opts.value === undefined || opts.value === null ? '' : String(opts.value);
+  const help = opts.help || '';
+  const error = opts.error || '';
+  const required = !!opts.required;
+  const disabled = !!opts.disabled;
+  const attrs = [];
+  if (id) attrs.push(`id="${esc(id)}"`, `name="${esc(opts.name || id)}"`);
+  if (type !== 'checkbox' && type !== 'select' && type !== 'textarea') attrs.push(`type="${esc(type)}"`);
+  if (opts.placeholder) attrs.push(`placeholder="${esc(opts.placeholder)}"`);
+  if (opts.autocomplete) attrs.push(`autocomplete="${esc(opts.autocomplete)}"`);
+  if (opts.inputmode) attrs.push(`inputmode="${esc(opts.inputmode)}"`);
+  if (opts.min !== undefined) attrs.push(`min="${esc(opts.min)}"`);
+  if (opts.max !== undefined) attrs.push(`max="${esc(opts.max)}"`);
+  if (opts.step !== undefined) attrs.push(`step="${esc(opts.step)}"`);
+  if (opts.maxlength !== undefined) attrs.push(`maxlength="${esc(opts.maxlength)}"`);
+  if (opts.spellcheck === false) attrs.push('spellcheck="false"');
+  if (required) attrs.push('required', 'aria-required="true"');
+  if (disabled) attrs.push('disabled');
+  if (opts.readOnly) attrs.push('readonly');
+  if (opts.rows) attrs.push(`rows="${esc(opts.rows)}"`);
+  const described = [help ? `${id}-help` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ');
+  if (described) attrs.push(`aria-describedby="${esc(described)}"`);
+  if (error) attrs.push('aria-invalid="true"');
+
+  let control = '';
+  if (type === 'select') {
+    const options = (opts.options || []).map((o) => {
+      const ov = typeof o === 'object' ? o.value : o;
+      const ol = typeof o === 'object' ? (o.label ?? o.value) : o;
+      return `<option value="${esc(ov)}"${String(ov) === value ? ' selected' : ''}>${esc(ol)}</option>`;
+    }).join('');
+    control = `<select class="search" ${attrs.join(' ')}>${options}</select>`;
+  } else if (type === 'textarea') {
+    control = `<textarea class="search" ${attrs.join(' ')}>${esc(value)}</textarea>`;
+  } else if (type === 'checkbox') {
+    return `<div class="field field-check${disabled ? ' is-disabled' : ''}${error ? ' field-error' : ''}">
+      <label class="checkline" for="${esc(id)}"><input type="checkbox" ${attrs.join(' ')}${opts.checked ? ' checked' : ''}><span>${esc(label)}</span></label>
+      ${help ? `<div class="field-help" id="${esc(id)}-help">${esc(help)}</div>` : ''}
+      ${error ? `<div class="field-error-text" id="${esc(id)}-error" role="alert">${esc(error)}</div>` : ''}
+    </div>`;
+  } else {
+    control = `<input class="search" ${attrs.join(' ')} value="${esc(value)}">`;
+  }
+  return `<div class="field${disabled ? ' is-disabled' : ''}${error ? ' field-error' : ''}">
+    <label class="field-label" for="${esc(id)}">${esc(label)}${required ? ' <span class="req" aria-hidden="true">*</span>' : ''}${opts.optional ? ' <span class="field-optional">optional</span>' : ''}</label>
+    ${control}
+    ${help ? `<div class="field-help" id="${esc(id)}-help">${esc(help)}</div>` : ''}
+    ${error ? `<div class="field-error-text" id="${esc(id)}-error" role="alert">${esc(error)}</div>` : ''}
+  </div>`;
+}
+
+export function choiceCards(name, options, value, opts = {}) {
+  const disabled = !!opts.disabled;
+  return `<div class="choice-cards" role="radiogroup"${opts.label ? ` aria-label="${esc(opts.label)}"` : ''}>${(options || []).map((o) => {
+    const checked = String(o.value) === String(value);
+    return `<label class="choice${checked ? ' on' : ''}${disabled ? ' is-disabled' : ''}">
+      <input type="radio" name="${esc(name)}" value="${esc(o.value)}"${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}>
+      <span class="choice-title">${esc(o.label ?? o.value)}</span>${o.help ? `<span class="choice-help">${esc(o.help)}</span>` : ''}
+    </label>`;
+  }).join('')}</div>`;
+}
+
+export function stepper(steps, current, opts = {}) {
+  const list = (steps || []).map((step, i) => {
+    const state = i < current ? 'done' : i === current ? 'current' : 'upcoming';
+    const body = `<span class="step-index" aria-hidden="true">${i < current ? '✓' : i + 1}</span>
+      <span class="step-copy"><span class="step-label">${esc(step.label || step.id || `Step ${i + 1}`)}</span>${step.optional ? '<span class="step-optional">optional</span>' : ''}</span>`;
+    const aria = state === 'current' ? ' aria-current="step"' : '';
+    const status = `<span class="sr-only">${state === 'done' ? 'completed' : state === 'current' ? 'current step' : 'not started'}</span>`;
+    if (opts.clickable) {
+      return `<li class="step ${state}"><button type="button" class="step-btn" data-step-go="${i}"${aria}${state === 'upcoming' ? ' disabled' : ''}>${body}${status}</button></li>`;
+    }
+    return `<li class="step ${state}"${aria}>${body}${status}</li>`;
+  }).join('');
+  return `<ol class="stepper" aria-label="${esc(opts.label || 'Progress')}">${list}</ol>`;
+}
+
+export function dialog(opts = {}) {
+  const id = opts.id || 'dialog';
+  return `<dialog id="${esc(id)}" class="dialog${opts.wide ? ' dialog-wide' : ''}" aria-labelledby="${esc(id)}-title"${opts.labelledby ? ` aria-describedby="${esc(opts.labelledby)}"` : ''}>
+    <div class="dialog-head">
+      <div>${opts.eyebrow ? `<div class="eyebrow">${esc(opts.eyebrow)}</div>` : ''}<h2 id="${esc(id)}-title">${esc(opts.title || 'Confirm')}</h2></div>
+      <button type="button" class="btn dialog-x" data-dialog-close aria-label="Close dialog">✕</button>
+    </div>
+    <div class="dialog-body">${opts.body || ''}</div>
+    ${opts.actions ? `<div class="dialog-actions">${opts.actions}</div>` : ''}
+  </dialog>`;
+}
+
+export function openDialog(id) {
+  const d = document.getElementById(id);
+  if (!d) return null;
+  if (!d.open) {
+    d._returnFocus = document.activeElement;
+    if (typeof d.showModal === 'function') d.showModal();
+    else d.setAttribute('open', '');
+  }
+  wireDialogs(document);
+  const focus = d.querySelector('[data-autofocus]')
+    || d.querySelector('.dialog-body input:not([type="hidden"]), .dialog-body select, .dialog-body textarea')
+    || d.querySelector('.dialog-body button')
+    || d.querySelector('.dialog-x');
+  if (focus) setTimeout(() => focus.focus(), 0);
+  return d;
+}
+
+export function closeDialog(id) {
+  const d = document.getElementById(id);
+  if (!d) return;
+  if (typeof d.close === 'function' && d.open) d.close();
+  else d.removeAttribute('open');
+}
+
+export function wireDialogs(root = document) {
+  root.querySelectorAll('dialog.dialog').forEach((d) => {
+    if (d._wired) return;
+    d._wired = true;
+    d.addEventListener('click', (e) => {
+      if (e.target === d) closeDialog(d.id);
+    });
+    d.addEventListener('close', () => {
+      if (d._returnFocus && typeof d._returnFocus.focus === 'function') d._returnFocus.focus();
+      d._returnFocus = null;
+    });
+    d.querySelectorAll('[data-dialog-close]').forEach((b) => {
+      b.addEventListener('click', () => closeDialog(d.id));
+    });
+  });
+}
+
+export function toast(message, kind = 'info', timeout = 6000) {
+  let region = document.getElementById('toastRegion');
+  if (!region) {
+    region = document.createElement('div');
+    region.id = 'toastRegion';
+    region.className = 'toasts';
+    region.setAttribute('aria-live', 'polite');
+    document.body.appendChild(region);
+  }
+  const el = document.createElement('div');
+  el.className = `toast ${stateClass(kind)}`;
+  el.setAttribute('role', stateClass(kind) === 'bad' ? 'alert' : 'status');
+  const text = document.createElement('div');
+  text.className = 'toast-msg';
+  text.textContent = String(message ?? '');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'toast-x';
+  close.setAttribute('aria-label', 'Dismiss notification');
+  close.textContent = '✕';
+  const remove = () => { if (el.parentNode) el.parentNode.removeChild(el); };
+  close.addEventListener('click', remove);
+  el.appendChild(text);
+  el.appendChild(close);
+  region.appendChild(el);
+  if (timeout > 0) setTimeout(remove, timeout);
+  return el;
+}
+
+export function dangerZone(opts = {}) {
+  const id = opts.id || 'danger-zone';
+  const disabled = !!opts.disabled;
+  return `<section class="danger-zone" aria-labelledby="${esc(id)}-title">
+    <div class="dz-head"><div><div class="eyebrow">Destructive action</div><h3 id="${esc(id)}-title">${esc(opts.title || 'Danger zone')}</h3></div><span class="danger-tag">Caution</span></div>
+    ${opts.body ? `<div class="dz-body">${opts.body}</div>` : ''}
+    ${disabled ? `<div class="dz-disabled"><span class="cap-badge off"><span class="d" aria-hidden="true"></span>unavailable</span><span>${esc(opts.reason || 'This control plane does not advertise this operation.')}</span></div>` : ''}
+    ${opts.actions ? `<div class="dz-actions">${opts.actions}</div>` : ''}
+  </section>`;
+}
+
+export function jobProgress(job) {
+  if (!job) return '';
+  const raw = Number(job.progress);
+  const pct = Number.isFinite(raw) ? Math.max(0, Math.min(100, raw <= 1 && raw > 0 ? raw * 100 : raw)) : null;
+  const state = String(job.state || job.status || 'unknown').toLowerCase();
+  const cls = stateClass(state === 'succeeded' ? 'ok' : state === 'failed' ? 'bad' : state === 'running' ? 'warn' : 'unknown');
+  const determinate = pct !== null && state !== 'queued';
+  return `<div class="job ${cls}" data-job-id="${esc(job.id || job.job_id || '')}" aria-live="polite">
+    <div class="job-head"><span class="job-state">${esc(state)}</span><span class="job-pct">${determinate ? `${Math.round(pct)}%` : '—'}</span></div>
+    <div class="job-track" role="progressbar" aria-label="Job progress" aria-valuemin="0" aria-valuemax="100"${determinate ? ` aria-valuenow="${Math.round(pct)}"` : ''}><span style="width:${determinate ? Math.round(pct) : 4}%"></span></div>
+    <div class="job-msg">${esc(job.message || '')}</div>
+    ${job.id || job.job_id ? `<div class="job-id mono">job ${esc(job.id || job.job_id)}</div>` : ''}
+  </div>`;
+}
+
+export function srOnly(text) { return `<span class="sr-only">${esc(text)}</span>`; }

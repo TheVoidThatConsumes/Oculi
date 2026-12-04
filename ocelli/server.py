@@ -389,6 +389,17 @@ class _Handler(BaseHTTPRequestHandler):
         body = body.replace(b'<div class="logo">Web</div>', b'<div class="logo">Ocelli</div>')
         self._html(200, body)
 
+    def _serve_headless(self) -> None:
+        target = WEB_DIR / "headless.html"
+        if not target.is_file():
+            self._html(200, (
+                "<!doctype html><meta charset=utf-8><title>OCELLI</title>"
+                "<body style='background:#000;color:#eee;font-family:system-ui;"
+                "padding:40px'><h1>OCELLI</h1><p>Headless mode. Use the API or CLI."
+                "</p></body>").encode())
+            return
+        self._html(200, target.read_bytes())
+
     def _proxy_idp(self) -> None:
         """Serve the identity-provider login under the Ocelli origin.
 
@@ -431,7 +442,8 @@ class _Handler(BaseHTTPRequestHandler):
                          headers=headers)
             resp = conn.getresponse()
             data = resp.read()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            print(f"ocelli: idp proxy failed: {exc}", file=sys.stderr)
             self._json(502, {"error": "identity provider unavailable"}); return
         self.send_response(resp.status, resp.reason)
         for key, value in resp.getheaders():
@@ -677,6 +689,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path in ("/", "/index.html"):
             self._serve_dashboard()
+            return
+        if path in ("/headless", "/headless.html"):
+            self._serve_headless()
             return
         if path.startswith("/static/"):
             self._serve_static(path[len("/static/"):])
@@ -1351,6 +1366,17 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
     def do_PUT(self):  # noqa: N802
         path = urlparse(self.path).path
+        if path.startswith("/api/v1/"):
+            if not self._host_ok():
+                self._json(403, {"error": "host not allowed"}); return
+            if not self._on_canonical_host():
+                self._json(421, {"error": "use the canonical dashboard hostname"}); return
+            if not self._origin_ok():
+                self._json(403, {"error": "cross-origin request rejected"}); return
+            if not self._rate_ok(path) or not self._body_ok():
+                return
+            self._control_post(path)
+            return
         if not self._rate_ok(path) or not self._body_ok():
             return
         if path.startswith(SCIM_BASE):

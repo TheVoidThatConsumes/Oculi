@@ -43,13 +43,13 @@ export function renderSupply(state) {
   let crit = 0, high = 0, ns = 0;
   list.forEach((f) => { if (f.severity === 'CRITICAL') crit++; if (f.severity === 'HIGH') high++; if (f.non_scored === true) ns++; });
   const pass = crit === 0 && high === 0 && ns === 0;
-  const groups = {}; list.forEach((f) => { const p = (f.id || '??').split('-')[0] || '??'; (groups[p] = groups[p] || []).push(f); });
+  const groups = Object.create(null); list.forEach((f) => { const p = (f.id || '??').split('-')[0] || '??'; (groups[p] = groups[p] || []).push(f); });
   const tools = Object.keys(groups).sort();
 
   const secs = tools.map((p) => {
     const l = groups[p], m = META[p] || [p, ''];
     const sev = C.SEV.map((s) => ({ key: s, count: l.filter((f) => f.severity === s).length })).filter((x) => x.count);
-    const cats = {}; l.forEach((f) => { const k = f.category || '—'; cats[k] = (cats[k] || 0) + 1; });
+    const cats = Object.create(null); l.forEach((f) => { const k = f.category || '—'; cats[k] = (cats[k] || 0) + 1; });
     const catB = Object.entries(cats).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, c]) => ({ key: k, count: c }));
     const rows = l.map((f) => `<tr><td>${C.severityBadge(f.severity)}</td><td class="dim">${C.esc(f.id)}</td><td class="ti">${C.esc(f.title)}</td><td class="dim">${C.esc(f.category || '')}</td><td class="loc">${C.esc(f.location || '')}</td></tr>`).join('');
     return `<section class="tool"><div class="tool-h"><span class="nm">${C.esc(m[0])}</span><span class="ds">${C.esc(m[1])}</span><span class="ct">${l.length} finding${l.length !== 1 ? 's' : ''}</span></div>

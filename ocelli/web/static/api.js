@@ -7,6 +7,175 @@ async function req(path, opts = {}) {
   return r;
 }
 
+// apiFetch is the control-plane path: it never throws and always distinguishes
+// "the endpoint answered with an error" from "the endpoint is not there".
+// Callers can therefore render a truthful unavailable/degraded state instead
+// of an optimistic empty success.
+const V1_TIMEOUT_MS = 15000;
+
+function apiMessage(data, status) {
+  if (data) {
+    if (typeof data.error === 'string') return data.error;
+    if (data.error && typeof data.error.message === 'string') return data.error.message;
+    if (typeof data.message === 'string') return data.message;
+    if (typeof data.detail === 'string') return data.detail;
+  }
+  if (status === 401) return 'Sign-in required';
+  if (status === 403) return 'Administrator access required';
+  if (status === 404) return 'Endpoint not available';
+  if (status === 0) return 'Control plane unreachable';
+  return 'HTTP ' + status;
+}
+
+async function apiFetch(path, opts = {}) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), opts.timeout || V1_TIMEOUT_MS) : null;
+  const headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
+  const init = {
+    method: opts.method || 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers,
+  };
+  if (opts.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opts.body);
+  }
+  if (controller) init.signal = controller.signal;
+  try {
+    const r = await fetch(base + path, init);
+    if (r.status === 401) window.dispatchEvent(new Event('ocelli:unauthorized'));
+    const ctype = r.headers.get('content-type') || '';
+    let data = null;
+    if (r.status !== 204) {
+      if (ctype.includes('application/json')) {
+        data = await r.json().catch(() => null);
+      } else {
+        const text = await r.text().catch(() => '');
+        if (text) {
+          try { data = JSON.parse(text); } catch (_) { data = { message: text.slice(0, 500) }; }
+        }
+      }
+    }
+    return {
+      ok: r.ok,
+      status: r.status,
+      data,
+      error: r.ok ? '' : apiMessage(data, r.status),
+    };
+  } catch (e) {
+    const aborted = e && e.name === 'AbortError';
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: aborted ? 'Control plane request timed out' : 'Control plane unreachable',
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function capabilities() {
+  return apiFetch('/api/v1/system/capabilities');
+}
+
+export async function setupState() {
+  return apiFetch('/api/v1/system/setup');
+}
+
+// The in-tree setup API creates the bootstrap administrator and returns the
+// new setup state. Only the two documented fields are sent.
+export async function setupAdmin(username, password) {
+  return apiFetch('/api/v1/system/setup', {
+    method: 'POST',
+    body: { admin_username: username, password },
+  });
+}
+
+export async function health() {
+  return apiFetch('/health', { timeout: 6000 });
+}
+
+// Probe for the Ocelli tab registration without treating a missing server as
+// a successful empty answer. Web uses this to enter standalone mode.
+export async function tabsProbe() {
+  try {
+    const r = await fetch(base + '/tabs', {
+      credentials: 'same-origin', cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!r.ok) return { ok: false, status: r.status, tabs: [] };
+    const data = await r.json().catch(() => ({}));
+    return { ok: true, status: r.status, tabs: Array.isArray(data.tabs) ? data.tabs : [] };
+  } catch (_) {
+    return { ok: false, status: 0, tabs: [] };
+  }
+}
+
+export async function identityUsers() {
+  return apiFetch('/api/v1/admin/identity/users');
+}
+
+// Upsert one user. The server is expected to validate `reauth` before applying
+// a role/status/password change; it is never persisted by the browser.
+export async function identitySaveUser(user, reauth) {
+  const body = { user };
+  if (reauth && (reauth.password || reauth.otp)) body.reauth = reauth;
+  return apiFetch('/api/v1/admin/identity/users', { method: 'PUT', body });
+}
+
+/* ===== protection ===== */
+
+export async function protection() {
+  return apiFetch('/api/v1/admin/protection');
+}
+
+// Save the flat contract shape {target,schedule,retention,offsite}. Some
+// in-tree control planes route PUT slowly; fall back to POST only on a clear
+// 404/405 for the PUT itself, never after an auth or validation failure.
+export async function saveProtection(config, reauth) {
+  const body = { ...config };
+  if (reauth && (reauth.password || reauth.otp)) body.reauth = reauth;
+  let res = await apiFetch('/api/v1/admin/protection', { method: 'PUT', body });
+  if (res.status === 404 || res.status === 405) {
+    res = await apiFetch('/api/v1/admin/protection', { method: 'POST', body });
+  }
+  return res;
+}
+
+export async function testProtection(config) {
+  return apiFetch('/api/v1/admin/protection/test', { method: 'POST', body: config || {} });
+}
+
+export async function startProtectionBackup(reauth) {
+  const body = reauth && (reauth.password || reauth.otp) ? { reauth } : {};
+  return apiFetch('/api/v1/admin/protection/backup', { method: 'POST', body });
+}
+
+export async function startProtectionVerify(reauth) {
+  const body = reauth && (reauth.password || reauth.otp) ? { reauth } : {};
+  return apiFetch('/api/v1/admin/protection/verify', { method: 'POST', body });
+}
+
+export async function protectionJob(id) {
+  return apiFetch('/api/v1/admin/jobs/' + encodeURIComponent(id));
+}
+
+export async function restoreProtection(snapshot, confirm, reauth) {
+  const body = { snapshot, confirm };
+  if (reauth && (reauth.password || reauth.otp)) body.reauth = reauth;
+  return apiFetch('/api/v1/admin/protection/restore', { method: 'POST', body });
+}
+
+// The recovery-kit endpoint is not part of the minimal in-tree control plane
+// yet. The UI calls it only on explicit request and renders the 404 as an
+// unavailable state; it never invents a kit.
+export async function requestRecoveryKit(reauth) {
+  const body = reauth && (reauth.password || reauth.otp) ? { reauth } : {};
+  return apiFetch('/api/v1/admin/protection/recovery-kit', { method: 'POST', body });
+}
+
 export async function search(query) {
   const r = await req('/api/search', {
     method: 'POST',

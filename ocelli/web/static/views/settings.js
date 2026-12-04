@@ -1,0 +1,722 @@
+// views/settings.js — control-plane landing, Identity, Data, Sensors, System,
+// and Danger Zone. All server state is capability-gated: a 404 or unreachable
+// control plane renders an explicit unavailable state, never an empty success.
+import * as C from '../components.js';
+import * as api from '../api.js';
+import * as store from '../store.js';
+import { normalizeCapabilities, capState, fmtDuration, timeAgo, firstDefined } from '../lib/format.js';
+import { renderHealthPanels } from './status.js';
+
+const PAGE_META = {
+  identity: {
+    title: 'Identity & Access',
+    sub: 'Administrators, analysts, local accounts, and federated sign-in.',
+  },
+  data: {
+    title: 'Data & Retention',
+    sub: 'Event retention, storage, and the backup window for this deployment.',
+  },
+  sensors: {
+    title: 'Sensors & Integrations',
+    sub: 'Collector liveness, ingestion health, and identity-provider connections.',
+  },
+  system: {
+    title: 'System',
+    sub: 'Capabilities, runtime facts, TLS, retention, updates, and backup state.',
+  },
+  danger: {
+    title: 'Danger Zone',
+    sub: 'Destructive operations, only where the connected control plane advertises them.',
+  },
+};
+
+const SUBNAV = [
+  ['identity', 'Identity'],
+  ['data', 'Data & retention'],
+  ['sensors', 'Sensors'],
+  ['protection', 'Protection'],
+  ['system', 'System'],
+  ['danger', 'Danger zone'],
+];
+
+let capsPromise = null;
+let identityPromise = null;
+let statusPromise = null;
+
+function capsOf(state) {
+  return normalizeCapabilities((state.capabilities && state.capabilities.data) || {});
+}
+
+function capsStatus(state) {
+  return (state.capabilities && state.capabilities.status) || 'unknown';
+}
+
+function hasCaps(state) {
+  return capsStatus(state) === 'available';
+}
+
+function isBlocked(state) {
+  return !state.siemAvailable || !hasCaps(state);
+}
+
+function stateLabel(value, yes = 'available', no = 'not available', unknown = 'not reported') {
+  if (value === 'yes') return yes;
+  if (value === 'no') return no;
+  return unknown;
+}
+
+function connectBody(state) {
+  if (!state.siemAvailable) {
+    return `This Web is running standalone. Ocelli registers the SIEM tab through
+      <span class="mono">GET /tabs</span> and owns this control plane. Supply Chain
+      continues to work without Ocelli.`;
+  }
+  return `The control plane endpoint <span class="mono">GET /api/v1/system/capabilities</span>
+    did not answer successfully. Settings cannot be read or changed in this build.`;
+}
+
+export function controlPlaneBanner(state) {
+  if (!state.siemAvailable) {
+    return C.callout('warn', 'Ocelli control plane not available',
+      `${connectBody(state)}<div class="callout-note">Install or connect the Ocelli server to manage identity, retention, sensors, and system state.</div>`,
+      '<a class="btn pri" href="#/sc-overview">Open Supply Chain</a><button type="button" class="btn" data-settings-refresh>Retry</button>');
+  }
+  const cs = capsStatus(state);
+  if (cs === 'loading' || cs === 'unknown') return C.loading('Checking Ocelli control plane…');
+  if (cs === 'unavailable') {
+    return C.callout('warn', 'Ocelli control plane not available',
+      `${connectBody(state)} The capabilities endpoint returned HTTP ${C.esc((state.capabilities && state.capabilities.http) || 404)}.`,
+      '<button type="button" class="btn" data-settings-refresh>Retry</button>');
+  }
+  if (cs === 'forbidden') {
+    return C.callout('warn', 'Administrator access required',
+      `The control plane answered HTTP ${C.esc((state.capabilities && state.capabilities.http) || 401)}. Sign in with an administrator account to view this page.`,
+      '<button type="button" class="btn" data-settings-refresh>Retry</button>');
+  }
+  if (cs === 'error') {
+    return C.callout('bad', 'Ocelli control plane unreachable',
+      C.esc((state.capabilities && state.capabilities.error) || 'The request failed.'),
+      '<button type="button" class="btn" data-settings-refresh>Retry</button>');
+  }
+  return '';
+}
+
+export function settingsSubnav(active) {
+  return `<nav class="settings-subnav" aria-label="Settings sections">${SUBNAV.map(([id, label]) =>
+    `<a class="subnav-item${active === id ? ' on' : ''}" href="#/settings/${id}"${active === id ? ' aria-current="page"' : ''}>${C.esc(label)}</a>`).join('')}</nav>`;
+}
+
+function pageHead(title, sub, actions = '') {
+  return C.pagehead('Settings', title, sub, actions);
+}
+
+function refreshAction() {
+  return '<button type="button" class="btn" data-settings-refresh>Refresh</button>';
+}
+
+function blockedPage(state, meta) {
+  return `${pageHead(meta.title, meta.sub, refreshAction())}
+    ${settingsSubnav(state.settingsSub)}
+    ${controlPlaneBanner(state)}
+    ${!state.siemAvailable ? C.emptyState('Settings are unavailable in standalone Web',
+      'Supply Chain findings, reports, and uploaded report rendering do not require Ocelli. ' +
+      'Connect an Ocelli server to expose this control surface.',
+      '<a class="btn pri" href="#/sc-overview">Open Supply Chain</a>')
+      : C.emptyState('This build does not expose the control plane',
+        'No settings were loaded and no changes were attempted.',
+        '<button type="button" class="btn" data-settings-refresh>Retry</button>')}`;
+}
+
+function capabilitySummary(state) {
+  const caps = capsOf(state);
+  const cs = capsStatus(state);
+  if (cs !== 'available') return '';
+  return `<div class="caps-strip" aria-label="Capability summary">
+    ${C.statusPill(caps.backup.state, `protection ${stateLabel(caps.backup.state)}`)}
+    ${C.statusPill(caps.backup.offsite === 'no' ? 'warn' : caps.backup.offsite, `off-site ${caps.backup.offsite === 'yes' ? 'configured' : caps.backup.offsite === 'no' ? 'absent' : 'not reported'}`)}
+    ${C.statusPill(caps.identity.state, `identity ${stateLabel(caps.identity.state)}`)}
+    ${C.statusPill(caps.offline, 'offline-first')}
+    ${caps.apiVersion ? `<span class="caps-version mono">API ${C.esc(caps.apiVersion)}</span>` : ''}
+  </div>`;
+}
+
+const LANDING_CARDS = [
+  ['identity', 'Identity & Access', 'Administrators, roles, MFA, and federated sign-in.', 'identity'],
+  ['data', 'Data & Retention', 'Event retention, storage backend, and the backup window.', 'storage'],
+  ['sensors', 'Sensors & Integrations', 'Collector liveness, ingest, GeoIP, and identity providers.', 'geoip'],
+  ['protection', 'Protection', 'Encrypted backups, off-site copies, verification, and restore points.', 'backup'],
+  ['system', 'System', 'Capabilities, version, TLS, retention, updates, and backup state.', 'system'],
+  ['danger', 'Danger Zone', 'Destructive operations, gated by explicit confirmation.', 'danger'],
+];
+
+function cardState(state, key) {
+  const caps = capsOf(state);
+  if (capsStatus(state) !== 'available') return 'unknown';
+  if (key === 'identity') return caps.identity.state;
+  if (key === 'storage') return caps.storage.state;
+  if (key === 'geoip') return caps.geoip;
+  if (key === 'backup') return caps.backup.state;
+  if (key === 'system') return 'yes';
+  if (key === 'danger') return 'unknown';
+  return 'unknown';
+}
+
+function landing(state) {
+  const caps = capsOf(state);
+  const cs = capsStatus(state);
+  const cards = LANDING_CARDS.map(([id, title, desc, key]) =>
+    `<a class="settings-card" href="#/settings/${id}">
+      <span class="settings-card-kicker">Control plane</span>
+      <span class="settings-card-title">${C.esc(title)}</span>
+      <span class="settings-card-desc">${C.esc(desc)}</span>
+      <span class="settings-card-foot">${cs === 'available' ? C.capabilityBadge(cardState(state, key)) : C.capabilityBadge('unknown', 'not reported')}</span>
+    </a>`).join('');
+  return `${pageHead('Control plane', 'Identity, retention, sensors, protection, and system state for this Ocelli deployment.', refreshAction())}
+    ${controlPlaneBanner(state)}
+    ${capabilitySummary(state)}
+    <div class="settings-grid">${cards}</div>
+    ${cs === 'available' ? `<div class="panel settings-note"><h3>Operator note</h3>
+      <p class="dim">Every value on these pages comes from the connected Ocelli control plane. When an endpoint is missing,
+      the page says so and leaves the last known state untouched. No change is reported as saved until the server confirms it.</p>
+    </div>` : ''}`;
+}
+
+/* ===== Identity ===== */
+
+function normalizeUsers(data) {
+  const rows = Array.isArray(data) ? data
+    : Array.isArray(data && data.users) ? data.users
+      : Array.isArray(data && data.data) ? data.data
+        : [];
+  return rows.map((u) => ({
+    id: u.id ?? u.user_id ?? u.username ?? '',
+    username: u.username || u.name || u.login || '',
+    display_name: u.display_name || u.displayName || u.name || '',
+    email: u.email || '',
+    role: u.role || (Array.isArray(u.roles) ? u.roles[0] : '') || 'viewer',
+    enabled: u.enabled !== false && u.disabled !== true && u.status !== 'disabled',
+    mfa: u.mfa === true || u.mfa_enabled === true || u.otp === true || u.totp === true,
+    last_login: u.last_login || u.lastLogin || u.last_seen || '',
+  }));
+}
+
+function roleBadge(role) {
+  const r = String(role || '').toLowerCase();
+  const cls = r === 'admin' ? 'role-admin' : r === 'analyst' ? 'role-analyst' : 'role-viewer';
+  return `<span class="role-badge ${cls}">${C.esc(role || 'viewer')}</span>`;
+}
+
+function identityPage(state) {
+  const meta = PAGE_META.identity;
+  if (isBlocked(state)) return blockedPage(state, meta);
+  const ident = state.identity || {};
+  const users = ident.users || [];
+  const admins = users.filter((u) => String(u.role).toLowerCase() === 'admin').length;
+  const mfa = users.filter((u) => u.mfa).length;
+  let body = '';
+  if (ident.status === 'loading' || ident.status === 'idle') body = C.loading('Loading identities…');
+  else if (ident.status === 'unavailable') {
+    body = `${C.emptyState('Identity API not available',
+      `The control plane answered HTTP ${C.esc(ident.http || 404)} for <span class="mono">GET /api/v1/admin/identity/users</span>. ` +
+      'User administration is not exposed by this Ocelli build. No accounts were changed.',
+      refreshAction())}
+      <div class="panel"><h3>What is available</h3>${C.capabilityRow('Local identity', capsOf(state).identity.local)}${C.capabilityRow('OIDC', capsOf(state).identity.oidc)}${C.capabilityRow('SAML', capsOf(state).identity.saml)}</div>`;
+  } else if (ident.status === 'forbidden') {
+    body = C.callout('warn', 'Administrator access required', C.esc(ident.error || 'The identity endpoint rejected this session.'), refreshAction());
+  } else if (ident.status === 'error') {
+    body = C.callout('bad', 'Identity endpoint unavailable', C.esc(ident.error || 'The request failed.'), refreshAction());
+  } else {
+    const rows = users.map((u, i) => `<tr>
+      <td class="ti">${C.esc(u.username || '—')}<div class="row-sub">${C.esc(u.display_name || '')}</div></td>
+      <td>${roleBadge(u.role)}</td>
+      <td>${u.mfa ? C.statusPill('yes', 'MFA') : C.statusPill('unknown', 'no MFA')}</td>
+      <td>${u.enabled ? C.statusPill('yes', 'enabled') : C.statusPill('no', 'disabled')}</td>
+      <td class="dim">${C.esc(u.last_login ? timeAgo(u.last_login) : 'never')}</td>
+      <td class="row-actions"><button type="button" class="btn" data-identity-edit="${i}">Edit</button><button type="button" class="btn" data-identity-disable="${i}"${u.enabled ? '' : ' disabled'}>Disable</button></td>
+    </tr>`).join('');
+    body = `<div class="kpis">
+        ${C.stat('Identities', users.length, { accent: true })}
+        ${C.stat('Admins', admins, { cls: admins ? '' : 'crit' })}
+        ${C.stat('MFA enrolled', mfa, { sub: users.length ? `${Math.round((mfa / users.length) * 100)}%` : '' })}
+      </div>
+      <div class="panel">
+        <div class="huntbar"><h3 style="margin:0">Accounts</h3><span class="spacer"></span><button type="button" class="btn pri" data-identity-new>Add user</button></div>
+        ${users.length ? `<table><thead><tr><th>User</th><th>Role</th><th>MFA</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No identities returned by the control plane.</div>'}
+        <div class="mnote">Role, password, and status changes are applied by Ocelli. This UI sends re-authentication fields; the server must verify them before applying a change.</div>
+      </div>`;
+  }
+  return `${pageHead(meta.title, meta.sub, refreshAction())}
+    ${settingsSubnav('identity')}
+    ${controlPlaneBanner(state)}
+    ${body}`;
+}
+
+/* ===== Data & Retention ===== */
+
+function retentionFacts(state) {
+  const st = state.status || {};
+  const cfg = st.config || {};
+  const caps = capsOf(state);
+  const raw = caps.raw || {};
+  const capRet = raw.retention;
+  let capDays = null;
+  if (typeof capRet === 'number') capDays = capRet;
+  else if (capRet && typeof capRet === 'object') capDays = firstDefined(capRet.days, capRet.retention_days, null);
+  return {
+    days: cfg.retention_days ?? capDays ?? null,
+    database: cfg.database || '',
+    backend: caps.storage.backend || '',
+    state: caps.storage.state,
+  };
+}
+
+function dataPage(state) {
+  const meta = PAGE_META.data;
+  if (isBlocked(state)) return blockedPage(state, meta);
+  const facts = retentionFacts(state);
+  const counts = (state.status && state.status.counts) || {};
+  const total = Object.values(counts).reduce((a, b) => a + Number(b || 0), 0);
+  const days = facts.days;
+  return `${pageHead(meta.title, meta.sub, refreshAction())}
+    ${settingsSubnav('data')}
+    ${controlPlaneBanner(state)}
+    <div class="kpis">
+      ${C.stat('Retention', days == null ? 'not reported' : `${days} days`, { accent: true })}
+      ${C.stat('Stored events', total || '—', { sub: 'current process view' })}
+      ${C.stat('Storage backend', facts.backend || 'not reported')}
+    </div>
+    <div class="grid">
+      ${C.panel('Retention policy', `
+        <div class="kv"><span>Event retention</span><b>${days == null ? 'not reported' : `${C.esc(days)} days`}</b></div>
+        <div class="kv"><span>Storage backend</span><b>${C.capabilityBadge(facts.state, facts.backend || undefined)}</b></div>
+        <div class="kv"><span>Database</span><b class="mono dim">${C.esc(facts.database || 'not reported')}</b></div>
+        <div class="kv"><span>Policy source</span><b>Ocelli server</b></div>
+        <div class="mnote">Retention is enforced by the Ocelli server. This build does not advertise a retention-edit
+          endpoint, so the control below is read-only rather than pretending a change was saved.</div>`)}
+      ${C.panel('Protection window', `
+        <p class="dim">Protection retention is configured with the backup target in Settings › Protection once that
+          capability is advertised by the control plane.</p>
+        ${C.capabilityRow('Protection', capsOf(state).backup.state)}
+        ${C.capabilityRow('Schedule', capsOf(state).backup.schedule)}
+        ${C.capabilityRow('Restore', capsOf(state).backup.restore)}
+        <div class="mnote">An off-site copy is a separate control from local retention. Local-only backups do not satisfy an off-site requirement.</div>`)}
+    </div>
+    <div class="panel">
+      <h3>Edit retention · unavailable</h3>
+      <fieldset class="fieldset" disabled aria-describedby="retention-unavailable">
+        <div class="form-grid">
+          ${C.field({ id: 'retentionDays', label: 'Keep events for (days)', type: 'number', value: days ?? 30, min: 1, max: 3650, help: 'Server-side retention policy.' })}
+          ${C.field({ id: 'retentionMode', label: 'Maintenance window', type: 'select', value: 'daily', options: [{ value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly' }] })}
+        </div>
+      </fieldset>
+      <div class="field-help" id="retention-unavailable">Editing is disabled because the connected control plane does not advertise a retention endpoint. No request was sent.</div>
+    </div>`;
+}
+
+/* ===== Sensors & Integrations ===== */
+
+function sensorsPage(state) {
+  const meta = PAGE_META.sensors;
+  if (isBlocked(state)) return blockedPage(state, meta);
+  const caps = capsOf(state);
+  const st = state.status || {};
+  const sources = st.sources || [];
+  const ingest = st.ingest || {};
+  const srcRows = sources.map((s) => {
+    const live = s.last && !s.stale;
+    return `<tr><td><span class="okdot${live ? '' : ' dimdot'}"></span>${C.esc(s.source)}</td><td class="dim">${C.esc(s.host)}</td><td>${C.esc(s.count || 0)}</td><td class="dim">${C.esc(s.last ? timeAgo(s.last) : 'never')}${s.stale ? ' · stale' : ''}</td></tr>`;
+  }).join('') || '<tr><td colspan="4" class="empty">No collector sources reported.</td></tr>';
+  return `${pageHead(meta.title, meta.sub, refreshAction())}
+    ${settingsSubnav('sensors')}
+    ${controlPlaneBanner(state)}
+    <div class="grid">
+      ${C.panel('Connections', `
+        ${C.capabilityRow('Ocelli SIEM tab', state.siemAvailable ? 'yes' : 'no', 'registered by GET /tabs')}
+        ${C.capabilityRow('Web consumer', caps.web)}
+        ${C.capabilityRow('GeoIP enrichment', caps.geoip)}
+        ${C.capabilityRow('Local identity', caps.identity.local)}
+        ${C.capabilityRow('OIDC', caps.identity.oidc)}
+        ${C.capabilityRow('SAML', caps.identity.saml)}
+        ${C.capabilityRow('Offline mode', caps.offline)}`)}
+      ${C.panel('Ingest quality', `
+        <div class="kv"><span>Accepted</span><b>${C.esc(ingest.accepted || 0)}</b></div>
+        <div class="kv"><span>Rejected</span><b class="${ingest.rejected ? 'bad' : ''}">${C.esc(ingest.rejected || 0)}</b></div>
+        <div class="kv"><span>Alerts generated</span><b>${C.esc(ingest.alerts_generated || 0)}</b></div>
+        <div class="kv"><span>Last rejection</span><b class="dim">${C.esc(ingest.last_reject || 'none')}</b></div>
+        <div class="mnote">Counters cover this server process; they reset on restart. Add sensors against the Ocelli
+          ingest endpoint configured on the server; credentials are not displayed in Web.</div>`)}
+    </div>
+    <div class="panel"><h3>Collector health</h3>
+      <table><thead><tr><th>Source</th><th>Host</th><th>Events</th><th>Last seen</th></tr></thead><tbody>${srcRows}</tbody></table>
+      <div class="mnote">A green dot means the source delivered an event in the last five minutes. Stale sources are not counted as healthy.</div>
+    </div>`;
+}
+
+/* ===== System ===== */
+
+function capRows(caps) {
+  return [
+    ['Backup / protection', caps.backup.state, caps.backup.local === 'yes' ? 'local repository present' : 'local repository not reported'],
+    ['Off-site backup', caps.backup.offsite === 'no' ? 'warn' : caps.backup.offsite, caps.backup.offsite === 'no' ? 'not configured' : '', caps.backup.offsite === 'no' ? 'absent' : undefined],
+    ['Backup schedule', caps.backup.schedule],
+    ['Restore', caps.backup.restore],
+    ['Identity', caps.identity.state, [caps.identity.local === 'yes' ? 'local' : '', caps.identity.oidc === 'yes' ? 'OIDC' : '', caps.identity.saml === 'yes' ? 'SAML' : ''].filter(Boolean).join(' · ')],
+    ['Storage', caps.storage.state, caps.storage.backend || ''],
+    ['Hardware seal', caps.seal.state, caps.seal.tpm2 === 'yes' ? 'TPM 2.0' : caps.seal.tpm2 === 'no' ? 'no TPM' : ''],
+    ['High availability', caps.ha],
+    ['Web', caps.web],
+    ['GeoIP', caps.geoip],
+    ['Offline-first', caps.offline],
+    ['Update channel', capState(caps, 'update'), 'not reported by this control plane'],
+  ].map(([label, state, detail, stateLabel]) => C.capabilityRow(label, state, detail || '', stateLabel)).join('');
+}
+
+function systemPage(state) {
+  const meta = PAGE_META.system;
+  if (isBlocked(state)) return blockedPage(state, meta);
+  const caps = capsOf(state);
+  const st = state.status || {};
+  const cfg = st.config || {};
+  const version = st.version || caps.version || caps.apiVersion || 'not reported';
+  const tls = cfg.tls === true ? 'yes' : cfg.tls === false ? 'no' : capState(caps, 'tls');
+  const retention = retentionFacts(state).days;
+  const update = capState(caps, 'update');
+  const backupState = caps.backup.state;
+  return `${pageHead(meta.title, meta.sub, refreshAction())}
+    ${settingsSubnav('system')}
+    ${controlPlaneBanner(state)}
+    <div class="kpis">
+      ${C.stat('Version', version, { accent: true })}
+      ${C.stat('TLS', stateLabel(tls, 'enabled', 'off'), { cls: tls === 'no' ? 'crit' : '' })}
+      ${C.stat('Retention', retention == null ? 'not reported' : `${retention} days`)}
+      ${C.stat('Backup', stateLabel(backupState), { cls: backupState === 'yes' ? '' : 'med' })}
+      ${C.stat('Update', stateLabel(update), { cls: update === 'yes' ? '' : 'med' })}
+    </div>
+    <div class="grid">
+      ${C.panel('Capabilities', `<div class="cap-list">${capRows(caps)}</div><div class="mnote">Capability states come from <span class="mono">GET /api/v1/system/capabilities</span>. “Not reported” is not treated as healthy.</div>`)}
+      ${C.panel('Runtime facts', `
+        <div class="kv"><span>Version</span><b>${C.esc(version)}</b></div>
+        <div class="kv"><span>TLS listener</span><b>${C.statusPill(tls, tls === 'yes' ? 'enabled' : tls === 'no' ? 'off' : 'not reported')}</b></div>
+        <div class="kv"><span>Auth enforced</span><b>${cfg.auth_enforced === true ? 'yes' : cfg.auth_enforced === false ? 'no' : 'not reported'}</b></div>
+        <div class="kv"><span>Retention</span><b>${retention == null ? 'not reported' : `${C.esc(retention)} days`}</b></div>
+        <div class="kv"><span>Database</span><b class="mono dim">${C.esc(cfg.database || 'not reported')}</b></div>
+        <div class="kv"><span>Uptime</span><b>${(st.uptime_seconds || cfg.uptime_seconds) ? C.esc(fmtDuration(st.uptime_seconds || cfg.uptime_seconds)) : 'not reported'}</b></div>
+        <div class="kv"><span>Off-site</span><b>${C.capabilityBadge(caps.backup.offsite === 'no' ? 'warn' : caps.backup.offsite, caps.backup.offsite === 'yes' ? 'configured' : caps.backup.offsite === 'no' ? 'absent' : undefined)}</b></div>
+        <div class="mnote">System facts are read-only. Changes are applied by Ocelli, not by editing files from the dashboard.</div>`)}
+    </div>
+    <div class="panel">
+      <h3>Update & backup status</h3>
+      <div class="status-grid">
+        <div class="status-card"><span class="status-label">Update channel</span>${C.capabilityBadge(update)}<span class="status-detail">${update === 'unknown' ? 'The control plane does not report update state.' : 'Reported by the control plane.'}</span></div>
+        <div class="status-card"><span class="status-label">Local backup</span>${C.capabilityBadge(caps.backup.local)}<span class="status-detail">${caps.backup.local === 'no' ? 'No local protection repository is present.' : 'Local repository state from the control plane.'}</span></div>
+        <div class="status-card"><span class="status-label">Off-site copy</span>${C.capabilityBadge(caps.backup.offsite === 'no' ? 'warn' : caps.backup.offsite, caps.backup.offsite === 'yes' ? 'configured' : caps.backup.offsite === 'no' ? 'absent' : undefined)}<span class="status-detail">${caps.backup.offsite === 'no' ? 'Local-only protection is not an off-site backup.' : 'Off-site state from the control plane.'}</span></div>
+      </div>
+    </div>
+    <details class="settings-details">
+      <summary>Operational health, ingest, and audit trail</summary>
+      ${renderHealthPanels(state, { runtime: false })}
+    </details>`;
+}
+
+/* ===== Danger Zone ===== */
+
+function dangerPage(state) {
+  const meta = PAGE_META.danger;
+  if (isBlocked(state)) return blockedPage(state, meta);
+  const caps = capsOf(state);
+  const erase = capState(caps, 'danger.erase');
+  const sessions = capState(caps, 'identity.sessions');
+  return `${pageHead(meta.title, meta.sub, refreshAction())}
+    ${settingsSubnav('danger')}
+    ${controlPlaneBanner(state)}
+    ${C.callout('warn', 'These controls change or remove data',
+      'Nothing on this page runs from a shell command. Every available operation requires a typed confirmation and administrator re-authentication. Operations the control plane does not advertise are shown disabled and are never attempted.')}
+    <div class="grid">
+      ${C.dangerZone({
+        id: 'danger-erase', title: 'Erase local event data',
+        body: '<p>Removes stored events and cases from this Ocelli deployment. Protection snapshots are separate and are not deleted by this action.</p>',
+        disabled: erase !== 'yes',
+        reason: 'The connected control plane does not advertise a data-erasure endpoint. No request will be sent.',
+        actions: `<button type="button" class="btn danger" disabled>Erase all event data</button>`,
+      })}
+      ${C.dangerZone({
+        id: 'danger-sessions', title: 'Revoke all sessions',
+        body: '<p>Forces every signed-in administrator and analyst to authenticate again. Use this after a credential or device loss.</p>',
+        disabled: sessions !== 'yes',
+        reason: 'Session revocation is not advertised by this control plane. Sign out individually from the account menu instead.',
+        actions: '<button type="button" class="btn danger" disabled>Revoke sessions</button>',
+      })}
+    </div>
+    <div class="panel"><h3>Why these controls are disabled</h3>
+      <p class="dim">A danger-zone button is enabled only when the server explicitly reports the capability. A missing capability is
+        treated as unavailable, not as permission. Destructive operations also require a specific confirmation phrase and a fresh
+        re-authentication; the server remains the authority for both checks.</p>
+      <div class="cap-list">
+        ${C.capabilityRow('Data erasure', erase)}
+        ${C.capabilityRow('Session revocation', sessions)}
+        ${C.capabilityRow('Protection restore', caps.backup.restore)}
+      </div>
+    </div>`;
+}
+
+export function renderSettings(state) {
+  const sub = state.settingsSub || '';
+  if (!sub) return landing(state);
+  if (sub === 'identity') return identityPage(state);
+  if (sub === 'data') return dataPage(state);
+  if (sub === 'sensors') return sensorsPage(state);
+  if (sub === 'system') return systemPage(state);
+  if (sub === 'danger') return dangerPage(state);
+  return landing(state);
+}
+
+/* ===== loading ===== */
+
+export async function ensureCapabilities(force = false) {
+  const state = store.state;
+  if (!state.siemAvailable) {
+    store.set({ capabilities: { status: 'standalone', http: 0, data: null, error: 'Ocelli control plane not available', at: Date.now() } });
+    return store.state.capabilities;
+  }
+  const current = state.capabilities || {};
+  const fresh = current.status === 'available' && Date.now() - (current.at || 0) < 60000;
+  if (!force && fresh) return current;
+  if (capsPromise) return capsPromise;
+  store.set({ capabilities: { ...current, status: current.status === 'available' ? 'available' : 'loading', error: '' } });
+  capsPromise = (async () => {
+    const res = await api.capabilities();
+    const status = res.ok ? 'available'
+      : res.status === 404 || res.status === 501 ? 'unavailable'
+        : res.status === 401 || res.status === 403 ? 'forbidden'
+          : 'error';
+    const payload = {
+      status,
+      http: res.status,
+      data: res.ok ? res.data : null,
+      error: res.ok ? '' : res.error,
+      at: Date.now(),
+    };
+    store.set({ capabilities: payload });
+    return payload;
+  })().finally(() => { capsPromise = null; });
+  return capsPromise;
+}
+
+export async function loadIdentity(force = false) {
+  const state = store.state;
+  if (!state.siemAvailable || !hasCaps(state)) return;
+  const current = state.identity || {};
+  if (!force && current.status === 'ok') return;
+  if (identityPromise) return identityPromise;
+  store.set({ identity: { ...current, status: 'loading', error: '' } });
+  identityPromise = (async () => {
+    const res = await api.identityUsers();
+    if (res.ok) {
+      store.set({ identity: { status: 'ok', users: normalizeUsers(res.data), error: '', http: res.status } });
+    } else {
+      const status = res.status === 404 || res.status === 501 ? 'unavailable'
+        : res.status === 401 || res.status === 403 ? 'forbidden' : 'error';
+      store.set({ identity: { ...(store.state.identity || {}), status, users: [], error: res.error, http: res.status } });
+    }
+  })().finally(() => { identityPromise = null; });
+  return identityPromise;
+}
+
+export async function loadStatusData(force = false) {
+  const state = store.state;
+  if (!state.siemAvailable) return;
+  if (statusPromise) return statusPromise;
+  if (!force && state.status && state.statusAt && Date.now() - state.statusAt < 30000) return;
+  statusPromise = (async () => {
+    try {
+      const [status, audit, detections] = await Promise.all([
+        api.status(), api.audit(50), api.detections(),
+      ]);
+      store.set({ status, audit, detections, statusAt: Date.now() });
+    } catch (e) {
+      store.set({ status: null, audit: [], detections: null, statusAt: Date.now(), statusError: e.message });
+    }
+  })().finally(() => { statusPromise = null; });
+  return statusPromise;
+}
+
+export async function loadSettings(force = false) {
+  const state = store.state;
+  const sub = state.settingsSub || '';
+  await ensureCapabilities(force);
+  if (!store.state.siemAvailable) return;
+  if (hasCaps(store.state) && sub === 'identity') await loadIdentity(force);
+  if (hasCaps(store.state) && ['system', 'sensors', 'data', 'danger'].includes(sub)) {
+    await loadStatusData(force);
+  }
+}
+
+/* ===== interaction ===== */
+
+function roledUsers() {
+  return (store.state.identity && store.state.identity.users) || [];
+}
+
+function dialogRoot() {
+  let root = document.getElementById('dialogRoot');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'dialogRoot';
+    document.body.appendChild(root);
+  }
+  return root;
+}
+
+function formError(id, msg) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = msg;
+}
+
+function readReauth() {
+  const password = (document.getElementById('reauthPassword') || {}).value || '';
+  const otp = (document.getElementById('reauthOtp') || {}).value || '';
+  return { password, otp };
+}
+
+function openUserDialog(user) {
+  const editing = !!user;
+  const u = user || { role: 'analyst', enabled: true };
+  const idx = editing ? roledUsers().indexOf(user) : -1;
+  const body = `<form id="identityForm" class="dialog-form" novalidate>
+    <div class="form-grid">
+      ${C.field({ id: 'userUsername', label: 'Username', value: u.username || '', required: !editing, disabled: editing, autocomplete: 'off', help: 'Letters, numbers, dot, dash, underscore.' })}
+      ${C.field({ id: 'userDisplay', label: 'Display name', value: u.display_name || '', autocomplete: 'off' })}
+      ${C.field({ id: 'userEmail', label: 'Email', type: 'email', value: u.email || '', autocomplete: 'off' })}
+      ${C.field({ id: 'userRole', label: 'Role', type: 'select', value: u.role || 'analyst', options: [{ value: 'admin', label: 'Administrator' }, { value: 'analyst', label: 'Analyst' }, { value: 'viewer', label: 'Viewer' }] })}
+      ${C.field({ id: 'userPassword', label: editing ? 'Reset password (optional)' : 'Initial password', type: 'password', required: !editing, autocomplete: 'new-password', help: 'At least 12 characters. Never stored in the browser.' })}
+      ${C.field({ id: 'userConfirm', label: 'Confirm password', type: 'password', required: !editing, autocomplete: 'new-password' })}
+    </div>
+    <label class="checkline" for="userEnabled"><input type="checkbox" id="userEnabled"${u.enabled !== false ? ' checked' : ''}><span>Account enabled</span></label>
+    <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
+      <div class="form-grid">
+        ${C.field({ id: 'reauthPassword', label: 'Your current password', type: 'password', required: true, autocomplete: 'current-password', help: 'Sent only with this request; never persisted.' })}
+        ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
+      </div>
+    </fieldset>
+    <div id="identityFormError" class="form-error" role="alert"></div>
+    <input type="hidden" id="identityIndex" value="${idx}">
+    <input type="hidden" id="identityEditing" value="${editing ? '1' : '0'}">
+  </form>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'identityDialog',
+    title: editing ? `Edit ${u.username || 'user'}` : 'Add identity',
+    eyebrow: 'Identity & Access',
+    body,
+    wide: true,
+    actions: `<button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" form="identityForm" class="btn pri" id="identitySave">${editing ? 'Save changes' : 'Create user'}</button>`,
+  });
+  C.openDialog('identityDialog');
+  const form = document.getElementById('identityForm');
+  if (!form) return;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formError('identityFormError', '');
+    const btn = document.getElementById('identitySave');
+    const editingNow = document.getElementById('identityEditing').value === '1';
+    const username = (document.getElementById('userUsername').value || '').trim();
+    const password = document.getElementById('userPassword').value || '';
+    const confirm = document.getElementById('userConfirm').value || '';
+    const role = document.getElementById('userRole').value;
+    const reauth = readReauth();
+    if (!/^[A-Za-z0-9._-]{2,64}$/.test(username)) { formError('identityFormError', 'Username must be 2–64 letters, numbers, dot, dash, or underscore.'); return; }
+    if (password && password.length < 12) { formError('identityFormError', 'Password must be at least 12 characters.'); return; }
+    if (password !== confirm) { formError('identityFormError', 'Passwords do not match.'); return; }
+    if (!reauth.password) { formError('identityFormError', 'Re-authentication is required before changing an account.'); return; }
+    if (!['admin', 'analyst', 'viewer'].includes(role)) { formError('identityFormError', 'Choose a valid role.'); return; }
+    const payload = {
+      id: editingNow ? (u.id || username) : undefined,
+      username,
+      display_name: (document.getElementById('userDisplay').value || '').trim(),
+      email: (document.getElementById('userEmail').value || '').trim(),
+      role,
+      enabled: document.getElementById('userEnabled').checked,
+    };
+    if (password) payload.password = password;
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    const res = await api.identitySaveUser(payload, reauth);
+    if (res.ok) {
+      C.closeDialog('identityDialog');
+      C.toast(editingNow ? 'Identity updated.' : 'Identity created.', 'ok');
+      await loadIdentity(true);
+    } else {
+      formError('identityFormError', res.error || 'The control plane rejected the change.');
+      if (btn) { btn.disabled = false; btn.textContent = editingNow ? 'Save changes' : 'Create user'; }
+    }
+  });
+}
+
+function openDisableDialog(user) {
+  const phrase = `DISABLE ${user.username}`;
+  const body = `<p>Disabling <b>${C.esc(user.username)}</b> immediately ends its ability to sign in. Existing sessions may remain valid until they expire.</p>
+    <div class="confirm-box"><span class="confirm-label">Type <code>${C.esc(phrase)}</code> to confirm</span>
+      <input class="search" id="disableConfirm" autocomplete="off" spellcheck="false" aria-describedby="disableConfirmHelp" data-autofocus>
+      <div class="field-help" id="disableConfirmHelp">Case-sensitive. This phrase is specific to this account.</div>
+    </div>
+    <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
+      <div class="form-grid">
+        ${C.field({ id: 'reauthPassword', label: 'Your current password', type: 'password', required: true, autocomplete: 'current-password' })}
+        ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
+      </div>
+    </fieldset>
+    <div id="disableError" class="form-error" role="alert"></div>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'disableDialog', title: `Disable ${user.username}`, eyebrow: 'Danger zone',
+    body, actions: '<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn danger" id="disableSubmit">Disable account</button>',
+  });
+  C.openDialog('disableDialog');
+  document.getElementById('disableSubmit').addEventListener('click', async () => {
+    const typed = document.getElementById('disableConfirm').value;
+    const btn = document.getElementById('disableSubmit');
+    if (typed !== phrase) { formError('disableError', `Type exactly: ${phrase}`); return; }
+    const reauth = readReauth();
+    if (!reauth.password) { formError('disableError', 'Re-authentication is required.'); return; }
+    btn.disabled = true; btn.textContent = 'Disabling…';
+    const res = await api.identitySaveUser({ id: user.id || user.username, username: user.username, enabled: false }, reauth);
+    if (res.ok) {
+      C.closeDialog('disableDialog');
+      C.toast(`Disabled ${user.username}.`, 'ok');
+      await loadIdentity(true);
+    } else {
+      formError('disableError', res.error || 'The control plane rejected the change.');
+      btn.disabled = false; btn.textContent = 'Disable account';
+    }
+  });
+}
+
+export function wireSettings() {
+  document.querySelectorAll('[data-settings-refresh]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => {
+      loadSettings(true).then(() => {
+        C.toast('Control plane state refreshed.', 'ok');
+      });
+    });
+  });
+  document.querySelectorAll('[data-identity-new]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => openUserDialog(null));
+  });
+  document.querySelectorAll('[data-identity-edit]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => {
+      const u = roledUsers()[parseInt(b.dataset.identityEdit, 10)];
+      if (u) openUserDialog(u);
+    });
+  });
+  document.querySelectorAll('[data-identity-disable]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => {
+      const u = roledUsers()[parseInt(b.dataset.identityDisable, 10)];
+      if (u) openDisableDialog(u);
+    });
+  });
+}

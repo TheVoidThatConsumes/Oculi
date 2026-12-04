@@ -21,7 +21,7 @@ export function renderDependencies(state) {
 
   const all = rep.findings || [];
   const deps = all.filter(isDep);
-  const pkgsMap = {};
+  const pkgsMap = Object.create(null);
 
   // SBOM packages (CycloneDX/SPDX normalized by the server).
   (rep.dependencies || []).forEach((d) => {

@@ -22,7 +22,7 @@ HOME = Path.home()
 BASE = HOME / ".local" / "state" / "ocelli-backup"
 REPO = BASE / "repo"
 PASSWORD = BASE / "password"
-CONFIG = BASE / "protection.json"
+CONFIG = HOME / ".local" / "state" / "ocelli" / "control" / "protection.json"
 RESTIC = HOME / ".local" / "bin" / "restic"
 BACKUP_SCRIPT = HOME / ".local" / "bin" / "ocelli-backup"
 RESTORE_ROOT = Path("/tmp") / "ocelli-restore"
@@ -125,7 +125,7 @@ def _write_protection(data: dict[str, Any]) -> dict[str, Any]:
     current["target"].pop("secret", None)
     current["target"].pop("access_key", None)
     current["target"].pop("secret_key", None)
-    BASE.mkdir(parents=True, exist_ok=True)
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG.with_suffix(".tmp")
     tmp.write_text(json.dumps(current, indent=2) + "\n")
     os.chmod(tmp, 0o600)
