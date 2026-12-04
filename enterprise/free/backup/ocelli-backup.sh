@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Encrypted, compressed, incremental backup for the single-node Ocelli profile.
+#
+# The repository is local staging. Set OCELLI_BACKUP_REMOTE to an rclone
+# destination (for example an S3-compatible bucket with versioning/object
+# lock) to also push the repository off-box.
+set -euo pipefail
+umask 077
+
+HOME_DIR="${HOME:?}"
+BASE="$HOME_DIR/.local/state/ocelli-backup"
+REPO="$BASE/repo"
+STAGING="$BASE/staging"
+PASSWORD_FILE="$BASE/password"
+RESTIC="$HOME_DIR/.local/bin/restic"
+STATE="$HOME_DIR/.local/state/ocelli-free"
+OCELLI_STATE="$HOME_DIR/.local/state/ocelli"
+LOG="$BASE/logs/backup-$(date +%F).log"
+
+mkdir -p "$BASE/logs" "$STAGING"
+exec >>"$LOG" 2>&1
+echo "=== $(date -Is) backup start ==="
+
+if [ ! -x "$RESTIC" ]; then
+    echo "restic not found at $RESTIC" >&2
+    exit 1
+fi
+if [ ! -s "$PASSWORD_FILE" ]; then
+    echo "restic password file missing: $PASSWORD_FILE" >&2
+    exit 1
+fi
+
+export RESTIC_REPOSITORY="$REPO"
+export RESTIC_PASSWORD_FILE="$PASSWORD_FILE"
+
+# A failed/interrupted run can leave a stale lock. This only removes locks
+# whose owning process is gone.
+"$RESTIC" unlock >/dev/null 2>&1 || true
+
+rm -rf "$STAGING"
+mkdir -p "$STAGING"
+
+# Consistent logical dumps. The physical WAL/base backup remains a separate
+# PITR layer; these dumps are the portable recovery set.
+PGPW="$(cat "$STATE/pg-password")"
+docker exec -e PGPASSWORD="$PGPW" ocelli-free-postgres \
+    pg_dump -U postgres -Fc -Z 9 -d ocelli > "$STAGING/ocelli.dump"
+docker exec -e PGPASSWORD="$PGPW" ocelli-free-postgres \
+    pg_dump -U postgres -Fc -Z 9 -d keycloak > "$STAGING/keycloak.dump"
+docker exec -e PGPASSWORD="$PGPW" ocelli-free-postgres \
+    pg_dumpall -U postgres --globals-only > "$STAGING/globals.sql"
+
+# Consistent OpenBao raft snapshot; config and recovery material are also in
+# the file set below.
+if [ -x "$HOME_DIR/.local/opt/openbao-hsm/bao" ] \
+        && [ -s "$STATE/openbao-root-token" ]; then
+    if BAO_ADDR=https://127.0.0.1:8200 \
+        BAO_CACERT="$HOME_DIR/.config/ocelli/free/tls/ca.crt" \
+        BAO_TOKEN="$(cat "$STATE/openbao-root-token")" \
+        "$HOME_DIR/.local/opt/openbao-hsm/bao" \
+        operator raft snapshot save "$STAGING/openbao-raft.snap"; then
+        echo "openbao snapshot: ok"
+    else
+        echo "WARNING: openbao snapshot failed; continuing" >&2
+    fi
+fi
+
+sha256sum "$STAGING"/* > "$STAGING/SHA256SUMS"
+
+paths=(
+    "$HOME_DIR/.config/ocelli"
+    "$HOME_DIR/.local/state/ocelli-free"
+    "$HOME_DIR/.config/systemd/user"
+    "$STAGING"
+)
+if [ -f "$OCELLI_STATE/alerts.jsonl" ]; then
+    paths+=("$OCELLI_STATE/alerts.jsonl")
+fi
+
+set +e
+"$RESTIC" backup \
+    --compression max \
+    --tag ocelli \
+    --host "$(hostname)" \
+    --exclude "$STATE/openbao-raft*" \
+    --exclude '*.pid' \
+    --exclude '*.tmp' \
+    --exclude '*.part' \
+    "${paths[@]}"
+rc=$?
+set -e
+if [ "$rc" -eq 3 ]; then
+    echo "WARNING: restic completed with unreadable files (exit 3)" >&2
+elif [ "$rc" -ne 0 ]; then
+    exit "$rc"
+fi
+
+"$RESTIC" forget \
+    --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune
+
+# Read back a subset of the repository once a week.
+if [ "$(date +%u)" = "7" ]; then
+    "$RESTIC" check --read-data-subset=10%
+fi
+
+if [ -n "${OCELLI_BACKUP_REMOTE:-}" ]; then
+    if command -v rclone >/dev/null 2>&1; then
+        rclone sync "$REPO" "$OCELLI_BACKUP_REMOTE" --checksum
+    else
+        echo "WARNING: OCELLI_BACKUP_REMOTE set but rclone is missing" >&2
+    fi
+fi
+
+rm -rf "$STAGING"
+echo "=== $(date -Is) backup ok ==="

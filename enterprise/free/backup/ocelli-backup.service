@@ -1,0 +1,13 @@
+[Unit]
+Description=Ocelli encrypted backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ocelli-backup
+EnvironmentFile=-%h/.config/ocelli/backup.env
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+TimeoutStartSec=2h
