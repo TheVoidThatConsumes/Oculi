@@ -15,8 +15,10 @@ control-plane surface used by the Web UI and the setup path.
   password/OTP step-up.  Destructive actions also require a typed phrase.
 - Secrets are write-only: never returned by the API, rendered in the browser,
   written to logs, or placed in the routine backup repository.
-- Routine backups exclude `~/.local/state/ocelli-free` and signing keys; the
-  separate recovery kit is stored offline.
+- Routine backups store a sanitized config copy only: database passwords,
+  OIDC client secrets, token paths, private keys, API tokens, TOTP secrets, and
+  recovery codes are removed.  The separate encrypted recovery kit is stored
+  offline and carries the key material.
 
 ## Capability state
 

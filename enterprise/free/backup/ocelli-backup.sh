@@ -65,13 +65,22 @@ if [ -x "$HOME_DIR/.local/opt/openbao-hsm/bao" ] \
     fi
 fi
 
-(cd "$STAGING" && sha256sum * > SHA256SUMS)
+# Routine backups carry a sanitized configuration copy, never live DSNs,
+# TOTP secrets, API tokens, private keys, or remote credentials.
+SANITIZE="$HOME_DIR/.local/bin/ocelli-sanitize-config"
+if [ ! -x "$SANITIZE" ]; then
+    echo "config sanitizer not found at $SANITIZE" >&2
+    exit 1
+fi
+"$SANITIZE" "$HOME_DIR/.config/ocelli" "$STAGING/config"
+
+(cd "$STAGING" && find . -type f ! -name SHA256SUMS -print0 \
+    | sort -z | xargs -0 sha256sum > SHA256SUMS)
 
 # Routine backups carry restore data, not the keys that unlock the platform.
 # OpenBao recovery shares, TPM PINs, root tokens, admin passwords, DSNs and
 # signing keys belong in the separately stored recovery kit.
 paths=(
-    "$HOME_DIR/.config/ocelli"
     "$HOME_DIR/.config/systemd/user"
     "$STAGING"
 )
