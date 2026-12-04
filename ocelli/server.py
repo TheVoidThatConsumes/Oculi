@@ -1784,6 +1784,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(401, {"error": "unauthorized"}); return
         if path == "/api/v1/admin/protection":
             self._json(200, control.protection()); return
+        if path == "/api/v1/admin/identity/users":
+            self._json(200, {"users": self.auth.list_users()}); return
         if path == "/api/v1/admin/protection/snapshots":
             self._json(200, {"snapshots": control.protection()["snapshots"]})
             return
@@ -1827,6 +1829,14 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(200, control.save_protection(body))
             except (OSError, ValueError) as exc:
                 self._json(400, {"error": str(exc)})
+            return
+        if path == "/api/v1/admin/protection/test":
+            kind = str((body.get("target") or {}).get("kind", "local"))[:16]
+            if kind == "local" and control.REPO.exists():
+                self._json(200, {"ok": True, "kind": "local"})
+            else:
+                self._json(400, {"ok": False,
+                                 "error": "target adapter is not configured"})
             return
         if path == "/api/v1/admin/protection/backup":
             try:
