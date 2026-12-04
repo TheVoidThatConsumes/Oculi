@@ -444,6 +444,30 @@ class Auth:
         self.save_users()
         return token
 
+    def update_user(self, username: str, *, role: str | None = None,
+                    tenant: str | None = None, email: str | None = None,
+                    display_name: str | None = None,
+                    disabled: bool | None = None) -> dict[str, Any]:
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        if role is not None:
+            if role not in ROLES:
+                raise ValueError(f"role must be one of {ROLES}")
+            u["role"] = role
+        if tenant is not None:
+            u["tenant"] = str(tenant or "default")[:64] or "default"
+        if email is not None:
+            u["email"] = str(email).strip()[:320]
+        if display_name is not None:
+            u["display_name"] = str(display_name).strip()[:200]
+        if disabled is not None:
+            u["disabled"] = bool(disabled)
+            if disabled:
+                self._clear_sessions(username)
+        self.save_users()
+        return self.scim_user(username)
+
     def set_password(self, username: str, password: str,
                      revoke_tokens: bool = False) -> None:
         u = self._users.get(username)

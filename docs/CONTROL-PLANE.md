@@ -69,8 +69,9 @@ they must not be simulated as complete by the UI.
 `GET /api/v1/admin/protection` (admin) returns non-secret config, status,
 recovery-kit warning, and recent snapshots.
 
-`POST /api/v1/admin/protection` saves target/schedule/retention.  Credentials
-are not accepted here; a later secret-broker endpoint owns them.
+`PUT` or `POST /api/v1/admin/protection` saves target/schedule/retention.
+Credentials are not accepted here; a later secret-broker endpoint owns them.
+`POST /api/v1/admin/protection/test` validates the selected target adapter.
 
 `POST /api/v1/admin/protection/backup` starts a typed backup job.
 `POST /api/v1/admin/protection/verify` starts a repository integrity job.
@@ -83,6 +84,14 @@ are not accepted here; a later secret-broker endpoint owns them.
 The v1 restore is a **staging restore** only; it never cuts over the live
 database.  Live cutover belongs in the recovery console with maintenance mode,
 preflight, rollback, and two-person approval where configured.
+
+## Identity
+
+`GET /api/v1/admin/identity/users` returns the local account list.
+`PUT /api/v1/admin/identity/users` upserts a local account.  The current v1
+implementation requires an administrator session; the UI sends re-auth fields
+but OIDC step-up enforcement is a follow-up gate.  Local password resets use
+the existing 12-character minimum and invalidate that user's sessions.
 
 ## Jobs
 

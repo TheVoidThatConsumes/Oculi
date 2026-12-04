@@ -31,6 +31,7 @@ import http.client
 import json
 import os
 import queue
+import re
 import ssl
 import sys
 import threading
@@ -734,6 +735,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 "saml": self.saml.public_config() if self.saml else
                         {"enabled": False},
             })
+            return
         elif path == "/auth/saml/metadata":
             if not self.saml:
                 self._json(404, {"error": "SAML is not configured"}); return
@@ -1850,6 +1852,40 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, control.setup_state(self)); return
         if not self._ok("admin"):
             self._json(401, {"error": "unauthorized"}); return
+        if path == "/api/v1/admin/identity/users":
+            user = body.get("user") if isinstance(body.get("user"), dict) else body
+            username = str(user.get("username") or user.get("id") or "").strip()[:64]
+            if not username or not re.fullmatch(r"[A-Za-z0-9._-]{2,64}", username):
+                self._json(400, {"error": "valid username required"}); return
+            password = str(user.get("password") or "")
+            role = str(user.get("role") or "viewer")
+            enabled = user.get("enabled", True)
+            try:
+                existing = next((u for u in self.auth.list_users()
+                                 if u["username"] == username), None)
+                if existing is None:
+                    if len(password) < 12:
+                        self._json(400, {"error": "initial password must be at least 12 characters"})
+                        return
+                    self.auth.add_user(username, password, role=role)
+                elif password:
+                    if len(password) < 12:
+                        self._json(400, {"error": "password must be at least 12 characters"})
+                        return
+                    self.auth.set_password(username, password)
+                self.auth.update_user(
+                    username, role=role,
+                    tenant=str(user.get("tenant") or "default"),
+                    email=str(user.get("email") or ""),
+                    display_name=str(user.get("display_name") or ""),
+                    disabled=not bool(enabled))
+                self._audit("identity_user_update", target=username,
+                            detail={"created": existing is None},
+                            critical=True)
+                self._json(200, {"ok": True, "user": self.auth.scim_user(username)})
+            except (OSError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+            return
         if path == "/api/v1/admin/protection":
             try:
                 self._json(200, control.save_protection(body))
