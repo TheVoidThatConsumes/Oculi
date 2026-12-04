@@ -185,3 +185,16 @@ def test_offsite_green_requires_matching_success_marker(tmp_path, monkeypatch):
         "offsite": {"intended": True, "kind": "s3"},
     })
     assert control.protection()["config"]["offsite"]["configured"] is False
+
+
+def test_offsite_env_intent_is_not_green_without_marker(tmp_path, monkeypatch):
+    monkeypatch.setattr(control, "BASE", tmp_path)
+    monkeypatch.setattr(control, "REPO", tmp_path / "repo")
+    monkeypatch.setattr(control, "PASSWORD", tmp_path / "password")
+    monkeypatch.setattr(control, "CONFIG", tmp_path / "protection.json")
+    monkeypatch.setattr(control, "OFFSITE_MARKER", tmp_path / "offsite-ok.json")
+    monkeypatch.setenv("OCELLI_BACKUP_REMOTE", "remote:backups")
+    control.save_protection({"target": {"kind": "local", "path": str(tmp_path)}})
+    state = control.protection()
+    assert state["config"]["offsite"]["configured"] is False
+    assert state["warning"].startswith("Local backup only")

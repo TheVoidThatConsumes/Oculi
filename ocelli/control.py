@@ -121,8 +121,9 @@ def _offsite_marker(target: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def _offsite_configured(target: dict[str, Any] | None = None) -> bool:
-    return bool(os.environ.get("OCELLI_BACKUP_REMOTE")) \
-        or bool(_offsite_marker(target))
+    # An environment variable is only intent.  Green requires a marker written
+    # by the off-site copy helper after a successful copy.
+    return bool(_offsite_marker(target))
 
 
 def _s3_repository(target: dict[str, Any]) -> str:
