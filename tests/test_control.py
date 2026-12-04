@@ -153,3 +153,35 @@ def test_jobs_are_bounded_and_prune_oldest_finished(tmp_path):
     assert created[0] not in kept_ids
     assert all(job["state"] in ("succeeded", "failed") for job in kept)
     assert len(json.loads(path.read_text())["jobs"]) == 3
+
+
+def test_offsite_green_requires_matching_success_marker(tmp_path, monkeypatch):
+    monkeypatch.setattr(control, "BASE", tmp_path)
+    monkeypatch.setattr(control, "REPO", tmp_path / "repo")
+    monkeypatch.setattr(control, "PASSWORD", tmp_path / "password")
+    monkeypatch.setattr(control, "CONFIG", tmp_path / "protection.json")
+    monkeypatch.setattr(control, "OFFSITE_MARKER", tmp_path / "offsite-ok.json")
+    monkeypatch.delenv("OCELLI_BACKUP_REMOTE", raising=False)
+    target = {
+        "kind": "s3", "endpoint": "https://s3.example.invalid",
+        "bucket": "ocelli-backups", "prefix": "siem/",
+        "access_key_id": "AKIATEST",
+    }
+    control.save_protection({
+        "target": target, "offsite": {"intended": True, "kind": "s3"},
+    })
+    assert control.protection()["config"]["offsite"]["configured"] is False
+
+    (tmp_path / "offsite-ok.json").write_text(json.dumps({
+        "ok": True, "kind": "s3", "target": control._offsite_signature(target),
+        "finished": 123,
+    }))
+    state = control.protection()
+    assert state["config"]["offsite"]["configured"] is True
+    assert state["status"]["offsite_last_copy"] == 123
+
+    control.save_protection({
+        "target": {**target, "bucket": "different"},
+        "offsite": {"intended": True, "kind": "s3"},
+    })
+    assert control.protection()["config"]["offsite"]["configured"] is False

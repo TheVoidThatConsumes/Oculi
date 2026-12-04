@@ -118,6 +118,20 @@ if [ "$(date +%u)" = "7" ]; then
     "$RESTIC" check --read-data-subset=10%
 fi
 
+OFFSITE_COPY="$HOME_DIR/.local/bin/ocelli-offsite-copy"
+if [ -x "$OFFSITE_COPY" ]; then
+    set +e
+    "$OFFSITE_COPY"
+    offsite_rc=$?
+    set -e
+    if [ "$offsite_rc" -eq 2 ]; then
+        echo "WARNING: off-site target is configured but not usable; local backup is complete and the off-site indicator stays amber" >&2
+    elif [ "$offsite_rc" -ne 0 ]; then
+        echo "ERROR: off-site copy failed (exit $offsite_rc)" >&2
+        exit "$offsite_rc"
+    fi
+fi
+
 if [ -n "${OCELLI_BACKUP_REMOTE:-}" ]; then
     if command -v rclone >/dev/null 2>&1; then
         rclone sync "$REPO" "$OCELLI_BACKUP_REMOTE" --checksum

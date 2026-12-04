@@ -86,7 +86,11 @@ secret key with mode 0600 under the state directory.  It never returns the
 secret; GET only reports `has_password` / `has_secret_key`.
 `POST /api/v1/admin/protection/test` validates local/USB paths and uses restic
 to contact an S3 repository.  SMB needs an OS-mounted share and returns 501
-rather than pretending the target is ready.
+rather than pretending the target is ready.  A successful scheduled off-site
+copy writes `~/.local/state/ocelli-backup/offsite-ok.json` for the exact
+non-secret target signature; GET reports off-site green only when that marker
+matches the current target.  Selecting an S3 target without a successful copy
+leaves the deployment amber.
 
 `POST /api/v1/admin/protection/backup` starts a typed backup job.
 `POST /api/v1/admin/protection/verify` starts a repository integrity job.

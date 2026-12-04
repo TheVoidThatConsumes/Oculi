@@ -47,6 +47,7 @@ STATE = _state_dir()
 CONTROL = STATE / "control"
 CONFIG = CONTROL / "protection.json"
 JOBS_FILE = CONTROL / "jobs.json"
+OFFSITE_MARKER = BASE / "offsite-ok.json"
 RESTIC = HOME / ".local" / "bin" / "restic"
 BACKUP_SCRIPT = HOME / ".local" / "bin" / "ocelli-backup"
 RESTORE_ROOT = Path("/var/tmp") / "ocelli-restore"
@@ -95,6 +96,33 @@ def _target_for_response(target: dict[str, Any]) -> dict[str, Any]:
     elif out["kind"] == "s3":
         out["has_secret_key"] = protectionsecrets.status("s3")["secret_key"]
     return out
+
+
+def _offsite_signature(target: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "s3",
+        "endpoint": str(target.get("endpoint") or ""),
+        "bucket": str(target.get("bucket") or ""),
+        "prefix": str(target.get("prefix") or target.get("path") or ""),
+        "access_key_id": str(target.get("access_key_id") or ""),
+    }
+
+
+def _offsite_marker(target: dict[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        marker = json.loads(OFFSITE_MARKER.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(marker, dict) or marker.get("ok") is not True:
+        return {}
+    if target is not None and marker.get("target") != _offsite_signature(target):
+        return {}
+    return marker
+
+
+def _offsite_configured(target: dict[str, Any] | None = None) -> bool:
+    return bool(os.environ.get("OCELLI_BACKUP_REMOTE")) \
+        or bool(_offsite_marker(target))
 
 
 def _s3_repository(target: dict[str, Any]) -> str:
@@ -601,7 +629,7 @@ def capabilities(handler) -> dict[str, Any]:
             or (saml and saml.cfg.get("disable_local"))):
         local_auth = False
     tpm = Path("/dev/tpmrm0").exists()
-    offsite = bool(os.environ.get("OCELLI_BACKUP_REMOTE"))
+    offsite = _offsite_configured(_read_protection()["target"])
     return {
         "api_version": "v1",
         "storage": {"backend": storage, "available": bool(storage)},
@@ -644,8 +672,9 @@ def setup_state(handler) -> dict[str, Any]:
 def protection() -> dict[str, Any]:
     snaps = _restic_snapshots()
     config = _read_protection()
+    marker = _offsite_marker(config.get("target") or {})
     config["target"] = _target_for_response(config.get("target") or {})
-    config["offsite"]["configured"] = bool(os.environ.get("OCELLI_BACKUP_REMOTE"))
+    config["offsite"]["configured"] = _offsite_configured(config["target"])
     return {
         "config": config,
         "status": {
@@ -655,6 +684,7 @@ def protection() -> dict[str, Any]:
             "last_backup": snaps[0]["time"] if snaps else None,
             "last_snapshot": snaps[0]["id"] if snaps else None,
             "offsite": config["offsite"]["configured"],
+            "offsite_last_copy": marker.get("finished"),
         },
         "snapshots": snaps,
         "warning": None if config["offsite"]["configured"] else
