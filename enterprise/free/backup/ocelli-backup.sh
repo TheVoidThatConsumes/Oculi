@@ -85,6 +85,9 @@ set +e
     --tag ocelli \
     --host "$(hostname)" \
     --exclude "$HOME_DIR/.config/ocelli/release-gnupg" \
+    --exclude "$HOME_DIR/.config/ocelli/recovery-passphrase" \
+    --exclude "$HOME_DIR/.config/ocelli/*.key" \
+    --exclude "$HOME_DIR/.config/ocelli/free/tls/*.key" \
     --exclude "$STATE/openbao-raft*" \
     --exclude '*.pid' \
     --exclude '*.tmp' \

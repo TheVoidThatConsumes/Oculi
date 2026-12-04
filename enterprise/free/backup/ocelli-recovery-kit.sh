@@ -37,6 +37,8 @@ fi
 
 tar -C "$HOME_DIR" \
     --exclude='*/.local/state/ocelli-free/openbao-raft*' \
+    --exclude='.config/ocelli/recovery-passphrase' \
+    --exclude='*recovery-passphrase' \
     -czf - "${files[@]}" \
     | gpg --batch --yes --symmetric --cipher-algo AES256 \
         --passphrase-file "$PASSPHRASE_FILE" \
