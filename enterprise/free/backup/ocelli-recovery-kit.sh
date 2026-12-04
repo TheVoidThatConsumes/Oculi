@@ -34,6 +34,13 @@ files=(
 if [ -f "$HOME_DIR/.local/state/ocelli-backup/protection.json" ]; then
     files+=(.local/state/ocelli-backup/protection.json)
 fi
+for control_file in \
+    "$HOME_DIR/.local/state/ocelli/control/protection.json" \
+    "$HOME_DIR/.local/state/ocelli/control/protection-credentials.json"; do
+    if [ -f "$control_file" ]; then
+        files+=("${control_file#"$HOME_DIR/"}")
+    fi
+done
 
 tar -C "$HOME_DIR" \
     --exclude='*/.local/state/ocelli-free/openbao-raft*' \
