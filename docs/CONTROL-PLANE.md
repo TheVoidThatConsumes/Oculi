@@ -10,8 +10,9 @@ control-plane surface used by the Web UI and the setup path.
 - Privileged operations are allowlisted jobs: backup, verify, staging restore,
   setup, identity, and system actions.
 - Every admin action is server-authorized (`admin` role), audited, and
-  rate-limited.  Destructive actions require a separate typed confirmation and
-  step-up authentication when available.
+  rate-limited.  Identity changes, restore, recovery-kit issue, and credential
+  changes require a fresh admin session (15-minute window) or a local
+  password/OTP step-up.  Destructive actions also require a typed phrase.
 - Secrets are write-only: never returned by the API, rendered in the browser,
   written to logs, or placed in the routine backup repository.
 - Routine backups exclude `~/.local/state/ocelli-free` and signing keys; the
@@ -84,6 +85,10 @@ Credentials are not accepted here; a later secret-broker endpoint owns them.
 The v1 restore is a **staging restore** only; it never cuts over the live
 database.  Live cutover belongs in the recovery console with maintenance mode,
 preflight, rollback, and two-person approval where configured.
+
+`POST /api/v1/admin/protection/recovery-kit` issues a one-time download token
+for the encrypted kit; `GET /api/v1/admin/protection/recovery-kit/{token}`
+serves it once and expires it.  The passphrase is never returned by the API.
 
 ## Identity
 
