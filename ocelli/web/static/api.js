@@ -219,6 +219,22 @@ export async function restoreProtection(snapshot, confirm, reauth) {
   return apiFetch('/api/v1/admin/protection/restore', { method: 'POST', body });
 }
 
+export async function preflightProtectionLiveRestore(snapshot) {
+  return apiFetch('/api/v1/admin/protection/live-restore/preflight', {
+    method: 'POST', body: { snapshot },
+  });
+}
+
+// Strong step-up: the server requires the local password even for a fresh SSO
+// session. The service restarts during cutover, so a dropped response does not
+// prove failure.
+export async function startProtectionLiveRestore(snapshot, reauth) {
+  return apiFetch('/api/v1/admin/protection/live-restore', {
+    method: 'POST',
+    body: { snapshot, confirm: 'LIVE-RESTORE', reauth: reauth || {} },
+  });
+}
+
 // The recovery-kit endpoint is not part of the minimal in-tree control plane
 // yet. The UI calls it only on explicit request and renders the 404 as an
 // unavailable state; it never invents a kit.

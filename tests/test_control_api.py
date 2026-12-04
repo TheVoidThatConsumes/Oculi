@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import control, protectionsecrets, setupdraft
+from ocelli import control, maintenance, protectionsecrets, setupdraft
 from ocelli.auth import Auth
 from ocelli.correlate import Correlator
 from ocelli.server import _build_handler
@@ -58,6 +58,10 @@ def api(tmp_path: Path, monkeypatch):
                         tmp_path / "control" / "protection-credentials.json")
     monkeypatch.setattr(setupdraft, "DRAFT_FILE",
                         tmp_path / "control" / "setup-draft.json")
+    monkeypatch.setattr(control, "LIVE_RESTORE_RESULT",
+                        tmp_path / "live-restore-result.json")
+    monkeypatch.setattr(control, "LIVE_RESTORE_HELPER", tmp_path / "missing-helper")
+    monkeypatch.setattr(maintenance, "FILE", tmp_path / "maintenance.json")
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -166,3 +170,27 @@ def test_protection_test_explicitly_degrades(api):
                                         "bucket": "backups"}}, token)
     assert status == 400
     assert "required" in body["error"]
+
+
+def test_live_restore_status_and_strong_step_up(api):
+    base, token, _, _ = api
+    status, body = _request(base, "GET",
+                            "/api/v1/admin/protection/live-restore",
+                            token=token)
+    assert status == 200
+    assert body["state"] == "none"
+    assert body["available"] is False
+
+    # Force the session outside the five-minute live-cutover window.
+    api[2]._sessions[token]["created"] -= 1000
+    status, body = _request(
+        base, "POST", "/api/v1/admin/protection/live-restore",
+        {"snapshot": "abc123", "confirm": "LIVE-RESTORE"}, token)
+    assert status == 403 and body.get("step_up") is True
+
+    status, body = _request(
+        base, "POST", "/api/v1/admin/protection/live-restore",
+        {"snapshot": "abc123", "confirm": "LIVE-RESTORE",
+         "reauth": {"password": "correct-horse-battery"}}, token)
+    assert status == 400
+    assert "helper" in body["error"]

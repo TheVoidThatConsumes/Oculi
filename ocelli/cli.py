@@ -784,6 +784,20 @@ def _cmd_backup(args) -> int:
     return 0
 
 
+def _cmd_maintenance(args) -> int:
+    import json
+    from . import maintenance
+    if args.action == "on":
+        state = maintenance.enable(args.reason, args.actor)
+    elif args.action == "off":
+        maintenance.disable()
+        state = maintenance.status()
+    else:
+        state = maintenance.status()
+    print(json.dumps(state, sort_keys=True))
+    return 0
+
+
 def _cmd_restore(args) -> int:
     import os
     import shutil
@@ -1293,6 +1307,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_tls.add_argument("--no-browser-trust", action="store_true",
                        help="do not update browser trust during rotation")
     p_tls.set_defaults(func=_cmd_tls)
+
+    p_maint = sub.add_parser("maintenance",
+                             help="inspect or set explicit maintenance mode")
+    msub = p_maint.add_subparsers(dest="action", required=True)
+    m_on = msub.add_parser("on")
+    m_on.add_argument("--reason", default="")
+    m_on.add_argument("--actor", default="")
+    m_on.set_defaults(func=_cmd_maintenance)
+    m_off = msub.add_parser("off")
+    m_off.set_defaults(func=_cmd_maintenance)
+    m_status = msub.add_parser("status")
+    m_status.set_defaults(func=_cmd_maintenance)
 
     p_backup = sub.add_parser("backup", help="write a consistent database backup")
     p_backup.add_argument("--config", default="server.json")

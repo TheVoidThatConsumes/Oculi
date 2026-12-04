@@ -100,9 +100,25 @@ leaves the deployment amber.
 {"snapshot": "2ee4b13b", "confirm": "RESTORE"}
 ```
 
-The v1 restore is a **staging restore** only; it never cuts over the live
-database.  Live cutover belongs in the recovery console with maintenance mode,
-preflight, rollback, and two-person approval where configured.
+The default restore is a **staging restore**; it never cuts over the live
+database.  A separate live cutover path is maintenance-gated:
+
+- `GET /api/v1/admin/protection/live-restore` reports the durable result and the
+  maintenance flag.
+- `POST .../live-restore/preflight` runs read-only checks: snapshot, dump
+  checksum, PostgreSQL, disk space, idle backup, running jobs, and maintenance
+  state.
+- `POST .../live-restore` requires the exact phrase `LIVE-RESTORE`, a session
+  created in the last five minutes (or local password/OTP step-up), and starts
+  the allowlisted helper outside the Web sandbox.
+
+The helper dumps the current database, restores into a side database, verifies
+row security and grants, stops Ocelli, renames the databases, starts Ocelli,
+and rolls back the rename and services on any failure.  The pre-cutover database
+is retained.  The helper is also available headless as
+`ocelli-restore-live <snapshot> --confirm LIVE-RESTORE`; `--preflight` and
+`--drill` are read-only/non-cutover modes.  `ocelli maintenance on|off|status`
+controls the durable maintenance flag.
 
 `POST /api/v1/admin/protection/recovery-kit` issues a one-time download token
 for the encrypted kit; `GET /api/v1/admin/protection/recovery-kit/{token}`

@@ -373,6 +373,115 @@ function snapshotTable(p) {
   </div>`;
 }
 
+function liveRestorePanel(p) {
+  const lr = (p.raw && p.raw.live_restore) || {};
+  const state = String(lr.state || 'none').toLowerCase();
+  const available = lr.available !== false;
+  const snapshots = p.snapshots || [];
+  let banner = '';
+  if (state === 'running') {
+    banner = C.callout('warn', 'Live cutover in progress',
+      'Ocelli is restoring the selected snapshot into a side database. The service may stop and restart. This page may disconnect; reload after the service returns.');
+  } else if (state === 'succeeded') {
+    const events = lr.verification && lr.verification.events;
+    banner = C.callout('ok', 'Live cutover succeeded',
+      `Snapshot ${C.esc(lr.snapshot || 'unknown')} is live${events !== undefined && events !== null ? `; ${C.esc(events)} events verified` : ''}. Pre-cutover database: ${C.esc(lr.pre_cutover_db || 'retained')}.`);
+  } else if (state === 'failed') {
+    banner = C.callout('bad', 'Live cutover failed',
+      `${C.esc(lr.error || 'The cutover did not complete.')} ${lr.pre_cutover_db ? `Pre-cutover database: ${C.esc(lr.pre_cutover_db)}.` : ''} ${lr.maintenance && lr.maintenance.enabled ? 'Maintenance mode is still active; inspect the run log before retrying.' : ''}`);
+  } else if (state === 'preflight-failed') {
+    banner = C.callout('warn', 'Live cutover preflight failed',
+      C.esc(lr.error || 'The last preflight did not pass. No services were stopped.'));
+  }
+  if (!available) {
+    banner += C.callout('warn', 'Live cutover helper not installed',
+      'The headless helper <span class="mono">ocelli-restore-live</span> is not available. Staging restore remains available.');
+  }
+  if (lr.maintenance && lr.maintenance.enabled && state !== 'failed') {
+    banner += C.callout('warn', 'Maintenance mode is active',
+      C.esc(lr.maintenance.reason || 'A maintenance operation is in progress.'));
+  }
+  const disabled = (!available || !snapshots.length) ? ' disabled' : '';
+  return `<div class="panel"><h3>Live cutover</h3>
+    <p class="dim">Staging restore never touches live data. Live cutover stops Ocelli, restores into a side PostgreSQL database, verifies row security and grants, renames the databases, starts the service, and rolls back on failure. It requires a maintenance window and the exact phrase <span class="mono">LIVE-RESTORE</span>.</p>
+    ${banner}
+    <div class="form-grid">
+      ${C.field({ id: 'liveRestoreSnapshot', label: 'Snapshot to make live', type: 'select', value: snapshots[0] ? snapshots[0].id : '', options: snapshots.map((s) => ({ value: s.id || '', label: `${s.id || 'snapshot'} — ${s.time ? fmtDate(s.time) : 'time not reported'}` })), help: 'The restore is verified in a side database before any database is renamed.' })}
+    </div>
+    <div class="prot-actions">
+      <button type="button" class="btn" data-protection-live-preflight${disabled}>Preflight live cutover</button>
+      <button type="button" class="btn danger" data-protection-live-start${disabled}>Start live cutover</button>
+      <span id="liveRestoreResult" class="action-msg" role="status" aria-live="polite"></span>
+    </div>
+    <div class="mnote">The API returns before the service stops. After a restart, reload this page to read the durable cutover result. The pre-cutover database is kept for rollback.</div>
+  </div>`;
+}
+
+async function runLivePreflight(btn) {
+  const out = document.getElementById('liveRestoreResult');
+  const snapshot = val('liveRestoreSnapshot');
+  if (!snapshot) { if (out) out.textContent = 'Select a snapshot first.'; return; }
+  btn.disabled = true; btn.textContent = 'Checking…';
+  const res = await api.preflightProtectionLiveRestore(snapshot);
+  btn.disabled = false; btn.textContent = 'Preflight live cutover';
+  if (!res.ok) {
+    if (out) out.textContent = res.error || 'Preflight request failed.';
+    return;
+  }
+  const data = res.data || {};
+  const checks = Array.isArray(data.checks) ? data.checks : [];
+  const failed = checks.filter((c) => c && c.ok === false);
+  if (data.ok && !failed.length) {
+    if (out) out.textContent = `Preflight passed for ${snapshot}. Live cutover is ready for a maintenance window.`;
+  } else {
+    if (out) out.textContent = `Preflight failed: ${failed.map((c) => c.name).join(', ') || data.error || 'see control-plane logs'}. No services were stopped.`;
+  }
+}
+
+function openLiveRestoreDialog() {
+  const snapshot = val('liveRestoreSnapshot');
+  if (!snapshot) return;
+  const body = `<div class="callout bad" role="alert"><div class="callout-body"><div class="callout-title">Live data will be replaced</div><div class="callout-text">Ocelli will stop, restore <span class="mono">${C.esc(snapshot)}</span> into a side database, verify it, and rename databases. If any step fails, it rolls back. Do not close the host or interrupt PostgreSQL during the window.</div></div></div>
+    <div class="confirm-box"><span class="confirm-label">Type <code>LIVE-RESTORE</code> to confirm</span>
+      <input class="search" id="liveRestoreConfirm" autocomplete="off" spellcheck="false" aria-describedby="liveRestoreConfirmHelp">
+      <div class="field-help" id="liveRestoreConfirmHelp">Case-sensitive. This phrase applies to this request only.</div>
+    </div>
+    <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
+      <div class="form-grid">
+        ${C.field({ id: 'liveRestorePassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password', help: 'Live cutover accepts a session created in the last 5 minutes, or a local password/OTP.' })}
+        ${C.field({ id: 'liveRestoreOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
+      </div>
+    </fieldset>
+    <div id="liveRestoreError" class="form-error" role="alert"></div>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'liveRestoreDialog', title: 'Start live cutover', eyebrow: 'Maintenance',
+    body,
+    actions: `<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn danger" id="liveRestoreSubmit">Start live cutover</button>`,
+  });
+  C.openDialog('liveRestoreDialog');
+  const btn = document.getElementById('liveRestoreSubmit');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    const err = document.getElementById('liveRestoreError');
+    const typed = (document.getElementById('liveRestoreConfirm') || {}).value || '';
+    if (typed !== 'LIVE-RESTORE') { if (err) err.textContent = 'Type exactly: LIVE-RESTORE'; return; }
+    const password = (document.getElementById('liveRestorePassword') || {}).value || '';
+    const otp = (document.getElementById('liveRestoreOtp') || {}).value || '';
+    btn.disabled = true; btn.textContent = 'Starting…';
+    if (err) err.textContent = '';
+    const res = await api.startProtectionLiveRestore(snapshot, { password, otp });
+    if (!res.ok) {
+      if (err) err.textContent = res.error || `The control plane rejected the cutover (HTTP ${res.status}). Nothing was changed.`;
+      btn.disabled = false; btn.textContent = 'Start live cutover';
+      return;
+    }
+    C.closeDialog('liveRestoreDialog');
+    C.toast('Live cutover requested. The service may restart; reload after it returns.', 'warn', 12000);
+    const out = document.getElementById('liveRestoreResult');
+    if (out) out.textContent = 'Cutover requested. The service may stop and restart; reload this page after it returns.';
+  });
+}
+
 export function renderProtection(state) {
   if (!state.siemAvailable || !capsAvailable(state)) {
     return blocked(state, 'Protection is unavailable',
@@ -417,6 +526,7 @@ export function renderProtection(state) {
     ${configForm(p)}
     ${credentialsPanel(p)}
     ${actionsPanel()}
+    ${liveRestorePanel(p)}
     ${snapshotTable(p)}
     <div id="protectionDialogs"></div>`);
 }
@@ -1081,6 +1191,16 @@ export function wireProtection() {
   if (request && !request._wired) {
     request._wired = true;
     request.addEventListener('click', openKitRequestDialog);
+  }
+  const livePre = document.querySelector('[data-protection-live-preflight]');
+  if (livePre && !livePre._wired) {
+    livePre._wired = true;
+    livePre.addEventListener('click', () => runLivePreflight(livePre));
+  }
+  const liveStart = document.querySelector('[data-protection-live-start]');
+  if (liveStart && !liveStart._wired) {
+    liveStart._wired = true;
+    liveStart.addEventListener('click', openLiveRestoreDialog);
   }
   C.wireDialogs(document);
 }

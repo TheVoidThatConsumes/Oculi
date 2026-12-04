@@ -108,7 +108,7 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
     # values. Keep this inventory narrow and reviewed.
     assert counts == {
         "main.js": 6,
-        "views/protection.js": 5,
+        "views/protection.js": 6,
         "views/settings.js": 4,
     }
 

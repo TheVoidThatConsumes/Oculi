@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -19,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from . import maintenance
 from . import protectionsecrets
 
 try:  # POSIX advisory locking; the fallback is thread-only.
@@ -48,6 +51,9 @@ CONTROL = STATE / "control"
 CONFIG = CONTROL / "protection.json"
 JOBS_FILE = CONTROL / "jobs.json"
 OFFSITE_MARKER = BASE / "offsite-ok.json"
+LIVE_RESTORE_DIR = BASE / "live-restore"
+LIVE_RESTORE_RESULT = LIVE_RESTORE_DIR / "result.json"
+LIVE_RESTORE_HELPER = HOME / ".local" / "bin" / "ocelli-restore-live"
 RESTIC = HOME / ".local" / "bin" / "restic"
 BACKUP_SCRIPT = HOME / ".local" / "bin" / "ocelli-backup"
 RESTORE_ROOT = Path("/var/tmp") / "ocelli-restore"
@@ -688,6 +694,7 @@ def protection() -> dict[str, Any]:
             "offsite_last_copy": marker.get("finished"),
         },
         "snapshots": snaps,
+        "live_restore": live_restore_status(),
         "warning": None if config["offsite"]["configured"] else
                    "Local backup only. Configure an off-site target.",
     }
@@ -697,6 +704,86 @@ def save_protection(payload: dict[str, Any]) -> dict[str, Any]:
     current = _write_protection(payload)
     current["target"] = _target_for_response(current.get("target") or {})
     return {"config": current}
+
+
+def live_restore_status() -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    try:
+        raw = json.loads(LIVE_RESTORE_RESULT.read_text())
+        if isinstance(raw, dict):
+            payload = raw
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {
+        "state": payload.get("state") or "none",
+        "ok": payload.get("ok"),
+        "snapshot": payload.get("snapshot"),
+        "started": payload.get("started"),
+        "finished": payload.get("finished"),
+        "error": payload.get("error") or "",
+        "verification": payload.get("verification") or {},
+        "pre_cutover_db": payload.get("pre_cutover_db"),
+        "run_dir": payload.get("run_dir"),
+        "available": LIVE_RESTORE_HELPER.is_file(),
+        "helper": str(LIVE_RESTORE_HELPER),
+        "maintenance": maintenance.status(),
+    }
+
+
+def live_restore_preflight(snapshot: str) -> dict[str, Any]:
+    snapshot = str(snapshot or "")[:100]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", snapshot):
+        raise ValueError("valid snapshot id required")
+    if not LIVE_RESTORE_HELPER.is_file():
+        raise RuntimeError("live restore helper is not installed")
+    try:
+        proc = subprocess.run(
+            [str(LIVE_RESTORE_HELPER), snapshot, "--preflight",
+             "--state-dir", str(STATE), "--backup-base", str(BASE)],
+            capture_output=True, text=True, timeout=180,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"preflight failed to run: {exc}") from exc
+    try:
+        result = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        result = {"ok": False, "error": (proc.stderr or "")[-800:]}
+    result["exit"] = proc.returncode
+    return result
+
+
+def start_live_restore(actor: str, snapshot: str, confirm: str) -> dict[str, Any]:
+    if confirm != "LIVE-RESTORE":
+        raise ValueError("type LIVE-RESTORE to confirm a live cutover")
+    snapshot = str(snapshot or "")[:100]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", snapshot):
+        raise ValueError("valid snapshot id required")
+    if not LIVE_RESTORE_HELPER.is_file():
+        raise RuntimeError("live restore helper is not installed")
+    runner = shutil.which("systemd-run")
+    if not runner:
+        raise RuntimeError("systemd-run is not available")
+    unit = "ocelli-live-restore-" + uuid.uuid4().hex[:12]
+    try:
+        subprocess.run(
+            [runner, "--user", "--unit", unit, "--collect",
+             str(LIVE_RESTORE_HELPER), snapshot,
+             "--confirm", "LIVE-RESTORE", "--actor", str(actor or "")[:200],
+             "--state-dir", str(STATE), "--backup-base", str(BASE)],
+            check=True, capture_output=True, text=True, timeout=30,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"cannot start live restore: {exc}") from exc
+    return {
+        "state": "queued",
+        "ok": None,
+        "snapshot": snapshot,
+        "unit": unit,
+        "message": "preflight will run before services are stopped; "
+                   "the control plane will restart during cutover",
+    }
 
 
 def job(job_id: str) -> dict[str, Any] | None:

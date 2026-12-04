@@ -198,3 +198,33 @@ def test_offsite_env_intent_is_not_green_without_marker(tmp_path, monkeypatch):
     state = control.protection()
     assert state["config"]["offsite"]["configured"] is False
     assert state["warning"].startswith("Local backup only")
+
+
+def test_live_restore_status_reads_durable_result(tmp_path, monkeypatch):
+    result = tmp_path / "live-restore" / "result.json"
+    result.parent.mkdir(parents=True)
+    result.write_text(json.dumps({
+        "ok": True, "state": "succeeded", "snapshot": "abc123",
+        "finished": 123, "verification": {"events": 10},
+        "pre_cutover_db": "ocelli_pre_live_x",
+    }))
+    monkeypatch.setattr(control, "LIVE_RESTORE_RESULT", result)
+    monkeypatch.setattr(control, "LIVE_RESTORE_HELPER", tmp_path / "missing")
+    from ocelli import maintenance
+    monkeypatch.setattr(maintenance, "FILE", tmp_path / "maintenance.json")
+    state = control.live_restore_status()
+    assert state["state"] == "succeeded"
+    assert state["ok"] is True
+    assert state["snapshot"] == "abc123"
+    assert state["available"] is False
+    assert state["maintenance"]["enabled"] is False
+
+
+def test_live_restore_start_requires_phrase_and_helper(tmp_path, monkeypatch):
+    with pytest.raises(ValueError):
+        control.start_live_restore("admin", "abc123", "RESTORE")
+    with pytest.raises(ValueError):
+        control.start_live_restore("admin", "../escape", "LIVE-RESTORE")
+    monkeypatch.setattr(control, "LIVE_RESTORE_HELPER", tmp_path / "missing")
+    with pytest.raises(RuntimeError):
+        control.start_live_restore("admin", "abc123", "LIVE-RESTORE")

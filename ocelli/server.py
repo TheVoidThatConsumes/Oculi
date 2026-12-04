@@ -44,6 +44,7 @@ from urllib.parse import urlparse, parse_qs, quote
 
 from . import config
 from . import control
+from . import maintenance
 from . import protectionsecrets
 from . import recoverykit
 from . import setupdraft
@@ -1822,6 +1823,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if path == "/api/v1/system/setup":
             self._json(200, control.setup_state(self))
             return
+        if path == "/api/v1/system/maintenance":
+            self._json(200, maintenance.status()); return
         if path == "/api/v1/system/setup/draft":
             if self.auth.enforced and not self._ok("admin"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -1839,6 +1842,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, {"users": self.auth.list_users()}); return
         if path == "/api/v1/admin/protection/snapshots":
             self._json(200, {"snapshots": control.protection()["snapshots"]})
+            return
+        if path == "/api/v1/admin/protection/live-restore":
+            self._json(200, control.live_restore_status())
             return
         if path.startswith("/api/v1/admin/protection/recovery-kit/"):
             token = path.rsplit("/", 1)[-1][:128]
@@ -1858,15 +1864,18 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, job); return
         self._json(404, {"error": "not found"})
 
-    def _step_up_ok(self, body: dict) -> bool:
+    def _step_up_ok(self, body: dict, allow_fresh: bool = True,
+                    fresh_seconds: int = 900) -> bool:
         if not self.auth.enforced:
             return True
-        session = self._session()
-        try:
-            if session and time.time() - float(session.get("created", 0)) <= 900:
-                return True
-        except (TypeError, ValueError):
-            pass
+        if allow_fresh:
+            session = self._session()
+            try:
+                if session and time.time() - float(session.get("created", 0)) \
+                        <= max(1, int(fresh_seconds)):
+                    return True
+            except (TypeError, ValueError):
+                pass
         reauth = body.get("reauth") if isinstance(body.get("reauth"), dict) else {}
         password = str(reauth.get("password", ""))
         otp = str(reauth.get("otp", "")) or None
@@ -1907,12 +1916,15 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             except (OSError, ValueError) as exc:
                 self._json(400, {"error": str(exc)})
             return
+        live_cutover = path == "/api/v1/admin/protection/live-restore"
         sensitive = (path == "/api/v1/admin/identity/users"
                      or path == "/api/v1/admin/protection/restore"
                      or path == "/api/v1/admin/protection/recovery-kit"
                      or path == "/api/v1/admin/protection/credentials"
+                     or live_cutover
                      or "/identity/users/" in path)
-        if sensitive and not self._step_up_ok(body):
+        if sensitive and not self._step_up_ok(
+                body, fresh_seconds=300 if live_cutover else 900):
             self._json(403, {"error": "step-up authentication required",
                              "step_up": True}); return
         if path == "/api/v1/admin/protection/recovery-kit":
@@ -1923,6 +1935,26 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(200, {"recovery_kit": kit})
             except (OSError, FileNotFoundError) as exc:
                 self._json(404, {"error": str(exc)})
+            return
+        if path == "/api/v1/admin/protection/live-restore/preflight":
+            try:
+                result = control.live_restore_preflight(
+                    str(body.get("snapshot") or ""))
+                self._json(200, result)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
+            return
+        if path == "/api/v1/admin/protection/live-restore":
+            try:
+                result = control.start_live_restore(
+                    self._actor(), str(body.get("snapshot") or ""),
+                    str(body.get("confirm") or ""))
+                self._audit("protection_restore_live",
+                            target=str(body.get("snapshot") or "")[:100],
+                            critical=True)
+                self._json(202, result)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
             return
         if path == "/api/v1/admin/protection/credentials":
             kind = str(body.get("kind") or "").strip().lower()
@@ -2327,6 +2359,9 @@ def run(config_path: str) -> None:
         protectionsecrets.STATE = state
         protectionsecrets.CONTROL = ctl
         protectionsecrets.SECRETS_FILE = ctl / "protection-credentials.json"
+        maintenance.STATE = state
+        maintenance.CONTROL = state
+        maintenance.FILE = state / "maintenance.json"
     storage_cfg = cfg.get("storage", {})
     backend = str(storage_cfg.get("backend", "sqlite")).lower()
     enc_cfg = storage_cfg.get("encryption") or {}
