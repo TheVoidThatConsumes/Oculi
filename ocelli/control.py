@@ -15,14 +15,36 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+try:  # POSIX advisory locking; the fallback is thread-only.
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    fcntl = None  # type: ignore[assignment]
 
 HOME = Path.home()
+
+
+def _state_dir() -> Path:
+    """Match ``ocelli init``'s XDG/AppData state-directory default."""
+    if os.name == "nt":
+        base = (os.environ.get("LOCALAPPDATA")
+                or os.environ.get("APPDATA") or str(HOME))
+    else:
+        base = (os.environ.get("XDG_STATE_HOME")
+                or str(HOME / ".local" / "state"))
+    return Path(base) / "ocelli"
+
+
 BASE = HOME / ".local" / "state" / "ocelli-backup"
 REPO = BASE / "repo"
 PASSWORD = BASE / "password"
-CONFIG = HOME / ".local" / "state" / "ocelli" / "control" / "protection.json"
+STATE = _state_dir()
+CONTROL = STATE / "control"
+CONFIG = CONTROL / "protection.json"
+JOBS_FILE = CONTROL / "jobs.json"
 RESTIC = HOME / ".local" / "bin" / "restic"
 BACKUP_SCRIPT = HOME / ".local" / "bin" / "ocelli-backup"
 RESTORE_ROOT = Path("/var/tmp") / "ocelli-restore"
@@ -44,26 +66,273 @@ def _env() -> dict[str, str]:
     return env
 
 
+_JOB_STATES = frozenset({"queued", "running", "succeeded", "failed"})
+_INTERRUPTED_MESSAGE = "interrupted by server restart before completion"
+_MAX_RESULT_CHARS = 8000
+
+
+def _text(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        value = str(value)
+    return value[:limit]
+
+
+def _bounded_json(value: Any, limit: int = _MAX_RESULT_CHARS) -> Any:
+    """Keep persisted results JSON-serialisable and bounded."""
+    try:
+        encoded = json.dumps(value, default=str)
+    except (TypeError, ValueError):
+        return _text(repr(value), limit)
+    if len(encoded) > limit:
+        return encoded[:limit] + "...[truncated]"
+    return value
+
+
+def _timestamp(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_job(row: Any) -> dict[str, Any] | None:
+    """Validate a persisted row; drop unknown fields and unsafe values."""
+    if not isinstance(row, dict):
+        return None
+    job_id = _text(row.get("id", ""), 64)
+    if not job_id or any(
+            c not in "abcdefghijklmnopqrstuvwxyz"
+                     "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+            for c in job_id):
+        return None
+    state = str(row.get("state") or "")
+    if state not in _JOB_STATES:
+        state = "failed"
+    try:
+        progress = max(0, min(100, int(row.get("progress", 0))))
+    except (TypeError, ValueError):
+        progress = 0
+    record: dict[str, Any] = {
+        "id": job_id,
+        "kind": _text(row.get("kind", "unknown"), 64) or "unknown",
+        "actor": _text(row.get("actor", ""), 200),
+        "state": state,
+        "progress": progress,
+        "message": _text(row.get("message", ""), 500),
+        "created": _timestamp(row.get("created")),
+        "updated": _timestamp(row.get("updated")),
+    }
+    if "result" in row:
+        record["result"] = _bounded_json(row["result"])
+    if row.get("error") is not None:
+        record["error"] = _text(row["error"], 500)
+    if row.get("finished") is not None:
+        record["finished"] = _timestamp(row["finished"])
+    if row.get("interrupted") is True:
+        record["interrupted"] = True
+    return record
+
+
 class Jobs:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
+    """Durable, bounded job history stored as a private JSON file.
+
+    The public contract (``create``/``get`` plus the ``JOBS`` singleton) is
+    unchanged.  Writes are atomic and serialised with a process lock and an
+    advisory file lock so a CLI or a second process cannot clobber history.
+    Jobs left ``queued``/``running`` by a previous process are marked failed on
+    load: no orphaned job can report progress forever after a restart.
+    """
+
+    def __init__(self, path: str | Path | None = None,
+                 max_jobs: int = 100, recover: bool = True) -> None:
+        self.path = Path(path) if path else JOBS_FILE
+        self.max_jobs = max(1, int(max_jobs))
+        self._lock = threading.RLock()
         self._jobs: dict[str, dict[str, Any]] = {}
+        self._seen_mtime_ns: int | None = None
+        self._jobs = self._read()
+        if recover:
+            self._recover_interrupted()
+
+    # -- persistence -----------------------------------------------------
+
+    @contextmanager
+    def _file_lock(self) -> Iterator[None]:
+        if fcntl is None:
+            yield
+            return
+        lock_path = self.path.with_name(self.path.name + ".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(lock_path.parent, 0o700)
+        except OSError:
+            pass
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            try:
+                os.chmod(lock_path, 0o600)
+            except OSError:
+                pass
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+    def _read(self) -> dict[str, dict[str, Any]]:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            self._seen_mtime_ns = None
+            return {}
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"ocelli: cannot read job store {self.path}: {exc}",
+                  file=sys.stderr)
+            return {}
+        if isinstance(raw, dict):
+            rows = raw.get("jobs")
+        elif isinstance(raw, list):
+            rows = raw
+        else:
+            rows = None
+        if not isinstance(rows, list):
+            print(f"ocelli: ignoring malformed job store {self.path}",
+                  file=sys.stderr)
+            return {}
+        jobs: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            job = _normalize_job(row)
+            if job is not None:
+                jobs[job["id"]] = job
+        try:
+            self._seen_mtime_ns = self.path.stat().st_mtime_ns
+        except OSError:
+            self._seen_mtime_ns = None
+        return jobs
+
+    def _write(self, jobs: dict[str, dict[str, Any]]) -> None:
+        parent = self.path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(parent, 0o700)
+        except OSError:
+            pass
+        payload = {
+            "version": 1,
+            "jobs": sorted(jobs.values(), key=lambda x: x["created"]),
+        }
+        tmp = parent / f".{self.path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+            os.chmod(self.path, 0o600)
+            try:
+                dir_fd = os.open(parent, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
+            self._seen_mtime_ns = self.path.stat().st_mtime_ns
+        finally:
+            try:
+                tmp.unlink()
+            except FileNotFoundError:
+                pass
+
+    def _refresh_locked(self) -> None:
+        try:
+            mtime = self.path.stat().st_mtime_ns
+        except OSError:
+            return
+        if self._seen_mtime_ns is not None and mtime == self._seen_mtime_ns:
+            return
+        self._jobs = self._read()
+
+    def _mutate(self, change) -> bool:
+        """Apply ``change(jobs) -> bool`` under both locks; persist on change."""
+        with self._lock:
+            with self._file_lock():
+                jobs = self._read()
+                changed = bool(change(jobs))
+                if changed:
+                    self._prune_locked(jobs)
+                    self._write(jobs)
+                self._jobs = jobs
+                return changed
+
+    def _prune_locked(self, jobs: dict[str, dict[str, Any]]) -> int:
+        removed = 0
+        overflow = len(jobs) - self.max_jobs
+        if overflow <= 0:
+            return 0
+        # Only finished jobs are discarded, oldest first.  Queued/running
+        # jobs must stay visible while a worker owns them; a burst of active
+        # jobs may temporarily exceed the history bound.
+        terminal = sorted(
+            (j for j in jobs.values()
+             if j["state"] in ("succeeded", "failed")),
+            key=lambda x: x["created"],
+        )
+        for job in terminal[:overflow]:
+            jobs.pop(job["id"], None)
+            removed += 1
+        return removed
+
+    def _recover_interrupted(self) -> None:
+        def change(jobs: dict[str, dict[str, Any]]) -> bool:
+            interrupted = [j for j in jobs.values()
+                           if j["state"] in ("queued", "running")]
+            if not interrupted:
+                return False
+            now = time.time()
+            for job in interrupted:
+                job["state"] = "failed"
+                job["message"] = _INTERRUPTED_MESSAGE
+                job["error"] = _INTERRUPTED_MESSAGE
+                job["interrupted"] = True
+                job["finished"] = now
+                job["updated"] = now
+            return True
+
+        self._mutate(change)
+
+    def prune(self) -> int:
+        """Drop the oldest records beyond ``max_jobs``; return removed count."""
+        with self._lock:
+            with self._file_lock():
+                jobs = self._read()
+                removed = self._prune_locked(jobs)
+                if removed:
+                    self._write(jobs)
+                self._jobs = jobs
+                return removed
+
+    # -- public API ------------------------------------------------------
 
     def create(self, kind: str, actor: str, runner) -> dict[str, Any]:
         job_id = uuid.uuid4().hex[:16]
         now = time.time()
         record = {
-            "id": job_id, "kind": kind, "actor": actor,
+            "id": job_id, "kind": _text(kind, 64) or "unknown",
+            "actor": _text(actor, 200),
             "state": "queued", "progress": 0,
             "message": "queued", "created": now, "updated": now,
         }
-        with self._lock:
-            self._jobs[job_id] = record
-            # Keep the control surface bounded in a long-running process.
-            if len(self._jobs) > 100:
-                for old in sorted(self._jobs.values(),
-                                  key=lambda x: x["created"])[:20]:
-                    self._jobs.pop(old["id"], None)
+
+        def change(jobs: dict[str, dict[str, Any]]) -> bool:
+            jobs[job_id] = dict(record)
+            return True
+
+        self._mutate(change)
 
         def work() -> None:
             self._set(job_id, state="running", progress=5,
@@ -71,28 +340,66 @@ class Jobs:
             try:
                 result = runner()
                 self._set(job_id, state="succeeded", progress=100,
-                          message="complete", result=result,
+                          message="complete", result=_bounded_json(result),
                           finished=time.time())
             except Exception as exc:  # noqa: BLE001
+                message = _text(str(exc) or exc.__class__.__name__, 500)
                 self._set(job_id, state="failed", progress=100,
-                          message=str(exc)[:500], finished=time.time())
+                          message=message, error=message,
+                          finished=time.time())
 
         threading.Thread(target=work, daemon=True,
-                         name=f"ocelli-job-{kind}").start()
+                         name=f"ocelli-job-{record['kind']}").start()
         return dict(record)
 
     def _set(self, job_id: str, **values: Any) -> None:
-        with self._lock:
-            job = self._jobs.get(job_id)
+        now = time.time()
+        clean: dict[str, Any] = {}
+        if "state" in values:
+            state = str(values["state"])
+            if state not in _JOB_STATES:
+                raise ValueError(f"invalid job state: {state}")
+            clean["state"] = state
+        if "progress" in values:
+            try:
+                clean["progress"] = max(0, min(100, int(values["progress"])))
+            except (TypeError, ValueError):
+                clean["progress"] = 0
+        if "message" in values:
+            clean["message"] = _text(values["message"], 500)
+        if "error" in values:
+            clean["error"] = _text(values["error"], 500)
+        if "result" in values:
+            clean["result"] = _bounded_json(values["result"])
+        if "finished" in values:
+            clean["finished"] = _timestamp(values["finished"], now)
+        if "interrupted" in values:
+            clean["interrupted"] = bool(values["interrupted"])
+
+        def change(jobs: dict[str, dict[str, Any]]) -> bool:
+            job = jobs.get(job_id)
             if job is None:
-                return
-            job.update(values)
-            job["updated"] = time.time()
+                return False
+            job.update(clean)
+            job["updated"] = now
+            return True
+
+        self._mutate(change)
 
     def get(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
+            self._refresh_locked()
             job = self._jobs.get(job_id)
             return dict(job) if job else None
+
+    def list(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Return newest job records first (bounded, non-secret)."""
+        limit = max(0, min(100, int(limit)))
+        with self._lock:
+            self._refresh_locked()
+            rows = sorted(self._jobs.values(),
+                          key=lambda x: x["created"], reverse=True)
+            return [dict(job) for job in rows[:limit]]
 
 
 JOBS = Jobs()
