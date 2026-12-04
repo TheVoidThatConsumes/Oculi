@@ -7,7 +7,7 @@
 import * as C from '../components.js';
 import * as api from '../api.js';
 import * as store from '../store.js';
-import { normalizeCapabilities, passwordStrength } from '../lib/format.js';
+import { normalizeCapabilities, passwordStrength, normalizeSetupDraft, sanitizeSetupDraft } from '../lib/format.js';
 import { ensureCapabilities } from './settings.js';
 
 const STEPS = [
@@ -42,6 +42,68 @@ function checked(id) {
 
 function setupData(state) {
   return (state.setup && state.setup.data) || {};
+}
+
+function draftState(state) {
+  return state.setupDraft || { status: 'idle', http: 0, data: null, error: '' };
+}
+
+function draftAvailable(state) {
+  return draftState(state).status === 'ok';
+}
+
+function draftValues(state) {
+  return normalizeSetupDraft(draftState(state).data);
+}
+
+function draftRaw(state) {
+  const data = draftState(state).data;
+  return (data && typeof data === 'object') ? data : {};
+}
+
+function draftSectionPresent(state, key) {
+  const section = draftRaw(state)[key];
+  return !!(section && typeof section === 'object' && Object.keys(section).length);
+}
+
+function draftUnavailableCallout(state) {
+  const d = draftState(state);
+  if (d.status === 'ok') return '';
+  if (d.status === 'loading' || d.status === 'idle') return C.loading('Reading setup draft…');
+  if (d.status === 'unavailable') {
+    return C.callout('warn', 'Setup draft API not available',
+      `The control plane answered HTTP ${C.esc(d.http || 404)} for <span class="mono">GET /api/v1/system/setup/draft</span>. Network/TLS and data/protection stay review-only; no draft is saved and nothing is applied.`);
+  }
+  if (d.status === 'forbidden') {
+    return C.callout('warn', 'Administrator access required for setup drafts',
+      C.esc(d.error || 'The draft endpoint rejected this session. No draft is shown and no change was attempted.'));
+  }
+  return C.callout('warn', 'Setup draft state unavailable',
+    C.esc(d.error || 'The draft request failed. Nothing is saved or applied.'));
+}
+
+function draftStatusLine(state, section) {
+  const d = draftState(state);
+  if (d.notice && d.noticeSection === section) {
+    return `<span id="setup${section === 'tls' ? 'Tls' : 'Data'}DraftStatus" class="action-msg ${C.esc(d.noticeKind || '')}" role="status" aria-live="polite" tabindex="-1">${C.esc(d.notice)}</span>`;
+  }
+  return `<span id="setup${section === 'tls' ? 'Tls' : 'Data'}DraftStatus" class="action-msg" role="status" aria-live="polite" tabindex="-1"></span>`;
+}
+
+function defaultTlsHostname() {
+  const host = location.hostname || '';
+  return ['localhost', '127.0.0.1', '::1'].includes(host) ? '' : host;
+}
+
+function draftFailureText(section, res) {
+  const label = section === 'tls' ? 'Network & TLS' : 'Data & protection';
+  if (res.status === 404 || res.status === 501) {
+    return `The setup draft endpoint is not available in this control plane (HTTP ${res.status}). ${label} was not saved; the review-only guidance remains.`;
+  }
+  if (res.status === 401 || res.status === 403) {
+    return `Step-up verification failed or administrator access is required (HTTP ${res.status}): ${res.error || 'the server rejected the request'}. ${label} was not saved.`;
+  }
+  return res.error || `The control plane rejected the ${label} draft. Nothing was saved or applied.`;
 }
 
 function stepState(data, id) {
@@ -163,6 +225,7 @@ function systemStage(state, data) {
   const setupApi = state.setup && state.setup.status === 'ok' ? 'complete' : 'unknown';
   const rows = [
     C.capabilityRow('Setup API', setupApi === 'complete' ? 'yes' : 'warn', 'GET /api/v1/system/setup'),
+    C.capabilityRow('Setup draft API', draftAvailable(state) ? 'yes' : draftState(state).status === 'loading' ? 'unknown' : 'warn', 'GET/PUT /api/v1/system/setup/draft'),
     C.capabilityRow('Capabilities API', capsState === 'available' ? 'yes' : capsState === 'unknown' ? 'unknown' : 'warn', 'GET /api/v1/system/capabilities'),
     C.capabilityRow('Storage', caps.storage.state, caps.storage.backend || ''),
     C.capabilityRow('Identity', caps.identity.state, [caps.identity.local === 'yes' ? 'local' : '', caps.identity.oidc === 'yes' ? 'OIDC' : '', caps.identity.saml === 'yes' ? 'SAML' : ''].filter(Boolean).join(' · ')),
@@ -236,20 +299,336 @@ function adminStage(state, data) {
     </form>`;
 }
 
+function fail(message, fieldId) {
+  const err = new Error(message);
+  err.fieldId = fieldId;
+  throw err;
+}
+
+function draftFormId(section) {
+  return section === 'tls' ? 'setupTlsForm' : 'setupDataForm';
+}
+
+function draftErrorId(section) {
+  return section === 'tls' ? 'setupTlsDraftError' : 'setupDataDraftError';
+}
+
+function draftStatusId(section) {
+  return section === 'tls' ? 'setupTlsDraftStatus' : 'setupDataDraftStatus';
+}
+
+function clearDraftInvalid(section) {
+  const form = document.getElementById(draftFormId(section));
+  if (!form) return;
+  form.querySelectorAll('[aria-invalid="true"]').forEach((el) => el.removeAttribute('aria-invalid'));
+}
+
+function showDraftError(section, err) {
+  const box = document.getElementById(draftErrorId(section));
+  if (box) box.textContent = err.message || String(err);
+  const status = document.getElementById(draftStatusId(section));
+  if (status) {
+    status.className = 'action-msg bad';
+    status.textContent = 'Draft not saved.';
+  }
+  if (err.fieldId) {
+    const field = document.getElementById(err.fieldId);
+    if (field) {
+      field.setAttribute('aria-invalid', 'true');
+      field.focus();
+    }
+  } else {
+    const form = document.getElementById(draftFormId(section));
+    const first = form && form.querySelector('input:not([type="hidden"]), select');
+    if (first) first.focus();
+  }
+}
+
+function readTlsDraft() {
+  const enabled = checked('setupTlsEnabled');
+  const mode = val('setupTlsMode') || 'self-signed';
+  if (!['self-signed', 'existing', 'disabled'].includes(mode)) {
+    fail('Choose a valid certificate source.', 'setupTlsMode');
+  }
+  if (enabled && mode === 'disabled') {
+    fail('Choose a certificate source or turn off TLS for this draft.', 'setupTlsMode');
+  }
+  const hostname = val('setupTlsHostname').trim();
+  if (enabled && !hostname) fail('A public hostname is required when TLS is enabled.', 'setupTlsHostname');
+  if (hostname && (hostname.includes('://') || /[\s/\\]/.test(hostname)
+    || !/^[A-Za-z0-9.:\-\[\]]{1,253}$/.test(hostname))) {
+    fail('Hostname must not include a scheme, path, spaces, or invalid characters.', 'setupTlsHostname');
+  }
+  const listenHost = val('setupTlsListen').trim() || '127.0.0.1';
+  if (!/^[A-Za-z0-9.:\-\[\]]{1,64}$/.test(listenHost)) {
+    fail('Listener bind address must be a hostname or IP address without a scheme or path.', 'setupTlsListen');
+  }
+  const port = Number(val('setupTlsPort'));
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    fail('HTTPS port must be an integer between 1 and 65535.', 'setupTlsPort');
+  }
+  const certPath = val('setupTlsCertPath').trim();
+  if (certPath.length > 512 || /[\u0000-\u001f]/.test(certPath) || /-----BEGIN/.test(certPath)) {
+    fail('Certificate path must be a path, not certificate contents.', 'setupTlsCertPath');
+  }
+  if (enabled && mode === 'existing' && !certPath) {
+    fail('A certificate path is required when using an existing certificate.', 'setupTlsCertPath');
+  }
+  return {
+    enabled: enabled && mode !== 'disabled',
+    mode,
+    hostname,
+    listen_host: listenHost,
+    port,
+    cert_path: certPath,
+  };
+}
+
+function validateDraftEndpoint(value, kind) {
+  const v = String(value || '').trim();
+  if (!v) fail('An off-site endpoint/server is required for the selected target kind.', 'setupDraftOffsiteEndpoint');
+  if (v.length > 512 || /\s/.test(v)) fail('Off-site endpoint must be 512 characters or fewer and contain no whitespace.', 'setupDraftOffsiteEndpoint');
+  if (kind === 'smb') {
+    if (v.includes('://') || /[\s/\\]/.test(v)) {
+      fail('SMB endpoint must be a hostname or IP address, not a URL or path.', 'setupDraftOffsiteEndpoint');
+    }
+    return v;
+  }
+  let url;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : `https:${'//'}${v}`);
+  } catch (_) {
+    fail('S3 endpoint must be a hostname or an HTTP(S) URL.', 'setupDraftOffsiteEndpoint');
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) {
+    fail('S3 endpoint must use HTTP or HTTPS.', 'setupDraftOffsiteEndpoint');
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    fail('Do not embed credentials, query strings, or fragments in the endpoint.', 'setupDraftOffsiteEndpoint');
+  }
+  return v;
+}
+
+function readDataDraft() {
+  const retention = Number(val('setupDraftRetention'));
+  if (!Number.isInteger(retention) || retention < 1 || retention > 3650) {
+    fail('Retention must be an integer between 1 and 3650 days.', 'setupDraftRetention');
+  }
+  const backend = val('setupDraftStorage').trim();
+  if (backend && !/^[A-Za-z0-9_-]{1,64}$/.test(backend)) {
+    fail('Storage backend must use letters, numbers, dash, or underscore.', 'setupDraftStorage');
+  }
+  const enabled = checked('setupDraftProtectionEnabled');
+  const offsiteKind = val('setupDraftOffsiteKind') || 'none';
+  if (!['none', 'smb', 's3', 'usb'].includes(offsiteKind)) {
+    fail('Choose a valid off-site target kind.', 'setupDraftOffsiteKind');
+  }
+  if (!enabled && offsiteKind !== 'none') {
+    fail('Enable the protection draft or set the off-site kind to none.', 'setupDraftProtectionEnabled');
+  }
+  const needsEndpoint = offsiteKind === 'smb' || offsiteKind === 's3';
+  const endpoint = needsEndpoint ? validateDraftEndpoint(val('setupDraftOffsiteEndpoint'), offsiteKind) : '';
+  const bucket = (offsiteKind === 'smb' || offsiteKind === 's3') ? val('setupDraftOffsiteBucket').trim() : '';
+  if ((offsiteKind === 'smb' || offsiteKind === 's3') && !bucket) {
+    fail(offsiteKind === 'smb' ? 'A share is required for an SMB off-site draft.' : 'A bucket is required for an S3 off-site draft.', 'setupDraftOffsiteBucket');
+  }
+  if (bucket.length > 255) fail('Bucket/share must be 255 characters or fewer.', 'setupDraftOffsiteBucket');
+  const region = offsiteKind === 's3' ? val('setupDraftOffsiteRegion').trim() : '';
+  if (region && !/^[A-Za-z0-9-]{1,64}$/.test(region)) {
+    fail('Region must use letters, numbers, or dashes.', 'setupDraftOffsiteRegion');
+  }
+  const path = offsiteKind === 'none' ? '' : val('setupDraftOffsitePath').trim();
+  if (path.length > 512 || /[\u0000-\u001f]/.test(path) || path.includes('..')) {
+    fail('Path/prefix must be 512 characters or fewer and must not contain control characters or "..".', 'setupDraftOffsitePath');
+  }
+  return {
+    data: {
+      retention_days: retention,
+      storage_backend: backend,
+    },
+    protection: {
+      enabled,
+      offsite_kind: offsiteKind,
+      offsite_endpoint: endpoint,
+      offsite_bucket: bucket,
+      offsite_region: region,
+      offsite_path: path,
+    },
+  };
+}
+
+function tlsDraftForm(state) {
+  if (!draftAvailable(state)) return '';
+  const d = draftValues(state).tls;
+  const hostname = d.hostname || defaultTlsHostname();
+  const listenOptions = [
+    { value: '127.0.0.1', label: 'Loopback only (recommended)' },
+    { value: '0.0.0.0', label: 'All IPv4 interfaces' },
+    { value: '::', label: 'All IPv6 interfaces' },
+  ];
+  if (d.listen_host && !listenOptions.some((o) => o.value === d.listen_host)) {
+    listenOptions.push({ value: d.listen_host, label: d.listen_host });
+  }
+  return `<form id="setupTlsForm" class="setup-card" novalidate>
+    <div class="panel"><h3>Network &amp; TLS draft</h3>
+      <div class="form-grid">
+        ${C.field({ id: 'setupTlsEnabled', label: 'Require TLS for the dashboard', type: 'checkbox', checked: d.enabled, help: 'Draft intent only. Saving does not turn TLS on.' })}
+        ${C.field({ id: 'setupTlsMode', label: 'Certificate source', type: 'select', value: d.mode, options: [
+          { value: 'self-signed', label: 'Self-signed certificate' },
+          { value: 'existing', label: 'Existing certificate' },
+          { value: 'disabled', label: 'TLS disabled for now' },
+        ], help: 'The installer or Ocelli service must apply the certificate after review.' })}
+        ${C.field({ id: 'setupTlsListen', label: 'Listener bind address', type: 'select', value: d.listen_host, options: listenOptions, help: 'Draft bind intent. Keep loopback until TLS and administrator access are in place.' })}
+        ${C.field({ id: 'setupTlsHostname', label: 'Public hostname', value: hostname, required: d.enabled, autocomplete: 'off', help: 'Hostname only, no scheme or path. Used for the certificate and sensor enrollment.' })}
+        ${C.field({ id: 'setupTlsPort', label: 'HTTPS port', type: 'number', value: d.port, min: 1, max: 65535, help: 'Draft listener port. No listener is bound by this form.' })}
+        ${C.field({ id: 'setupTlsCertPath', label: 'Certificate path on server', value: d.cert_path, optional: true, autocomplete: 'off', help: 'A path, not certificate contents. Private keys and passwords never belong in a draft.' })}
+      </div>
+      <div class="setup-draft-strip">${C.statusPill('warn', 'draft only')}<span>Draft saved, not applied. The listener and certificate stay unchanged until the installer/Ocelli service applies them and the control plane reports the result.</span></div>
+      <div id="setupTlsDraftError" class="form-error" role="alert"></div>
+      <div class="setup-actions"><button type="submit" class="btn pri" id="setupTlsDraftSave">Save draft</button>${draftStatusLine(state, 'tls')}</div>
+      <div class="mnote">This form never writes to <span class="mono">POST /api/v1/system/setup</span>. The administrator bootstrap call remains unchanged and submits only the username and password.</div>
+    </div>
+  </form>`;
+}
+
+function dataDraftForm(state) {
+  if (!draftAvailable(state)) return '';
+  const v = draftValues(state);
+  const d = v.data;
+  const off = v.protection;
+  const storageOptions = [
+    { value: '', label: 'Server default' },
+    { value: 'sqlite', label: 'SQLite' },
+    { value: 'postgres', label: 'PostgreSQL' },
+  ];
+  if (d.storage_backend && !storageOptions.some((o) => o.value === d.storage_backend)) {
+    storageOptions.push({ value: d.storage_backend, label: d.storage_backend });
+  }
+  return `<form id="setupDataForm" class="setup-card" novalidate>
+    <div class="panel"><h3>Data &amp; protection draft</h3>
+      <fieldset class="fieldset"><legend>Retention &amp; storage</legend>
+        <div class="form-grid">
+          ${C.field({ id: 'setupDraftRetention', label: 'Retention (days)', type: 'number', value: d.retention_days, min: 1, max: 3650, help: 'Draft target. The server remains authoritative until the policy is applied.' })}
+          ${C.field({ id: 'setupDraftStorage', label: 'Storage backend', type: 'select', value: d.storage_backend, options: storageOptions, help: 'Backend choice only. Database URLs and passwords are never accepted here.' })}
+        </div>
+      </fieldset>
+      <fieldset class="fieldset"><legend>Protection intent</legend>
+        ${C.field({ id: 'setupDraftProtectionEnabled', label: 'Enable the protection draft', type: 'checkbox', checked: off.enabled, help: 'Draft only. This page does not configure a backup target or claim a backup exists.' })}
+        ${C.field({ id: 'setupDraftOffsiteKind', label: 'Intended off-site target kind', type: 'select', value: off.offsite_kind, options: [
+          { value: 'none', label: 'None (local only)' },
+          { value: 'smb', label: 'SMB share' },
+          { value: 's3', label: 'S3-compatible' },
+          { value: 'usb', label: 'Removable media moved off-site' },
+        ], help: 'Intent only. Off-site state is reported by the control plane after the target is configured and verified.' })}
+        <div class="form-grid" data-setup-offsite-fields${off.offsite_kind === 'none' ? ' hidden' : ''}>
+          ${C.field({ id: 'setupDraftOffsiteEndpoint', label: 'Endpoint / server', value: off.offsite_endpoint, optional: true, autocomplete: 'off', help: 'Host or HTTP(S) URL. Do not include credentials in the URL.' })}
+          ${C.field({ id: 'setupDraftOffsiteBucket', label: 'Bucket / share', value: off.offsite_bucket, optional: true, autocomplete: 'off' })}
+          ${C.field({ id: 'setupDraftOffsiteRegion', label: 'Region (S3)', value: off.offsite_region, optional: true, autocomplete: 'off' })}
+          ${C.field({ id: 'setupDraftOffsitePath', label: 'Path / prefix', value: off.offsite_path, optional: true, autocomplete: 'off' })}
+        </div>
+        <div class="field-help">No passwords, keys, or tokens are accepted in this draft. Configure write-only credentials after sign-in in Settings › Protection.</div>
+      </fieldset>
+      <div class="setup-draft-strip">${C.statusPill('warn', 'draft only')}<span>Draft saved, not applied. Retention, storage, and protection state stay exactly as the control plane reports them.</span></div>
+      <div id="setupDataDraftError" class="form-error" role="alert"></div>
+      <div class="setup-actions"><button type="submit" class="btn pri" id="setupDataDraftSave">Save draft</button>${draftStatusLine(state, 'data')}</div>
+      <div class="mnote">The draft endpoint stores non-secret fields only. It never changes the administrator bootstrap call or applies a network, TLS, retention, or protection change.</div>
+    </div>
+  </form>`;
+}
+
+async function saveDraftStage(section, btn) {
+  const isTls = section === 'tls';
+  clearDraftInvalid(section);
+  const errorBox = document.getElementById(draftErrorId(section));
+  if (errorBox) errorBox.textContent = '';
+  let patch;
+  try {
+    patch = isTls ? readTlsDraft() : readDataDraft();
+  } catch (err) {
+    showDraftError(section, err);
+    return;
+  }
+  const base = sanitizeSetupDraft(draftRaw(store.state));
+  const next = { ...base, [isTls ? 'tls' : 'data']: { ...(base[isTls ? 'tls' : 'data'] || {}), ...(isTls ? patch : patch.data) } };
+  if (!isTls) next.protection = { ...(base.protection || {}), ...patch.protection };
+  btn.disabled = true;
+  btn.textContent = 'Saving…';
+  const status = document.getElementById(draftStatusId(section));
+  if (status) { status.className = 'action-msg'; status.textContent = 'Saving draft…'; }
+  const res = await api.saveSetupDraft(sanitizeSetupDraft(next));
+  const rejected = res.ok && res.data && (res.data.ok === false || res.data.success === false);
+  if (!res.ok || rejected) {
+    const text = rejected
+      ? ((res.data && (res.data.error || res.data.message)) || 'The control plane reported that the draft was not saved. Nothing was applied.')
+      : draftFailureText(section, res);
+    if (errorBox) errorBox.textContent = text;
+    if (status) { status.className = 'action-msg ' + (res.status === 404 || res.status === 501 || rejected ? 'warn' : 'bad'); status.textContent = text; }
+    btn.disabled = false;
+    btn.textContent = 'Save draft';
+    return;
+  }
+  const returned = res.data && typeof res.data === 'object'
+    ? (res.data.draft && typeof res.data.draft === 'object' ? res.data.draft : res.data)
+    : null;
+  const data = returned && Object.keys(returned).length
+    ? { ...base, ...sanitizeSetupDraft(returned) }
+    : next;
+  const label = isTls ? 'Network & TLS' : 'Data & protection';
+  store.set({
+    setupDraft: {
+      status: 'ok',
+      http: res.status,
+      data,
+      error: '',
+      at: Date.now(),
+      notice: `${label} draft saved, not applied.`,
+      noticeKind: 'warn',
+      noticeSection: section,
+    },
+  });
+  C.toast(`${label} draft saved; nothing was applied.`, 'warn', 9000);
+  setTimeout(() => {
+    const el = document.getElementById(draftStatusId(section));
+    if (el) el.focus();
+  }, 0);
+}
+
+function draftReviewPanel(state) {
+  if (!draftAvailable(state)) {
+    const callout = draftUnavailableCallout(state);
+    return callout ? `<div class="panel"><h3>Drafts</h3>${callout}</div>` : '';
+  }
+  const tls = draftSectionPresent(state, 'tls');
+  const data = draftSectionPresent(state, 'data') || draftSectionPresent(state, 'protection');
+  if (!tls && !data) {
+    return `<div class="panel"><h3>Saved drafts · not applied</h3><p class="dim">No setup draft has been saved. Optional stages remain skippable and nothing is reported as applied.</p></div>`;
+  }
+  return `<div class="panel setup-draft-summary"><h3>Saved drafts · not applied</h3>
+    ${tls ? '<div class="kv"><span>Network &amp; TLS</span><b>draft saved, not applied</b></div>' : ''}
+    ${data ? '<div class="kv"><span>Data &amp; protection</span><b>draft saved, not applied</b></div>' : ''}
+    <div class="mnote">A saved draft is intent only. It is not a listener change, certificate reload, retention policy, or protection target. Apply it through the installer/Ocelli service and re-check the control plane.</div>
+  </div>`;
+}
+
 function tlsStage(state, data) {
   const tls = stepState(data, 'tls');
   const host = location.hostname || 'this host';
   const remote = plainRemote();
-  return `${stageHeader(2, 'Review the listener and TLS posture. These are guidance checks; this page does not rewrite the server listener.')}
+  const editable = draftAvailable(state);
+  return `${stageHeader(2, editable
+    ? 'Record the listener and TLS intent as a draft. Saving the draft does not bind a listener, load a certificate, or apply network changes.'
+    : 'Review the listener and TLS posture. The setup draft API is not available, so this stage stays review-only; no network or certificate change is attempted.')}
     ${remote ? C.callout('warn', 'Plain HTTP on a non-loopback address',
       'The dashboard is currently served over HTTP on a host that is not loopback. Put TLS in front of Ocelli before accepting remote sensors or administrators.') : ''}
+    ${draftUnavailableCallout(state)}
+    ${tlsDraftForm(state)}
     <div class="grid2">
       <div class="panel"><h3>Current listener</h3>
         <div class="kv"><span>Origin</span><b class="mono">${C.esc(location.origin)}</b></div>
         <div class="kv"><span>Protocol</span><b>${C.esc(location.protocol.replace(':', '') || 'unknown')}</b></div>
         <div class="kv"><span>Host</span><b class="mono">${C.esc(host)}</b></div>
         <div class="kv"><span>TLS state</span><b>${C.capabilityBadge(stepBadge(tls), stepText(tls))}</b></div>
-        <div class="mnote">The control plane reports TLS as ${C.esc(stepText(tls))}. Certificate and listener changes are applied by the installer/Ocelli service, not by this wizard.</div>
+        <div class="mnote">The control plane reports TLS as ${C.esc(stepText(tls))}. The draft above is not applied state. Certificate and listener changes are applied by the installer/Ocelli service, not by this wizard.</div>
       </div>
       <div class="panel"><h3>Recommended posture</h3>
         <ul class="setup-list">
@@ -266,13 +645,18 @@ function tlsStage(state, data) {
 function dataStage(state, data) {
   const caps = capsOf(state);
   const protection = stepState(data, 'protection');
-  return `${stageHeader(3, 'Review retention and protection defaults. This stage is optional and can be finished after sign-in.')}
+  const editable = draftAvailable(state);
+  return `${stageHeader(3, editable
+    ? 'Record retention, storage, and protection intent as a draft. Saving the draft does not change policy, configure a target, or claim a backup exists.'
+    : 'Review retention and protection defaults. The setup draft API is not available, so this stage stays review-only and can be finished after sign-in.')}
+    ${draftUnavailableCallout(state)}
+    ${dataDraftForm(state)}
     <div class="grid2">
       <div class="panel"><h3>Data</h3>
         <div class="kv"><span>Storage</span><b>${C.capabilityBadge(caps.storage.state, caps.storage.backend || undefined)}</b></div>
         <div class="kv"><span>Default retention</span><b>30 days</b></div>
         <div class="kv"><span>Retention source</span><b>Ocelli server policy</b></div>
-        <div class="mnote">Retention is enforced by the server. If the control plane does not report a retention value, this wizard shows the safe default rather than claiming it is configured.</div>
+        <div class="mnote">Retention is enforced by the server. The draft above is not a policy change. If the control plane does not report a retention value, this wizard shows the safe default rather than claiming it is configured.</div>
       </div>
       <div class="panel"><h3>Protection</h3>
         <div class="kv"><span>Protection capability</span><b>${C.capabilityBadge(caps.backup.state)}</b></div>
@@ -316,8 +700,9 @@ function reviewStage(state, data) {
       'No bootstrap administrator is recorded. Ocelli will keep the setup surface available, but administrative pages remain unavailable until an administrator exists. You can go back or continue to Supply Chain without pretending setup finished.',
       '<button type="button" class="btn" data-setup-step="1">Return to admin identity</button>') : ''}
     <div class="panel setup-review"><h3>Stage summary</h3>${summaryRows(state, data)}
-      <div class="mnote">Skipped optional stages remain available in Settings. No skipped stage is reported as complete.</div>
+      <div class="mnote">Skipped optional stages remain available in Settings. No skipped stage is reported as complete, and a saved draft is not applied state.</div>
     </div>
+    ${draftReviewPanel(state)}
     <div class="panel"><h3>Finish</h3>
       <p class="dim">Ocelli records setup completion when the administrator exists; there is no separate finalization call to fake. If you continue now, the setup surface stays reachable at <span class="mono">#/setup</span>.</p>
       <div class="setup-actions">
@@ -345,7 +730,8 @@ function completionScreen(state, data) {
   <div class="panel"><h3>Recorded stages</h3>${summaryRows(state, data)}
     <div class="mnote">This page is a read-back of the control plane. It does not claim network, TLS, or protection work that the server did not report.</div>
     <div class="setup-actions"><button type="button" class="btn" data-setup-step="0">Review setup checks</button><button type="button" class="btn" data-setup-refresh>Refresh</button></div>
-  </div>`;
+  </div>
+  ${draftReviewPanel(state)}`;
 }
 
 export function renderSetup(state) {
@@ -389,8 +775,57 @@ export async function loadSetup(force = false) {
   if (setupPromise) return setupPromise;
   const current = store.state.setup || {};
   if (!current.data || force) {
-    store.set({ setup: { ...current, status: current.data ? current.status : 'loading', error: '' } });
+    const draftCurrent = store.state.setupDraft || {};
+    store.set({
+      setup: { ...current, status: current.data ? current.status : 'loading', error: '' },
+      setupDraft: {
+        ...draftCurrent,
+        status: draftCurrent.status === 'ok' && !force ? 'ok' : 'loading',
+        error: '',
+      },
+    });
   }
+  // The optional draft is loaded in parallel and never blocks the bootstrap
+  // administrator flow. If it is slow or absent, the setup page still works
+  // and renders the explicit review-only fallback.
+  api.setupDraft().then((draftRes) => {
+    if (draftRes.ok) {
+      const rawDraft = draftRes.data && typeof draftRes.data === 'object'
+        ? (draftRes.data.draft && typeof draftRes.data.draft === 'object' ? draftRes.data.draft : draftRes.data)
+        : {};
+      store.set({
+        setupDraft: {
+          status: 'ok',
+          http: draftRes.status,
+          data: sanitizeSetupDraft(rawDraft),
+          error: '',
+          at: Date.now(),
+        },
+      });
+    } else {
+      const draftStatus = draftRes.status === 404 || draftRes.status === 501 ? 'unavailable'
+        : draftRes.status === 401 || draftRes.status === 403 ? 'forbidden' : 'error';
+      store.set({
+        setupDraft: {
+          ...(store.state.setupDraft || {}),
+          status: draftStatus,
+          http: draftRes.status,
+          error: draftRes.error,
+          at: Date.now(),
+        },
+      });
+    }
+  }).catch((e) => {
+    store.set({
+      setupDraft: {
+        ...(store.state.setupDraft || {}),
+        status: 'error',
+        http: 0,
+        error: (e && e.message) || 'The setup draft request failed.',
+        at: Date.now(),
+      },
+    });
+  });
   setupPromise = (async () => {
     const [, res] = await Promise.all([ensureCapabilities(force), api.setupState()]);
     if (res.ok) {
@@ -447,6 +882,12 @@ function updateStrength() {
     : '';
 }
 
+function toggleOffsiteDraftFields(value) {
+  document.querySelectorAll('[data-setup-offsite-fields]').forEach((box) => {
+    box.hidden = value === 'none';
+  });
+}
+
 export function wireSetup() {
   document.querySelectorAll('[data-setup-refresh]').forEach((b) => {
     if (b._wired) return;
@@ -482,6 +923,7 @@ export function wireSetup() {
       const username = (document.getElementById('setupAdminUser') || {}).value || '';
       writeDraft({ step: Math.min(4, step + 1), admin_username: username, skipped: { [id]: true } });
       store.set({ setupStep: Math.min(4, step + 1) });
+      C.toast('Optional step skipped. Any saved draft remains unapplied and no setting was changed.', 'warn', 7000);
     });
   });
   const pass = document.getElementById('setupAdminPass');
@@ -533,6 +975,30 @@ export function wireSetup() {
       if (err) err.textContent = res.error || 'The control plane rejected the administrator setup.';
       if (btn) { btn.disabled = false; btn.textContent = 'Create administrator'; }
     });
+  }
+  const tlsForm = document.getElementById('setupTlsForm');
+  if (tlsForm && !tlsForm._wired) {
+    tlsForm._wired = true;
+    tlsForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('setupTlsDraftSave');
+      if (btn) saveDraftStage('tls', btn);
+    });
+  }
+  const dataForm = document.getElementById('setupDataForm');
+  if (dataForm && !dataForm._wired) {
+    dataForm._wired = true;
+    dataForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('setupDataDraftSave');
+      if (btn) saveDraftStage('data', btn);
+    });
+  }
+  const offsiteKind = document.getElementById('setupDraftOffsiteKind');
+  if (offsiteKind && !offsiteKind._wired) {
+    offsiteKind._wired = true;
+    offsiteKind.addEventListener('change', () => toggleOffsiteDraftFields(offsiteKind.value));
+    toggleOffsiteDraftFields(offsiteKind.value);
   }
   updateStrength();
   stageFocus();

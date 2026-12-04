@@ -109,7 +109,7 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
     assert counts == {
         "main.js": 6,
         "views/protection.js": 5,
-        "views/settings.js": 2,
+        "views/settings.js": 4,
     }
 
 

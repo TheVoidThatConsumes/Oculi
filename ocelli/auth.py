@@ -41,6 +41,38 @@ ROLE_ACTIONS: dict[str, set[str]] = {
 _PBKDF2_ITERS = 600_000
 _LEGACY_PBKDF2_ITERS = 200_000
 
+_USERNAME_MAX = 200
+_TENANT_MAX = 64
+
+
+def validate_username(username: str) -> str:
+    """Validate a local/SCIM username without excluding email principals."""
+    text = str(username or "")
+    if not text:
+        raise ValueError("username is required")
+    if len(text) > _USERNAME_MAX:
+        raise ValueError(f"username must be at most {_USERNAME_MAX} characters")
+    if text != text.strip():
+        raise ValueError("username cannot have leading or trailing whitespace")
+    if any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in text):
+        raise ValueError("username cannot contain whitespace or control characters")
+    return text
+
+
+def validate_role(role: str) -> str:
+    if role not in ROLES:
+        raise ValueError(f"role must be one of {ROLES}")
+    return role
+
+
+def validate_tenant(tenant: str | None) -> str:
+    text = str(tenant or "default").strip() or "default"
+    if len(text) > _TENANT_MAX:
+        raise ValueError(f"tenant must be at most {_TENANT_MAX} characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        raise ValueError("tenant cannot contain control characters")
+    return text
+
 
 def hash_password(password: str, salt: str | None = None,
                   iterations: int = _PBKDF2_ITERS) -> tuple[str, str]:
@@ -82,6 +114,7 @@ class Auth:
         self.session_ttl = int(session_ttl)
         self._users: dict[str, dict[str, Any]] = {}
         self._sessions: dict[str, dict[str, Any]] = {}
+        self._lock = threading.RLock()
         self._mfa_lock = threading.Lock()
         self.load_error: str | None = None
         self._users_mtime_ns: int | None = None
@@ -310,12 +343,9 @@ class Auth:
         SSO remains the credential path; the random hash makes local password
         login impossible until an operator sets one explicitly.
         """
-        username = str(username or "").strip()[:200]
-        if not username or any(ord(c) < 32 for c in username):
-            raise ValueError("invalid userName")
-        if role not in ROLES:
-            raise ValueError(f"role must be one of {ROLES}")
-        tenant = str(tenant or "default")[:64] or "default"
+        username = validate_username(username)
+        role = validate_role(role)
+        tenant = validate_tenant(tenant)
         email = (str(email).strip()[:320] if email else None)
         u = self._users.get(username)
         if u is None:
@@ -355,48 +385,99 @@ class Auth:
         }
 
     def enable_mfa(self, username: str) -> tuple[str, str, list[str]]:
-        """Enable TOTP for a user and return secret, URI and recovery codes."""
-        u = self._users.get(username)
-        if not u:
-            raise ValueError(f"no such user: {username}")
-        if (u.get("mfa") or {}).get("enabled"):
-            raise ValueError("MFA is already enabled for that user")
-        secret = mfa.new_secret()
-        codes = mfa.new_recovery_codes()
-        u["mfa"] = {
+        """Enable TOTP for a user and return secret, URI and recovery codes.
+
+        This is the CLI contract.  HTTP/API callers should use
+        :meth:`enroll_mfa`, which returns the same one-time values as a named
+        object.  Enabling MFA invalidates every existing browser session.
+        """
+        username = validate_username(username)
+        with self._lock:
+            u = self._users.get(username)
+            if not u:
+                raise ValueError(f"no such user: {username}")
+            if (u.get("mfa") or {}).get("enabled"):
+                raise ValueError("MFA is already enabled for that user")
+            secret = mfa.new_secret()
+            codes = mfa.new_recovery_codes()
+            previous = u.get("mfa")
+            u["mfa"] = {
+                "enabled": True,
+                "secret": secret,
+                "last_step": -1,
+                "recovery": [mfa.hash_recovery(code) for code in codes],
+            }
+            try:
+                self.save_users()
+            except Exception:
+                if previous is None:
+                    u.pop("mfa", None)
+                else:
+                    u["mfa"] = previous
+                raise
+            self._clear_sessions(username)
+            return secret, mfa.provisioning_uri(username, secret), codes
+
+    def enroll_mfa(self, username: str) -> dict[str, Any]:
+        """API-friendly MFA enrollment.
+
+        Returns the base32 secret, provisioning URI and recovery codes exactly
+        once.  Neither the secret nor the codes are returned by status/list
+        calls after this point.
+        """
+        username = validate_username(username)
+        secret, uri, codes = self.enable_mfa(username)
+        return {
+            "username": username,
             "enabled": True,
             "secret": secret,
-            "last_step": -1,
-            "recovery": [mfa.hash_recovery(code) for code in codes],
+            "provisioning_uri": uri,
+            "recovery_codes": codes,
         }
-        self._clear_sessions(username)
-        self.save_users()
-        return secret, mfa.provisioning_uri(username, secret), codes
 
     def disable_mfa(self, username: str) -> None:
-        u = self._users.get(username)
-        if not u:
-            raise ValueError(f"no such user: {username}")
-        if not (u.get("mfa") or {}).get("enabled"):
-            raise ValueError("MFA is not enabled for that user")
-        u.pop("mfa", None)
-        self._clear_sessions(username)
-        self.save_users()
+        username = validate_username(username)
+        with self._lock:
+            u = self._users.get(username)
+            if not u:
+                raise ValueError(f"no such user: {username}")
+            if not (u.get("mfa") or {}).get("enabled"):
+                raise ValueError("MFA is not enabled for that user")
+            previous = u.pop("mfa", None)
+            try:
+                self.save_users()
+            except Exception:
+                if previous is not None:
+                    u["mfa"] = previous
+                raise
+            self._clear_sessions(username)
 
     def regenerate_recovery(self, username: str) -> list[str]:
-        u = self._users.get(username)
-        if not u:
-            raise ValueError(f"no such user: {username}")
-        record = u.get("mfa") or {}
-        if not record.get("enabled"):
-            raise ValueError("MFA is not enabled for that user")
-        codes = mfa.new_recovery_codes()
-        record["recovery"] = [mfa.hash_recovery(code) for code in codes]
-        u["mfa"] = record
-        self.save_users()
-        return codes
+        username = validate_username(username)
+        with self._lock:
+            u = self._users.get(username)
+            if not u:
+                raise ValueError(f"no such user: {username}")
+            record = u.get("mfa") or {}
+            if not record.get("enabled"):
+                raise ValueError("MFA is not enabled for that user")
+            previous = list(record.get("recovery") or [])
+            codes = mfa.new_recovery_codes()
+            record["recovery"] = [mfa.hash_recovery(code) for code in codes]
+            u["mfa"] = record
+            try:
+                self.save_users()
+            except Exception:
+                record["recovery"] = previous
+                u["mfa"] = record
+                raise
+            # A recovery-code rotation is a credential change: force a fresh
+            # login rather than leaving older browser sessions authenticated.
+            self._clear_sessions(username)
+            return codes
 
     def mfa_status(self, username: str) -> dict[str, Any]:
+        username = validate_username(username)
         u = self._users.get(username)
         if not u:
             raise ValueError(f"no such user: {username}")
@@ -448,15 +529,14 @@ class Auth:
                     tenant: str | None = None, email: str | None = None,
                     display_name: str | None = None,
                     disabled: bool | None = None) -> dict[str, Any]:
+        username = validate_username(username)
         u = self._users.get(username)
         if not u:
             raise ValueError(f"no such user: {username}")
         if role is not None:
-            if role not in ROLES:
-                raise ValueError(f"role must be one of {ROLES}")
-            u["role"] = role
+            u["role"] = validate_role(role)
         if tenant is not None:
-            u["tenant"] = str(tenant or "default")[:64] or "default"
+            u["tenant"] = validate_tenant(tenant)
         if email is not None:
             u["email"] = str(email).strip()[:320]
         if display_name is not None:
@@ -484,12 +564,16 @@ class Auth:
             u["tokens"] = []
         self.save_users()
 
-    def _clear_sessions(self, username: str) -> None:
+    def _clear_sessions(self, username: str) -> int:
+        removed = 0
         for token, session in list(self._sessions.items()):
             if session.get("username") == username:
                 self._sessions.pop(token, None)
+                removed += 1
+        return removed
 
     def set_disabled(self, username: str, disabled: bool = True) -> None:
+        username = validate_username(username)
         u = self._users.get(username)
         if not u:
             raise ValueError(f"no such user: {username}")
@@ -498,6 +582,49 @@ class Auth:
             self._clear_sessions(username)
             u["tokens"] = []
         self.save_users()
+
+    def delete_user(self, username: str, *,
+                    actor: str | None = None) -> dict[str, Any]:
+        """Delete a local account and invalidate its sessions/tokens.
+
+        Safeguards: the account must exist, the server refuses to remove the
+        last enabled ``admin``, and an API caller that identifies itself as the
+        target is refused as a self-delete.  ``users.json`` is replaced
+        atomically by :meth:`save_users`.
+        """
+        username = validate_username(username)
+        with self._lock:
+            u = self._users.get(username)
+            if not u:
+                raise ValueError(f"no such user: {username}")
+            if actor is not None and str(actor) == username:
+                raise ValueError("cannot delete your own account")
+            if (u.get("role") == "admin" and not u.get("disabled")):
+                enabled_admins = sum(
+                    1 for candidate in self._users.values()
+                    if candidate.get("role") == "admin"
+                    and not candidate.get("disabled")
+                )
+                if enabled_admins <= 1:
+                    raise ValueError("cannot delete the last enabled admin")
+
+            removed = self._users.pop(username)
+            previous_credentials = self._credentials.pop(username, None)
+            try:
+                self.save_users()
+            except Exception:
+                # Keep the in-memory view consistent with the last durable
+                # users.json when the atomic replace fails.
+                self._users[username] = removed
+                if previous_credentials is not None:
+                    self._credentials[username] = previous_credentials
+                raise
+            revoked = self._clear_sessions(username)
+            return {
+                "username": username,
+                "deleted": True,
+                "sessions_revoked": revoked,
+            }
 
     def revoke_token(self, username: str, token: str | None = None) -> int:
         """Remove one token, or all tokens when token is None."""
@@ -538,13 +665,14 @@ class Auth:
 
     def add_user(self, username: str, password: str, role: str = "viewer",
                  tenant: str = "default") -> None:
-        if role not in ROLES:
-            raise ValueError(f"role must be one of {ROLES}")
+        username = validate_username(username)
+        role = validate_role(role)
+        tenant = validate_tenant(tenant)
         digest, salt = hash_password(password)
         self._users[username] = {
             "username": username, "hash": digest, "salt": salt,
             "iterations": _PBKDF2_ITERS, "role": role,
-            "tenant": str(tenant or "default")[:64],
+            "tenant": tenant,
         }
 
     def save_users(self) -> None:
@@ -573,6 +701,14 @@ class Auth:
                 os.fsync(f.fileno())
             os.replace(tmp, self.users_file)
             os.chmod(self.users_file, 0o600)
+            try:
+                dir_fd = os.open(self.users_file.parent, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
         finally:
             try:
                 tmp.unlink()

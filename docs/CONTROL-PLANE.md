@@ -62,6 +62,12 @@ exist:
 {"admin_username": "admin", "password": "at-least-12-characters"}
 ```
 
+`GET/PUT/DELETE /api/v1/system/setup/draft` stores non-secret wizard intent
+(hostname, timezone, network/TLS mode, retention, target kind, and bounded
+stage fields).  The draft is never applied by these routes: a saved network or
+TLS draft does not bind a listener, load a certificate, or change a service.
+Unknown fields and secret-looking fields are rejected.
+
 Further network/TLS/storage/backup setup steps remain separate admin actions;
 they must not be simulated as complete by the UI.
 
@@ -70,9 +76,15 @@ they must not be simulated as complete by the UI.
 `GET /api/v1/admin/protection` (admin) returns non-secret config, status,
 recovery-kit warning, and recent snapshots.
 
-`PUT` or `POST /api/v1/admin/protection` saves target/schedule/retention.
-Credentials are not accepted here; a later secret-broker endpoint owns them.
-`POST /api/v1/admin/protection/test` validates the selected target adapter.
+`PUT` or `POST /api/v1/admin/protection` saves non-secret
+target/schedule/retention/off-site intent.  Credentials are not accepted here.
+`POST /api/v1/admin/protection/credentials` accepts
+`{kind, credentials, reauth}` and stores the write-only SMB password or S3
+secret key with mode 0600 under the state directory.  It never returns the
+secret; GET only reports `has_password` / `has_secret_key`.
+`POST /api/v1/admin/protection/test` validates local/USB paths and uses restic
+to contact an S3 repository.  SMB needs an OS-mounted share and returns 501
+rather than pretending the target is ready.
 
 `POST /api/v1/admin/protection/backup` starts a typed backup job.
 `POST /api/v1/admin/protection/verify` starts a repository integrity job.
@@ -107,9 +119,11 @@ the existing 12-character minimum and invalidate that user's sessions.
  "progress": 5, "message": "running", "created": 0, "updated": 0}
 ```
 
-Job states: `queued`, `running`, `succeeded`, `failed`.  The v1 implementation
-keeps jobs in process; a durable job store is required before multi-node use.
-The UI must degrade cleanly if a job disappears after a server restart.
+Job states: `queued`, `running`, `succeeded`, `failed`.  Jobs are persisted in
+a bounded, private JSON store under the state directory.  On startup, jobs
+left `queued`/`running` by a previous process are marked failed as
+`interrupted by server restart before completion`; completed history survives
+restart.  The UI still degrades explicitly if a specific job id is missing.
 
 ## CLI and Web parity
 

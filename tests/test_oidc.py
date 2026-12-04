@@ -314,9 +314,9 @@ def test_idp_proxy_keeps_one_origin(tmp_path: Path):
     try:
         with urllib.request.urlopen(
                 f"http://127.0.0.1:{server.server_address[1]}"
-                "/idp/realms/ocelli?x=1", timeout=5) as resp:
+                "/signin/realms/ocelli?x=1", timeout=5) as resp:
             assert resp.status == 200
-            assert resp.read() == b"/idp/realms/ocelli?x=1|http"
+            assert resp.read() == b"/signin/realms/ocelli?x=1|http"
     finally:
         server.shutdown()
         server.server_close()

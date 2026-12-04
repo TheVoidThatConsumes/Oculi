@@ -10,8 +10,9 @@ import * as api from '../api.js';
 import * as store from '../store.js';
 import {
   normalizeCapabilities, normalizeProtection, normalizeRecoveryKit, recoveryKitText,
-  capState, fmtBytes, fmtDuration, fmtDate, timeAgo, jobIdFrom, jobTerminal,
-  jobSucceeded, protectionKind, scheduleSummary, rpoInfo, firstDefined,
+  normalizeTargetSecurity, capState, fmtBytes, fmtDuration, fmtDate, timeAgo,
+  jobIdFrom, jobTerminal, jobSucceeded, protectionKind, scheduleSummary, rpoInfo,
+  firstDefined,
 } from '../lib/format.js';
 import { ensureCapabilities, controlPlaneBanner, settingsSubnav } from './settings.js';
 
@@ -23,6 +24,8 @@ let activeJob = null;
 let progressDegraded = '';
 let saveNotice = '';
 let saveNoticeKind = '';
+let credNotice = '';
+let credNoticeKind = '';
 
 function capsOf(state) {
   return normalizeCapabilities((state.capabilities && state.capabilities.data) || {});
@@ -136,6 +139,11 @@ function statusCards(p) {
   const off = p.offsiteConfigured;
   const lastCls = p.status.lastSuccess ? (rpo.state === 'warn' ? 'med' : '') : 'crit';
   const lastSize = firstDefined(p.status.size, p.snapshots.length ? p.snapshots[0].size : null);
+  const sec = normalizeTargetSecurity(p.target);
+  const tlsState = sec.tls === 'yes' ? 'yes' : sec.tls === 'no' ? 'warn' : 'unknown';
+  const tlsLabel = sec.tls === 'yes' ? 'encrypted' : sec.tls === 'no' ? 'unencrypted' : 'not reported';
+  const kind = String((p.target && p.target.kind) || 'local').toLowerCase();
+  const versionState = versionTone(kind, sec.version);
   return `<div class="kpis">
       ${C.stat('Last success', p.status.lastSuccess ? timeAgo(p.status.lastSuccess) : 'never',
         { cls: lastCls, sub: p.status.lastSuccess ? fmtDate(p.status.lastSuccess) : 'no successful snapshot' })}
@@ -150,21 +158,72 @@ function statusCards(p) {
       <div class="status-card"><span class="status-label">Recovery point objective (RPO)</span>${C.statusPill(rpo.state, rpo.label)}<span class="status-detail">${C.esc(rpo.detail)}</span></div>
       <div class="status-card"><span class="status-label">Schedule</span><span class="status-value">${C.esc(scheduleSummary(p.schedule))}</span><span class="status-detail">Retention: daily ${C.esc(p.retention.daily ?? '—')} · weekly ${C.esc(p.retention.weekly ?? '—')} · monthly ${C.esc(p.retention.monthly ?? '—')}</span></div>
       <div class="status-card"><span class="status-label">Target</span><span class="status-value">${C.esc(protectionKind(p.target.kind))}</span><span class="status-detail">${C.esc(targetSummary(p.target))}</span></div>
+      <div class="status-card"><span class="status-label">Target security</span><span class="status-value">${C.statusPill(tlsState, tlsLabel)} ${C.statusPill(versionState, sec.version ? `v ${sec.version}` : 'version not reported')}</span><span class="status-detail">${kind === 's3' ? C.statusPill(sec.objectLock === 'yes' ? 'yes' : sec.objectLock === 'no' ? 'no' : 'unknown', sec.objectLock === 'yes' ? 'object lock on' : sec.objectLock === 'no' ? 'object lock off' : 'object lock not reported') + ' ' : ''}Reported by the control plane; unknown is never treated as protected.</span></div>
     </div>`;
 }
 
 function targetSummary(t) {
   if (!t || !t.kind) return 'not reported';
   if (t.kind === 'local' || t.kind === 'usb') return t.path || t.mount || 'path not reported';
-  if (t.kind === 'smb') return [t.host, t.share].filter(Boolean).join(' / ') || 'share not reported';
-  if (t.kind === 's3') return [t.bucket, t.prefix].filter(Boolean).join(' / ') || 'bucket not reported';
+  if (t.kind === 'smb') return [t.host, t.share, t.path || t.subpath].filter(Boolean).join(' / ') || 'share not reported';
+  if (t.kind === 's3') return [t.bucket, t.prefix || t.path].filter(Boolean).join(' / ') || 'bucket not reported';
   return t.path || t.host || '';
+}
+
+function versionTone(kind, version) {
+  const v = String(version || '').toLowerCase();
+  if (!v || v === 'auto' || v === 'auto-negotiate') return 'unknown';
+  if (kind === 'smb') {
+    if (v.startsWith('3')) return 'yes';
+    if (v.startsWith('2')) return 'warn';
+    return 'unknown';
+  }
+  if (/v?4/.test(v)) return 'yes';
+  if (/v?2/.test(v)) return 'warn';
+  return 'unknown';
+}
+
+// Read-only transport indicators. A missing field is "not reported", never a
+// green check. The control plane remains authoritative.
+function targetIndicators(t, kind) {
+  const sec = normalizeTargetSecurity(t);
+  const tlsState = sec.tls === 'yes' ? 'yes' : sec.tls === 'no' ? 'warn' : 'unknown';
+  const tlsLabel = sec.tls === 'yes' ? 'TLS / encryption on'
+    : sec.tls === 'no' ? 'TLS / encryption off' : 'TLS / encryption not reported';
+  const versionToneState = versionTone(kind, sec.version);
+  const versionLabel = sec.version ? `version ${sec.version}` : 'version not reported';
+  const lockState = sec.objectLock === 'yes' ? 'yes' : sec.objectLock === 'no' ? 'no' : 'unknown';
+  const lockLabel = sec.objectLock === 'yes' ? 'object lock on'
+    : sec.objectLock === 'no' ? 'object lock off' : 'object lock not reported';
+  return `<div class="target-indicators" aria-label="Target security indicators reported by the control plane">
+    ${C.statusPill(tlsState, tlsLabel)}
+    ${C.statusPill(versionToneState, versionLabel)}
+    ${kind === 's3' ? C.statusPill(lockState, lockLabel) : ''}
+    <span class="field-help">Reported by the control plane. “Not reported” is not treated as protected.</span>
+  </div>`;
 }
 
 function targetFieldset(p) {
   const t = p.target || {};
   const kind = String(t.kind || 'local').toLowerCase();
+  const sec = normalizeTargetSecurity(t);
+  const endpointIsHttp = /^http:\/\//i.test(String(t.endpoint || ''));
   const secretPlaceholder = (has) => has ? 'stored — leave blank to keep' : 'not set';
+  const smbVersion = String(firstDefined(t.smb_version, t.version, 'auto') || 'auto');
+  const smbOptions = [
+    { value: 'auto', label: 'Auto-negotiate' },
+    { value: '3.1.1', label: 'SMB 3.1.1' },
+    { value: '3.0', label: 'SMB 3.0' },
+    { value: '2.1', label: 'SMB 2.1' },
+  ];
+  if (!smbOptions.some((o) => o.value === smbVersion)) smbOptions.push({ value: smbVersion, label: smbVersion });
+  const s3Version = String(firstDefined(t.api_version, t.signature_version, t.version, 'auto') || 'auto');
+  const s3Options = [
+    { value: 'auto', label: 'Auto' },
+    { value: 'v4', label: 'Signature v4' },
+    { value: 'v2', label: 'Signature v2' },
+  ];
+  if (!s3Options.some((o) => o.value === s3Version)) s3Options.push({ value: s3Version, label: s3Version });
   return `<fieldset class="fieldset prot-fieldset"><legend>Backup target</legend>
     ${C.choiceCards('targetKind', [
       { value: 'local', label: 'Local disk', help: 'A path on this host. Not off-site.' },
@@ -180,22 +239,30 @@ function targetFieldset(p) {
     </div>
     <div class="target-fields" data-target-fields="smb"${kind === 'smb' ? '' : ' hidden'}>
       <div class="form-grid">
-        ${C.field({ id: 'targetSmbHost', label: 'Server', value: t.host || '', placeholder: 'nas.internal' })}
-        ${C.field({ id: 'targetSmbShare', label: 'Share', value: t.share || '', placeholder: 'ocelli-backups' })}
+        ${C.field({ id: 'targetSmbHost', label: 'Server / host', value: t.host || '', placeholder: 'nas.internal', required: true })}
+        ${C.field({ id: 'targetSmbShare', label: 'Share', value: t.share || '', placeholder: 'ocelli-backups', required: true })}
+        ${C.field({ id: 'targetSmbPath', label: 'Path in share', value: firstDefined(t.path, t.subpath, ''), optional: true, placeholder: 'ocelli/', help: 'Optional subdirectory inside the share.' })}
         ${C.field({ id: 'targetSmbUser', label: 'Username', value: t.username || '', autocomplete: 'off' })}
         ${C.field({ id: 'targetSmbDomain', label: 'Domain', value: t.domain || '', optional: true, autocomplete: 'off' })}
-        ${C.field({ id: 'targetSmbPassword', label: 'Password', type: 'password', value: '', autocomplete: 'new-password', placeholder: secretPlaceholder(t.has_password || t.password_set), help: 'Write-only. The server stores it through its secret handling; Web never pre-fills it.' })}
+        ${C.field({ id: 'targetSmbPassword', label: 'Password', type: 'password', value: '', autocomplete: 'new-password', placeholder: secretPlaceholder(t.has_password || t.password_set), help: 'Write-only. Sent only to the credentials endpoint; never echoed, put in a URL, or stored in the browser.' })}
+        ${C.field({ id: 'targetSmbVersion', label: 'Protocol version', type: 'select', value: smbVersion, options: smbOptions })}
+        ${C.field({ id: 'targetSmbTls', label: 'Require SMB signing/encryption', type: 'checkbox', checked: sec.tls !== 'no', help: 'Request encrypted transport. The negotiated result is shown below when the control plane reports it.' })}
       </div>
+      ${targetIndicators(t, 'smb')}
     </div>
     <div class="target-fields" data-target-fields="s3"${kind === 's3' ? '' : ' hidden'}>
       <div class="form-grid">
-        ${C.field({ id: 'targetS3Endpoint', label: 'Endpoint', value: t.endpoint || '', placeholder: 's3.example.invalid' })}
-        ${C.field({ id: 'targetS3Bucket', label: 'Bucket', value: t.bucket || '', placeholder: 'ocelli-backups' })}
+        ${C.field({ id: 'targetS3Endpoint', label: 'Endpoint', value: t.endpoint || '', placeholder: 's3.example.invalid', required: true, help: 'Host or HTTPS URL. Do not embed credentials in the endpoint.' })}
+        ${C.field({ id: 'targetS3Bucket', label: 'Bucket', value: t.bucket || '', placeholder: 'ocelli-backups', required: true })}
         ${C.field({ id: 'targetS3Region', label: 'Region', value: t.region || '', optional: true, placeholder: 'us-east-1' })}
-        ${C.field({ id: 'targetS3Prefix', label: 'Prefix', value: t.prefix || '', optional: true, placeholder: 'ocelli/' })}
-        ${C.field({ id: 'targetS3AccessKey', label: 'Access key', value: '', autocomplete: 'off', placeholder: secretPlaceholder(t.has_access_key || t.access_key_set), help: 'Write-only. Leave blank to keep the stored key.' })}
-        ${C.field({ id: 'targetS3SecretKey', label: 'Secret key', type: 'password', value: '', autocomplete: 'new-password', placeholder: secretPlaceholder(t.has_secret_key || t.secret_key_set), help: 'Write-only. Web never pre-fills or persists this value.' })}
+        ${C.field({ id: 'targetS3Prefix', label: 'Path / prefix', value: firstDefined(t.prefix, t.path, ''), optional: true, placeholder: 'ocelli/', help: 'Optional key prefix inside the bucket.' })}
+        ${C.field({ id: 'targetS3AccessKey', label: 'Access key ID', value: firstDefined(t.access_key_id, t.access_key, ''), autocomplete: 'off', help: 'Not a secret. The secret access key is write-only and never echoed.' })}
+        ${C.field({ id: 'targetS3SecretKey', label: 'Secret access key', type: 'password', value: '', autocomplete: 'new-password', placeholder: secretPlaceholder(t.has_secret_key || t.secret_key_set), help: 'Write-only. Sent only to the credentials endpoint; never echoed, put in a URL, or stored in the browser.' })}
+        ${C.field({ id: 'targetS3Version', label: 'Signature / API version', type: 'select', value: s3Version, options: s3Options })}
+        ${C.field({ id: 'targetS3Tls', label: 'Require TLS (HTTPS)', type: 'checkbox', checked: sec.tls === 'yes' || (sec.tls !== 'no' && !endpointIsHttp), help: 'The control plane reports the actual transport below.' })}
+        ${C.field({ id: 'targetS3ObjectLock', label: 'Request object lock', type: 'checkbox', checked: t.object_lock === true, help: 'Requires a bucket with object lock enabled. The reported state is shown below, not assumed.' })}
       </div>
+      ${targetIndicators(t, 's3')}
     </div>
   </fieldset>`;
 }
@@ -232,17 +299,16 @@ function retentionFieldset(p) {
 
 function offsiteFieldset(p) {
   const o = p.offsite || {};
-  return `<fieldset class="fieldset prot-fieldset"><legend>Off-site copy</legend>
+  return `<fieldset class="fieldset prot-fieldset"><legend>Off-site intent</legend>
     <div class="form-grid">
-      ${C.field({ id: 'offsiteKind', label: 'Off-site target kind', type: 'select', value: o.kind || 'none', options: [
+      ${C.field({ id: 'offsiteKind', label: 'Intended off-site target kind', type: 'select', value: o.kind || 'none', options: [
         { value: 'none', label: 'None (local only)' },
         { value: 'smb', label: 'SMB share' },
         { value: 's3', label: 'S3-compatible' },
         { value: 'usb', label: 'Removable media moved off-site' },
-      ] })}
-      ${C.field({ id: 'offsiteConfigured', label: 'Off-site copy configured', type: 'checkbox', checked: p.offsiteConfigured, help: 'Only mark this when a separate off-site target is actually in place. The control plane remains authoritative.' })}
+      ], help: 'This records intent only. It does not mark the deployment as off-site.' })}
     </div>
-    <div class="field-help">Off-site credentials and endpoints are managed by the control plane. This page records the target intent; it does not claim an off-site copy exists until the control plane reports one.</div>
+    <div class="field-help">Off-site state is reported by the control plane. Saving this intent never turns the off-site indicator green; only a configured, server-reported target does that. The local-only warning stays in place until then.</div>
   </fieldset>`;
 }
 
@@ -253,9 +319,28 @@ function configForm(p) {
       <div class="grid2">${scheduleFieldset(p)}${retentionFieldset(p)}</div>
       ${offsiteFieldset(p)}
       <div class="prot-save"><button type="submit" class="btn pri" id="protectionSave">Save configuration</button><span id="protectionSaveMsg" class="action-msg ${C.esc(saveNoticeKind)}" role="status" aria-live="polite">${C.esc(saveNotice)}</span></div>
-      <div class="mnote">Saving changes the target, schedule, and retention through the control plane. A success message appears only after the server confirms the write.</div>
+      <div class="mnote">Saving sends non-secret configuration only. Secret passwords and keys are handled separately below and never appear in the GET/PUT protection payload.</div>
     </div>
   </form>`;
+}
+
+function credentialsPanel(p) {
+  const t = p.target || {};
+  const kind = String(t.kind || 'local').toLowerCase();
+  const applies = kind === 'smb' || kind === 's3';
+  return `<div class="panel" id="protectionCredentials">
+    <h3>Write-only credentials</h3>
+    <p class="dim">Credentials are written through <span class="mono">POST /api/v1/admin/protection/credentials</span> with <span class="mono">{kind, credentials, reauth}</span>. They are never echoed, included in the GET/PUT configuration, placed in a URL, or stored in local storage.</p>
+    <div id="protectionCredTarget" class="field-help">${applies ? `Selected target: ${C.esc(protectionKind(kind))}. Enter a new secret in the selected target fields above. A blank secret is never sent.` : 'Select an SMB or S3 target to store credentials. Local disk and USB targets do not use credentials.'}</div>
+    <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
+      <div class="form-grid">
+        ${C.field({ id: 'protReauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password', help: 'Used only when the admin session is older than 15 minutes; never persisted.' })}
+        ${C.field({ id: 'protReauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
+      </div>
+    </fieldset>
+    <div class="prot-actions"><button type="button" class="btn pri" data-protection-store-credentials id="protectionStoreCredentials"${applies ? '' : ' disabled'}>Store credentials</button><span id="protectionCredMsg" class="action-msg ${C.esc(credNoticeKind)}" role="status" aria-live="polite" tabindex="-1">${C.esc(credNotice)}</span></div>
+    <div class="mnote">If the credentials endpoint is unavailable, the page says so explicitly and the local-only warning above remains in force. A blank secret is never sent and never erases a stored credential.</div>
+  </div>`;
 }
 
 function actionsPanel() {
@@ -330,6 +415,7 @@ export function renderProtection(state) {
     ${extraWarning(p)}
     ${statusCards(p)}
     ${configForm(p)}
+    ${credentialsPanel(p)}
     ${actionsPanel()}
     ${snapshotTable(p)}
     <div id="protectionDialogs"></div>`);
@@ -359,30 +445,119 @@ function selectedTarget() {
   return el ? el.value : 'local';
 }
 
+function trim(id) {
+  return val(id).trim();
+}
+
+function requireValue(value, label) {
+  if (!value) throw new Error(`${label} is required.`);
+  return value;
+}
+
+function validateHost(value, label) {
+  const v = requireValue(String(value || '').trim(), label);
+  if (v.length > 255) throw new Error(`${label} is too long.`);
+  if (/[\s/\\]/.test(v) || v.includes('://')) {
+    throw new Error(`${label} must be a hostname or IP address, not a URL or path.`);
+  }
+  if (/[\u0000-\u001f]/.test(v)) throw new Error(`${label} contains control characters.`);
+  return v;
+}
+
+function validateShare(value) {
+  const v = requireValue(String(value || '').trim(), 'Share');
+  if (v.length > 80) throw new Error('Share must be 80 characters or fewer.');
+  if (/[\\/\u0000-\u001f]/.test(v)) throw new Error('Share must not contain slashes or control characters.');
+  return v;
+}
+
+function validateRelativePath(value, label) {
+  const v = String(value || '').trim();
+  if (v.length > 512) throw new Error(`${label} must be 512 characters or fewer.`);
+  if (/[\u0000-\u001f]/.test(v) || v.includes('..')) {
+    throw new Error(`${label} must not contain control characters or "..".`);
+  }
+  return v;
+}
+
+function validateEndpoint(value) {
+  const v = requireValue(String(value || '').trim(), 'Endpoint');
+  if (v.length > 512) throw new Error('Endpoint is too long.');
+  if (/\s/.test(v)) throw new Error('Endpoint must not contain whitespace.');
+  let url;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : `https:${'//'}${v}`);
+  } catch (_) {
+    throw new Error('Endpoint must be a hostname or an HTTP(S) URL.');
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('Endpoint must use HTTP or HTTPS.');
+  }
+  if (url.username || url.password) {
+    throw new Error('Do not embed credentials in the endpoint URL. Use the write-only credential fields.');
+  }
+  if (!url.hostname) throw new Error('Endpoint must include a hostname.');
+  return v;
+}
+
+function validateBucket(value) {
+  const v = requireValue(String(value || '').trim(), 'Bucket');
+  if (v.length < 3 || v.length > 63) throw new Error('Bucket must be 3–63 characters.');
+  if (!/^[a-z0-9][a-z0-9.-]*[a-z0-9]$/.test(v) || v.includes('..')) {
+    throw new Error('Bucket must use lowercase letters, numbers, dots, or dashes, and start/end with a letter or number.');
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) throw new Error('Bucket must not be an IP address.');
+  return v;
+}
+
+function validateRegion(value) {
+  const v = String(value || '').trim();
+  if (v && !/^[A-Za-z0-9-]{1,64}$/.test(v)) throw new Error('Region must use letters, numbers, or dashes.');
+  return v;
+}
+
+function validateAccessKeyId(value) {
+  const v = String(value || '').trim();
+  if (v.length > 128) throw new Error('Access key ID must be 128 characters or fewer.');
+  if (/\s/.test(v)) throw new Error('Access key ID must not contain whitespace.');
+  return v;
+}
+
 function readProtectionForm() {
   const kind = selectedTarget();
   const target = { kind };
   if (kind === 'local' || kind === 'usb') {
-    target.path = val(kind === 'local' ? 'targetLocalPath' : 'targetUsbPath').trim();
+    target.path = trim(kind === 'local' ? 'targetLocalPath' : 'targetUsbPath');
     if (!target.path) throw new Error('A repository path is required.');
   } else if (kind === 'smb') {
-    target.host = val('targetSmbHost').trim();
-    target.share = val('targetSmbShare').trim();
-    target.username = val('targetSmbUser').trim();
-    target.domain = val('targetSmbDomain').trim();
-    const password = val('targetSmbPassword');
-    if (password) target.password = password;
-    if (!target.host || !target.share) throw new Error('SMB server and share are required.');
+    target.host = validateHost(val('targetSmbHost'), 'SMB server');
+    target.share = validateShare(val('targetSmbShare'));
+    target.path = validateRelativePath(val('targetSmbPath'), 'Path in share');
+    target.username = trim('targetSmbUser');
+    target.domain = trim('targetSmbDomain');
+    target.version = val('targetSmbVersion') || 'auto';
+    target.tls = checked('targetSmbTls');
+    if (!['auto', '3.1.1', '3.0', '2.1'].includes(target.version)) {
+      throw new Error('Choose a valid SMB protocol version.');
+    }
+    // targetSmbPassword is deliberately not read here. It is write-only and
+    // sent only through storeProtectionCredentials().
   } else if (kind === 's3') {
-    target.endpoint = val('targetS3Endpoint').trim();
-    target.bucket = val('targetS3Bucket').trim();
-    target.region = val('targetS3Region').trim();
-    target.prefix = val('targetS3Prefix').trim();
-    const access = val('targetS3AccessKey');
-    const secret = val('targetS3SecretKey');
-    if (access) target.access_key = access;
-    if (secret) target.secret_key = secret;
-    if (!target.endpoint || !target.bucket) throw new Error('S3 endpoint and bucket are required.');
+    target.endpoint = validateEndpoint(val('targetS3Endpoint'));
+    target.bucket = validateBucket(val('targetS3Bucket'));
+    target.region = validateRegion(val('targetS3Region'));
+    target.prefix = validateRelativePath(val('targetS3Prefix'), 'Path / prefix');
+    target.access_key_id = validateAccessKeyId(val('targetS3AccessKey'));
+    target.version = val('targetS3Version') || 'auto';
+    target.tls = checked('targetS3Tls');
+    target.object_lock = checked('targetS3ObjectLock');
+    if (!['auto', 'v4', 'v2'].includes(target.version)) {
+      throw new Error('Choose a valid S3 signature version.');
+    }
+    if (target.tls && /^http:\/\//i.test(target.endpoint)) {
+      throw new Error('TLS is required, but the endpoint uses plain HTTP.');
+    }
+    // targetS3SecretKey is deliberately not read here. It is write-only.
   }
   const mode = val('scheduleMode') || 'daily';
   const enabled = checked('scheduleEnabled') && mode !== 'manual';
@@ -401,8 +576,40 @@ function readProtectionForm() {
     throw new Error('Keep at least one snapshot in a retention bucket.');
   }
   const offsiteKind = val('offsiteKind') || 'none';
-  const offsite = { configured: checked('offsiteConfigured') && offsiteKind !== 'none', kind: offsiteKind === 'none' ? null : offsiteKind };
+  if (!['none', 'smb', 's3', 'usb'].includes(offsiteKind)) throw new Error('Choose a valid off-site target kind.');
+  const offsite = {
+    intended: offsiteKind !== 'none',
+    kind: offsiteKind === 'none' ? null : offsiteKind,
+  };
   return { target, schedule, retention, offsite };
+}
+
+/* ===== write-only credentials ===== */
+
+function readProtectionReauth() {
+  return {
+    password: val('protReauthPassword'),
+    otp: val('protReauthOtp'),
+  };
+}
+
+function typedCredential(kind) {
+  if (kind === 'smb') {
+    const password = val('targetSmbPassword');
+    return password ? { password } : null;
+  }
+  if (kind === 's3') {
+    const secret = val('targetS3SecretKey');
+    return secret ? { secret_key: secret } : null;
+  }
+  return null;
+}
+
+function clearCredentialInputs() {
+  ['targetSmbPassword', 'targetS3SecretKey', 'protReauthPassword', 'protReauthOtp'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
 }
 
 /* ===== job progress ===== */
@@ -632,6 +839,11 @@ function openRestoreDialog(snapshot) {
 /* ===== actions ===== */
 
 async function runTestConnection(btn) {
+  const kind = selectedTarget();
+  if (typedCredential(kind)) {
+    msg('A new secret is present in the form. Store credentials first; the connection test uses the credentials already held by the control plane and this page does not send the secret to the test endpoint.', 'warn');
+    return;
+  }
   let config;
   try { config = readProtectionForm(); }
   catch (e) { msg(e.message, 'bad'); return; }
@@ -640,9 +852,15 @@ async function runTestConnection(btn) {
   const res = await api.testProtection(config);
   btn.disabled = false; btn.textContent = 'Test connection';
   if (!res.ok) {
-    msg(res.status === 404
-      ? 'Connection test endpoint is not available in this control plane (HTTP 404). No test result was fabricated.'
-      : (res.error || 'Connection test failed.'), res.status === 404 ? 'warn' : 'bad');
+    if (res.status === 404 || res.status === 501) {
+      msg(`Connection test endpoint is not available in this control plane (HTTP ${res.status}). No test result was fabricated; the off-site/local-only warning above remains in force.`, 'warn');
+      return;
+    }
+    if (res.status === 401 || res.status === 403) {
+      msg(`Step-up verification failed or administrator access is required (HTTP ${res.status}): ${res.error || 'the server rejected the request'}. No test result was fabricated.`, 'bad');
+      return;
+    }
+    msg(res.error || 'Connection test failed.', 'bad');
     return;
   }
   const data = res.data || {};
@@ -653,6 +871,61 @@ async function runTestConnection(btn) {
     return;
   }
   msg(data.message || `Connection test succeeded${data.latency_ms ? ` (${data.latency_ms} ms)` : ''}.`, 'ok');
+}
+
+function setCredMsg(text, kind = '') {
+  const el = document.getElementById('protectionCredMsg');
+  if (!el) return;
+  el.className = 'action-msg' + (kind ? ' ' + kind : '');
+  el.textContent = text || '';
+}
+
+async function storeCredentials(btn) {
+  const kind = selectedTarget();
+  if (!['smb', 's3'].includes(kind)) {
+    setCredMsg('Select an SMB or S3 target before storing credentials. Local disk and USB targets do not use credentials.', 'warn');
+    return;
+  }
+  const credentials = typedCredential(kind);
+  if (!credentials) {
+    setCredMsg(kind === 'smb'
+      ? 'Enter a new SMB password. A blank field is never sent and does not erase the stored password.'
+      : 'Enter a new secret access key. A blank field is never sent and does not erase the stored secret.', 'bad');
+    const id = kind === 'smb' ? 'targetSmbPassword' : 'targetS3SecretKey';
+    const field = document.getElementById(id);
+    if (field) field.focus();
+    return;
+  }
+  const reauth = readProtectionReauth();
+  btn.disabled = true;
+  btn.textContent = 'Storing…';
+  setCredMsg('Sending the credential once to the control plane…');
+  const res = await api.storeProtectionCredentials(kind, credentials, reauth);
+  const rejected = res.ok && res.data && (res.data.ok === false || res.data.success === false);
+  if (!res.ok || rejected) {
+    const unavailable = res.status === 404 || res.status === 501;
+    const stepUp = res.status === 401 || res.status === 403;
+    const serverMessage = rejected && res.data
+      ? (res.data.error || res.data.message || 'The control plane reported that the credentials were not stored.')
+      : '';
+    const text = unavailable
+      ? `Credential endpoint is not available in this control plane (HTTP ${res.status}). Nothing was stored. The local-only warning above remains in force.`
+      : stepUp
+        ? `Step-up verification failed or administrator access is required (HTTP ${res.status}): ${res.error || 'the server rejected the re-authentication'}. Nothing was stored.`
+        : (serverMessage || res.error || 'The control plane rejected the credentials. Nothing was stored.');
+    credNotice = text;
+    credNoticeKind = unavailable ? 'warn' : 'bad';
+    setCredMsg(text, credNoticeKind);
+    btn.disabled = false;
+    btn.textContent = 'Store credentials';
+    if (unavailable) clearCredentialInputs();
+    return;
+  }
+  credNotice = 'Credentials stored by the control plane. Secret and re-authentication fields were cleared from this page.';
+  credNoticeKind = 'ok';
+  C.toast('Credentials stored. Secrets were cleared from the form.', 'ok');
+  clearCredentialInputs();
+  await loadProtection(true);
 }
 
 async function runJobAction(btn, kind) {
@@ -679,18 +952,21 @@ async function saveConfig(e) {
   const btn = document.getElementById('protectionSave');
   saveNotice = ''; saveNoticeKind = '';
   saveMsg('');
+  const pendingSecret = !!typedCredential(selectedTarget());
   let config;
   try { config = readProtectionForm(); }
   catch (err) { saveMsg(err.message, 'bad'); return; }
   btn.disabled = true; btn.textContent = 'Saving…';
-  saveMsg('Saving through the control plane…');
+  saveMsg('Saving non-secret configuration through the control plane…');
   const res = await api.saveProtection(config);
   btn.disabled = false; btn.textContent = 'Save configuration';
   if (res.ok) {
-    saveNotice = 'Configuration confirmed by the control plane.';
-    saveNoticeKind = 'ok';
-    saveMsg(saveNotice, 'ok');
-    C.toast('Protection configuration saved.', 'ok');
+    saveNotice = pendingSecret
+      ? 'Configuration confirmed by the control plane. The typed secret was not sent; use Store credentials below.'
+      : 'Configuration confirmed by the control plane.';
+    saveNoticeKind = pendingSecret ? 'warn' : 'ok';
+    saveMsg(saveNotice, saveNoticeKind);
+    C.toast('Protection configuration saved.', pendingSecret ? 'warn' : 'ok', pendingSecret ? 9000 : 6000);
     await loadProtection(true);
   } else {
     saveMsg(res.error || 'The control plane rejected the configuration. Nothing was saved.', 'bad');
@@ -732,6 +1008,18 @@ export async function loadProtection(force = false) {
   return protPromise;
 }
 
+function updateCredentialTarget(kind) {
+  const applies = kind === 'smb' || kind === 's3';
+  const btn = document.getElementById('protectionStoreCredentials');
+  if (btn) btn.disabled = !applies;
+  const note = document.getElementById('protectionCredTarget');
+  if (note) {
+    note.textContent = applies
+      ? `Selected target: ${protectionKind(kind)}. Enter a new secret in the selected target fields above. A blank secret is never sent. Saved credentials remain until the control plane replaces them.`
+      : 'Select an SMB or S3 target to store credentials. Local disk and USB targets do not use credentials.';
+  }
+}
+
 function wireTargetToggles() {
   document.querySelectorAll('input[name="targetKind"]').forEach((r) => {
     if (r._wired) return;
@@ -744,6 +1032,8 @@ function wireTargetToggles() {
         const input = c.querySelector('input[name="targetKind"]');
         c.classList.toggle('on', !!(input && input.checked));
       });
+      clearCredentialInputs();
+      updateCredentialTarget(r.value);
     });
   });
 }
@@ -757,6 +1047,9 @@ export function wireProtection() {
   const form = document.getElementById('protectionForm');
   if (form && !form._wired) { form._wired = true; form.addEventListener('submit', saveConfig); }
   wireTargetToggles();
+  updateCredentialTarget(selectedTarget());
+  const credBtn = document.querySelector('[data-protection-store-credentials]');
+  if (credBtn && !credBtn._wired) { credBtn._wired = true; credBtn.addEventListener('click', () => storeCredentials(credBtn)); }
   const test = document.querySelector('[data-protection-test]');
   if (test && !test._wired) { test._wired = true; test.addEventListener('click', () => runTestConnection(test)); }
   const backup = document.querySelectorAll('[data-protection-backup]');

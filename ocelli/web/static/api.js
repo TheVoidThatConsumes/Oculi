@@ -84,6 +84,17 @@ export async function setupState() {
   return apiFetch('/api/v1/system/setup');
 }
 
+// Optional non-secret draft endpoints. A 404/501 is rendered as an explicit
+// unavailable state; the bootstrap POST below remains the only write that
+// actually changes setup state.
+export async function setupDraft() {
+  return apiFetch('/api/v1/system/setup/draft');
+}
+
+export async function saveSetupDraft(draft) {
+  return apiFetch('/api/v1/system/setup/draft', { method: 'PUT', body: draft || {} });
+}
+
 // The in-tree setup API creates the bootstrap administrator and returns the
 // new setup state. Only the two documented fields are sent.
 export async function setupAdmin(username, password) {
@@ -125,6 +136,36 @@ export async function identitySaveUser(user, reauth) {
   return apiFetch('/api/v1/admin/identity/users', { method: 'PUT', body });
 }
 
+// Destructive and MFA operations carry the administrator re-authentication
+// proof in the request body. The server must verify it before acting; a 401,
+// 403, 404, or validation error is surfaced to the operator verbatim.
+function identityAction(path, reauth) {
+  const body = {};
+  if (reauth && (reauth.password || reauth.otp)) body.reauth = reauth;
+  return apiFetch(path, { method: 'POST', body });
+}
+
+export async function identityDeleteUser(username, reauth) {
+  const body = {};
+  if (reauth && (reauth.password || reauth.otp)) body.reauth = reauth;
+  return apiFetch('/api/v1/admin/identity/users/' + encodeURIComponent(username), {
+    method: 'DELETE',
+    body,
+  });
+}
+
+export async function identityEnableMfa(username, reauth) {
+  return identityAction('/api/v1/admin/identity/users/' + encodeURIComponent(username) + '/mfa/enable', reauth);
+}
+
+export async function identityDisableMfa(username, reauth) {
+  return identityAction('/api/v1/admin/identity/users/' + encodeURIComponent(username) + '/mfa/disable', reauth);
+}
+
+export async function identityResetRecoveryCodes(username, reauth) {
+  return identityAction('/api/v1/admin/identity/users/' + encodeURIComponent(username) + '/mfa/recovery', reauth);
+}
+
 /* ===== protection ===== */
 
 export async function protection() {
@@ -146,6 +187,16 @@ export async function saveProtection(config, reauth) {
 
 export async function testProtection(config) {
   return apiFetch('/api/v1/admin/protection/test', { method: 'POST', body: config || {} });
+}
+
+// Secrets are write-only. They are sent exactly once, with a fresh
+// re-authentication proof, and are never included in the GET/PUT config or
+// placed in a URL.
+export async function storeProtectionCredentials(kind, credentials, reauth) {
+  return apiFetch('/api/v1/admin/protection/credentials', {
+    method: 'POST',
+    body: { kind, credentials: credentials || {}, reauth: reauth || {} },
+  });
 }
 
 export async function startProtectionBackup(reauth) {

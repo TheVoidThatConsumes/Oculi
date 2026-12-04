@@ -149,6 +149,148 @@ export function exactConfirm(input, expected) {
   return String(input ?? '') === String(expected ?? '');
 }
 
+/* ===== one-time MFA material ===== */
+
+// Normalise the several shapes a control plane may use for an MFA enrolment
+// or a recovery-code rotation. Callers render this once and then clear it from
+// the DOM; nothing here writes to storage.
+export function normalizeMfaEnrollment(payload) {
+  const body = asObject(payload);
+  const nested = firstDefined(body.mfa, body.enrollment, body.totp, body.draft, body.data);
+  const value = asObject(nested);
+  const src = Object.keys(value).length ? { ...body, ...value } : body;
+  const secret = String(firstDefined(
+    src.secret, src.shared_secret, src.sharedSecret, src.totp_secret,
+    src.totpSecret, src.manual_secret, src.manualSecret, '',
+  ) || '').trim();
+  const uriValue = firstDefined(
+    src.provisioning_uri, src.provisioningUri, src.otpauth_url, src.otpauthUri,
+    src.otpauth, src.uri, src.qr_uri, src.qrUri, '',
+  );
+  const provisioningUri = typeof uriValue === 'string' && !/^data:/i.test(uriValue)
+    ? uriValue.trim().slice(0, 4096) : '';
+  const rawCodes = firstDefined(
+    src.recovery_codes, src.recoveryCodes, src.backup_codes, src.backupCodes,
+    src.codes, [],
+  );
+  let recoveryCodes = [];
+  if (Array.isArray(rawCodes)) {
+    recoveryCodes = rawCodes.map((code) => String(code).trim()).filter(Boolean);
+  } else if (typeof rawCodes === 'string') {
+    recoveryCodes = rawCodes.split(/\r?\n/).map((code) => code.trim()).filter(Boolean);
+  }
+  return {
+    secret,
+    provisioningUri,
+    recoveryCodes,
+    hasMaterial: !!(secret || provisioningUri || recoveryCodes.length),
+  };
+}
+
+// A standards-compliant TOTP URI is safe to derive for display when a server
+// returns a secret but no provisioning URI. It is never sent anywhere.
+export function buildOtpauthUri(secret, account, issuer = 'Ocelli') {
+  const clean = String(secret || '').replace(/\s+/g, '');
+  if (!clean) return '';
+  const label = `${issuer}:${account || 'account'}`;
+  const params = new URLSearchParams({ secret: clean, issuer });
+  return `otpauth://totp/${encodeURIComponent(label)}?${params.toString()}`;
+}
+
+/* ===== target security indicators ===== */
+
+export function normalizeTargetSecurity(target) {
+  const t = asObject(target);
+  return {
+    tls: nodeState(firstDefined(t.tls, t.use_tls, t.useTls, t.secure, t.encrypted)),
+    version: String(firstDefined(
+      t.version, t.smb_version, t.smbVersion, t.protocol_version,
+      t.protocolVersion, t.signature_version, t.signatureVersion, t.api_version, '',
+    ) || '').trim(),
+    objectLock: nodeState(firstDefined(t.object_lock, t.objectLock)),
+  };
+}
+
+/* ===== setup draft sanitation ===== */
+
+const SECRET_KEY = /(password|passwd|passphrase|secret|token|private_?key|credential|api_?key|access_?key)/i;
+const UNSAFE_KEY = /^(__proto__|constructor|prototype)$/;
+
+function looksLikeSecretValue(value) {
+  return typeof value === 'string'
+    && /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value);
+}
+
+// Recursively remove credential-shaped keys and private-key material. The
+// setup draft only ever carries non-secret intent; this guard catches a field
+// that is added accidentally later.
+export function sanitizeSetupDraft(value, depth = 0) {
+  if (depth > 8) return undefined;
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => sanitizeSetupDraft(item, depth + 1))
+      .filter((item) => item !== undefined);
+  }
+  if (!isObject(value)) {
+    return looksLikeSecretValue(value) ? undefined : value;
+  }
+  const out = {};
+  for (const key of Object.keys(value)) {
+    if (SECRET_KEY.test(key) || UNSAFE_KEY.test(key)) continue;
+    const clean = sanitizeSetupDraft(value[key], depth + 1);
+    if (clean !== undefined) out[key] = clean;
+  }
+  return out;
+}
+
+function asString(value, max = 512) {
+  const raw = firstDefined(value, '');
+  return typeof raw === 'string' ? raw.trim().slice(0, max) : '';
+}
+
+function asPort(value, fallback = 443) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 && n <= 65535 ? n : fallback;
+}
+
+// Accept both a flat draft and a `{draft: {...}}` envelope. Only the fields
+// this wizard owns are rendered; unknown non-secret fields are preserved in
+// the sanitized draft and are sent back unchanged on save.
+export function normalizeSetupDraft(payload) {
+  const body = asObject(payload);
+  const raw = asObject(firstDefined(body.draft, body));
+  const tls = asObject(firstDefined(raw.tls, raw.network));
+  const data = asObject(raw.data);
+  const protection = asObject(raw.protection);
+  const tlsMode = asString(tls.mode, 32).toLowerCase();
+  const offsiteKind = asString(protection.offsite_kind || protection.offsiteKind, 16).toLowerCase();
+  return {
+    tls: {
+      enabled: tls.enabled === true,
+      mode: ['self-signed', 'existing', 'disabled'].includes(tlsMode) ? tlsMode : 'self-signed',
+      hostname: asString(tls.hostname, 253),
+      listen_host: asString(firstDefined(tls.listen_host, tls.listenHost, tls.bind), 64) || '127.0.0.1',
+      port: asPort(tls.port, 443),
+      cert_path: asString(firstDefined(tls.cert_path, tls.certificate_path), 512),
+    },
+    data: {
+      retention_days: (() => {
+        const n = Number(data.retention_days ?? data.retentionDays);
+        return Number.isInteger(n) && n > 0 && n <= 3650 ? n : 30;
+      })(),
+      storage_backend: asString(firstDefined(data.storage_backend, data.storageBackend), 64),
+    },
+    protection: {
+      enabled: protection.enabled === true,
+      offsite_kind: ['none', 'smb', 's3', 'usb'].includes(offsiteKind) ? offsiteKind : 'none',
+      offsite_endpoint: asString(firstDefined(protection.offsite_endpoint, protection.offsiteEndpoint), 512),
+      offsite_bucket: asString(firstDefined(protection.offsite_bucket, protection.offsiteBucket), 255),
+      offsite_region: asString(firstDefined(protection.offsite_region, protection.offsiteRegion), 64),
+      offsite_path: asString(firstDefined(protection.offsite_path, protection.offsitePath), 512),
+    },
+  };
+}
+
 // Password strength is a client-side hint only. The server remains the
 // authority; this never blocks a submit by itself.
 export function passwordStrength(password) {

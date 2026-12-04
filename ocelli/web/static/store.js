@@ -29,6 +29,7 @@ export const state = {
   identity: { status: 'idle', users: [], error: '', http: 0 },
   protection: { status: 'idle', http: 0, data: null, error: '', at: 0 },
   setup: { status: 'idle', http: 0, data: null, error: '', at: 0 },
+  setupDraft: { status: 'idle', http: 0, data: null, error: '', at: 0 },
   setupStep: null,
   headless: { status: 'idle', http: 0, health: null, setup: null, capabilities: null, error: '', at: 0 },
   standalone: false,

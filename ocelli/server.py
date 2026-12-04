@@ -33,6 +33,7 @@ import os
 import queue
 import re
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -43,7 +44,9 @@ from urllib.parse import urlparse, parse_qs, quote
 
 from . import config
 from . import control
+from . import protectionsecrets
 from . import recoverykit
+from . import setupdraft
 from . import mitre
 from . import sbom
 from .init import secure_tls_permissions
@@ -405,7 +408,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _proxy_idp(self) -> None:
         """Serve the identity-provider login under the Ocelli origin.
 
-        Keeping Keycloak behind /idp gives users one origin and one cookie
+        Keeping Keycloak behind /signin gives users one origin and one cookie
         scope without publishing a second web application.
         """
         upstream = urlparse(self.idp_upstream or "")
@@ -680,7 +683,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return
-        if self.idp_upstream and (path == "/idp" or path.startswith("/idp/")):
+        if self.idp_upstream and (path == "/signin" or path.startswith("/signin/")):
             self._proxy_idp()
             return
         if not self._rate_ok(path):
@@ -1080,7 +1083,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if not self._on_canonical_host():
             self._json(421, {"error": "use the canonical dashboard hostname"})
             return
-        if self.idp_upstream and (path == "/idp" or path.startswith("/idp/")):
+        if self.idp_upstream and (path == "/signin" or path.startswith("/signin/")):
             self._proxy_idp()
             return
         if self.agent_only and path != "/ingest":
@@ -1416,6 +1419,17 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
     def do_DELETE(self):  # noqa: N802
         path = urlparse(self.path).path
+        if path.startswith("/api/v1/"):
+            if not self._host_ok():
+                self._json(403, {"error": "host not allowed"}); return
+            if not self._on_canonical_host():
+                self._json(421, {"error": "use the canonical dashboard hostname"}); return
+            if not self._origin_ok():
+                self._json(403, {"error": "cross-origin request rejected"}); return
+            if not self._rate_ok(path) or not self._body_ok():
+                return
+            self._control_delete(path)
+            return
         if not self._rate_ok(path):
             return
         if path.startswith(SCIM_BASE):
@@ -1808,6 +1822,14 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if path == "/api/v1/system/setup":
             self._json(200, control.setup_state(self))
             return
+        if path == "/api/v1/system/setup/draft":
+            if self.auth.enforced and not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            try:
+                self._json(200, {"draft": setupdraft.load()})
+            except (OSError, ValueError) as exc:
+                self._json(500, {"error": str(exc)})
+            return
         if path.startswith("/api/v1/admin/"):
             if not self._ok("admin"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -1879,6 +1901,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, control.setup_state(self)); return
         if not self._ok("admin"):
             self._json(401, {"error": "unauthorized"}); return
+        if path == "/api/v1/system/setup/draft":
+            try:
+                self._json(200, {"draft": setupdraft.save(body)})
+            except (OSError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+            return
         sensitive = (path == "/api/v1/admin/identity/users"
                      or path == "/api/v1/admin/protection/restore"
                      or path == "/api/v1/admin/protection/recovery-kit"
@@ -1897,9 +1925,14 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(404, {"error": str(exc)})
             return
         if path == "/api/v1/admin/protection/credentials":
-            # Credentials are not persisted in the protection JSON.  The
-            # secret-broker adapter is a follow-up; fail explicitly.
-            self._json(501, {"error": "secret broker is not configured"})
+            kind = str(body.get("kind") or "").strip().lower()
+            try:
+                stored = protectionsecrets.save(kind, body.get("credentials"))
+                self._audit("protection_credentials_store", target=kind,
+                            critical=True)
+                self._json(200, {"ok": True, "kind": kind, "status": stored})
+            except (OSError, ValueError) as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
             return
         if path == "/api/v1/admin/identity/users":
             user = body.get("user") if isinstance(body.get("user"), dict) else body
@@ -1935,6 +1968,31 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             except (OSError, ValueError) as exc:
                 self._json(400, {"error": str(exc)})
             return
+        if path.startswith("/api/v1/admin/identity/users/"):
+            rest = path[len("/api/v1/admin/identity/users/"):].strip("/")
+            username, _, action = rest.partition("/")
+            username = username[:64]
+            if not username or not action:
+                self._json(404, {"error": "not found"}); return
+            try:
+                if action == "mfa/enable":
+                    result = self.auth.enroll_mfa(username)
+                    self._audit("identity_mfa_enable", target=username,
+                                critical=True)
+                    self._json(200, {"mfa": result}); return
+                if action == "mfa/disable":
+                    self.auth.disable_mfa(username)
+                    self._audit("identity_mfa_disable", target=username,
+                                critical=True)
+                    self._json(200, {"ok": True}); return
+                if action == "mfa/recovery":
+                    codes = self.auth.regenerate_recovery(username)
+                    self._audit("identity_mfa_recovery", target=username,
+                                critical=True)
+                    self._json(200, {"recovery_codes": codes}); return
+            except (OSError, ValueError) as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._json(404, {"error": "not found"}); return
         if path == "/api/v1/admin/protection":
             try:
                 self._json(200, control.save_protection(body))
@@ -1942,12 +2000,19 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(400, {"error": str(exc)})
             return
         if path == "/api/v1/admin/protection/test":
-            kind = str((body.get("target") or {}).get("kind", "local"))[:16]
-            if kind == "local" and control.REPO.exists():
-                self._json(200, {"ok": True, "kind": "local"})
-            else:
-                self._json(400, {"ok": False,
-                                 "error": "target adapter is not configured"})
+            try:
+                result = control.test_target(
+                    body.get("target") if isinstance(body.get("target"), dict) else None)
+            except NotImplementedError as exc:
+                self._json(501, {"ok": False, "error": str(exc)})
+                return
+            except ValueError as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
+                return
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                self._json(503, {"ok": False, "error": str(exc)})
+                return
+            self._json(200 if result.get("ok") else 400, result)
             return
         if path == "/api/v1/admin/protection/backup":
             try:
@@ -1973,6 +2038,38 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                             critical=True)
                 self._json(202, job)
             except (OSError, ValueError, RuntimeError) as exc:
+                self._json(400, {"error": str(exc)})
+            return
+        self._json(404, {"error": "not found"})
+
+    def _control_delete(self, path: str) -> None:
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw or b"{}")
+        except json.JSONDecodeError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        if path == "/api/v1/system/setup/draft":
+            if self.auth.enforced and not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            self._json(200, {"removed": setupdraft.clear()}); return
+        if path.startswith("/api/v1/admin/identity/users/"):
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            if not self._step_up_ok(body):
+                self._json(403, {"error": "step-up authentication required",
+                                 "step_up": True}); return
+            username = path[len("/api/v1/admin/identity/users/"):].strip("/")[:64]
+            if not username:
+                self._json(400, {"error": "username required"}); return
+            try:
+                result = self.auth.delete_user(username, actor=self._actor())
+                self._audit("identity_user_delete", target=username,
+                            critical=True)
+                self._json(200, result)
+            except (OSError, ValueError) as exc:
                 self._json(400, {"error": str(exc)})
             return
         self._json(404, {"error": "not found"})
@@ -2216,6 +2313,20 @@ def _case_sla_loop(storage: Storage, alerting_cfg: dict | None,
 
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
+    data_dir = str(cfg.get("data_dir") or "").strip()
+    if data_dir:
+        state = Path(data_dir)
+        ctl = state / "control"
+        control.STATE = state
+        control.CONTROL = ctl
+        control.CONFIG = ctl / "protection.json"
+        control.JOBS = control.Jobs(ctl / "jobs.json")
+        setupdraft.STATE = state
+        setupdraft.CONTROL = ctl
+        setupdraft.DRAFT_FILE = ctl / "setup-draft.json"
+        protectionsecrets.STATE = state
+        protectionsecrets.CONTROL = ctl
+        protectionsecrets.SECRETS_FILE = ctl / "protection-credentials.json"
     storage_cfg = cfg.get("storage", {})
     backend = str(storage_cfg.get("backend", "sqlite")).lower()
     enc_cfg = storage_cfg.get("encryption") or {}

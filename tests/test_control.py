@@ -1,6 +1,9 @@
 """Control-plane contracts and protection safety checks."""
 from __future__ import annotations
 
+import json
+import stat
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -59,3 +62,94 @@ def test_protection_config_never_persists_credentials(tmp_path, monkeypatch):
     assert result["config"]["retention"]["daily"] == 7
     raw = (tmp_path / "protection.json").read_text()
     assert "must-not-persist" not in raw
+
+
+def _wait_for_job(jobs, job_id, states=("succeeded", "failed"), timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        job = jobs.get(job_id)
+        if job and job["state"] in states:
+            return job
+        time.sleep(0.01)
+    raise AssertionError(f"job {job_id} did not reach {states}: {jobs.get(job_id)}")
+
+
+def test_jobs_persist_history_across_instances(tmp_path):
+    path = tmp_path / "control" / "jobs.json"
+    jobs = control.Jobs(path)
+    created = jobs.create("backup", "admin", lambda: "backup output")
+    assert created["state"] == "queued"
+    done = _wait_for_job(jobs, created["id"])
+    assert done["state"] == "succeeded"
+    assert done["progress"] == 100
+    assert done["result"] == "backup output"
+    assert done["finished"] >= done["created"]
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    payload = json.loads(path.read_text())
+    assert payload["version"] == 1
+    assert payload["jobs"][0]["id"] == created["id"]
+
+    # A fresh process (new Jobs instance) sees the completed record.
+    reopened = control.Jobs(path)
+    persisted = reopened.get(created["id"])
+    assert persisted is not None
+    assert persisted["state"] == "succeeded"
+    assert persisted["kind"] == "backup"
+    assert persisted["actor"] == "admin"
+    assert persisted["result"] == "backup output"
+
+
+def test_jobs_recover_interrupted_queued_and_running_on_startup(tmp_path):
+    path = tmp_path / "jobs.json"
+    now = time.time()
+    path.write_text(json.dumps({
+        "version": 1,
+        "jobs": [
+            {"id": "a" * 16, "kind": "backup", "actor": "admin",
+             "state": "running", "progress": 5, "message": "running",
+             "created": now - 20, "updated": now - 10},
+            {"id": "b" * 16, "kind": "restore-staging", "actor": "admin",
+             "state": "queued", "progress": 0, "message": "queued",
+             "created": now - 5, "updated": now - 5},
+            {"id": "c" * 16, "kind": "verify", "actor": "admin",
+             "state": "succeeded", "progress": 100, "message": "complete",
+             "created": now - 40, "updated": now - 30,
+             "result": "ok", "finished": now - 30},
+        ],
+    }))
+
+    jobs = control.Jobs(path)
+    for job_id in ("a" * 16, "b" * 16):
+        job = jobs.get(job_id)
+        assert job["state"] == "failed"
+        assert job["interrupted"] is True
+        assert "restart" in job["message"].lower()
+        assert job["finished"] >= now
+    ok = jobs.get("c" * 16)
+    assert ok["state"] == "succeeded" and ok["result"] == "ok"
+
+    # Recovery is idempotent: a second startup preserves the failed history.
+    again = control.Jobs(path)
+    assert again.get("a" * 16)["state"] == "failed"
+    assert again.get("a" * 16)["interrupted"] is True
+
+
+def test_jobs_are_bounded_and_prune_oldest_finished(tmp_path):
+    path = tmp_path / "jobs.json"
+    jobs = control.Jobs(path, max_jobs=3)
+    created = []
+    for i in range(6):
+        job_id = jobs.create(
+            "verify", "admin", lambda i=i: f"result-{i}")["id"]
+        _wait_for_job(jobs, job_id)
+        created.append(job_id)
+    jobs.prune()
+
+    kept = jobs.list(limit=100)
+    assert len(kept) == 3
+    kept_ids = {job["id"] for job in kept}
+    assert created[-1] in kept_ids
+    assert created[0] not in kept_ids
+    assert all(job["state"] in ("succeeded", "failed") for job in kept)
+    assert len(json.loads(path.read_text())["jobs"]) == 3

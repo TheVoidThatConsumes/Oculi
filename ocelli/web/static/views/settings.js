@@ -4,7 +4,7 @@
 import * as C from '../components.js';
 import * as api from '../api.js';
 import * as store from '../store.js';
-import { normalizeCapabilities, capState, fmtDuration, timeAgo, firstDefined } from '../lib/format.js';
+import { normalizeCapabilities, capState, fmtDuration, timeAgo, firstDefined, exactConfirm, normalizeMfaEnrollment, buildOtpauthUri, nodeState } from '../lib/format.js';
 import { renderHealthPanels } from './status.js';
 
 const PAGE_META = {
@@ -195,7 +195,7 @@ function normalizeUsers(data) {
     email: u.email || '',
     role: u.role || (Array.isArray(u.roles) ? u.roles[0] : '') || 'viewer',
     enabled: u.enabled !== false && u.disabled !== true && u.status !== 'disabled',
-    mfa: u.mfa === true || u.mfa_enabled === true || u.otp === true || u.totp === true,
+    mfa: nodeState(firstDefined(u.mfa, u.mfa_enabled, u.mfaEnabled, u.otp, u.totp)) === 'yes',
     last_login: u.last_login || u.lastLogin || u.last_seen || '',
   }));
 }
@@ -232,7 +232,9 @@ function identityPage(state) {
       <td>${u.mfa ? C.statusPill('yes', 'MFA') : C.statusPill('unknown', 'no MFA')}</td>
       <td>${u.enabled ? C.statusPill('yes', 'enabled') : C.statusPill('no', 'disabled')}</td>
       <td class="dim">${C.esc(u.last_login ? timeAgo(u.last_login) : 'never')}</td>
-      <td class="row-actions"><button type="button" class="btn" data-identity-edit="${i}">Edit</button><button type="button" class="btn" data-identity-disable="${i}"${u.enabled ? '' : ' disabled'}>Disable</button></td>
+      <td class="row-actions identity-actions"><button type="button" class="btn" data-identity-edit="${i}">Edit</button>${u.mfa
+        ? `<button type="button" class="btn" data-identity-mfa-disable="${i}">Disable MFA</button><button type="button" class="btn" data-identity-mfa-recovery="${i}">Reset recovery codes</button>`
+        : `<button type="button" class="btn" data-identity-mfa-enable="${i}">Enable MFA</button>`}<button type="button" class="btn" data-identity-disable="${i}"${u.enabled ? '' : ' disabled'}>Disable</button><button type="button" class="btn danger" data-identity-delete="${i}">Delete</button></td>
     </tr>`).join('');
     body = `<div class="kpis">
         ${C.stat('Identities', users.length, { accent: true })}
@@ -242,7 +244,7 @@ function identityPage(state) {
       <div class="panel">
         <div class="huntbar"><h3 style="margin:0">Accounts</h3><span class="spacer"></span><button type="button" class="btn pri" data-identity-new>Add user</button></div>
         ${users.length ? `<table><thead><tr><th>User</th><th>Role</th><th>MFA</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No identities returned by the control plane.</div>'}
-        <div class="mnote">Role, password, and status changes are applied by Ocelli. This UI sends re-authentication fields; the server must verify them before applying a change.</div>
+        <div class="mnote">Role, password, MFA, and status changes are applied by Ocelli. This UI sends re-authentication fields with every destructive or MFA request; the server must verify them before applying a change. One-time MFA secrets and recovery codes are shown once and removed from the page after acknowledgement; Web never writes them to local storage.</div>
       </div>`;
   }
   return `${pageHead(meta.title, meta.sub, refreshAction())}
@@ -686,6 +688,228 @@ function openDisableDialog(user) {
   });
 }
 
+const IDENTITY_ACTIONS = {
+  delete: {
+    eyebrow: 'Danger zone',
+    title: (u) => `Delete ${u.username}`,
+    phrase: (u) => `DELETE ${u.username}`,
+    description: (u) => `Remove <b>${C.esc(u.username)}</b> from this deployment. The server should revoke the account's sessions; this action cannot be undone.`,
+    warningTitle: 'Irreversible account removal',
+    warning: 'Deleting an administrator can leave the deployment without an administrator. Verify another working administrator exists before continuing.',
+    ack: 'I understand this permanently removes the account and its sessions.',
+    submit: 'Delete user',
+    busy: 'Deleting…',
+    danger: true,
+    endpoint: (u) => `DELETE /api/v1/admin/identity/users/${encodeURIComponent(u.username)}`,
+    call: (u, reauth) => api.identityDeleteUser(u.username, reauth),
+  },
+  mfaEnable: {
+    eyebrow: 'Identity & Access',
+    title: (u) => `Enable MFA for ${u.username}`,
+    phrase: (u) => `ENABLE MFA ${u.username}`,
+    description: (u) => `Start TOTP enrolment for <b>${C.esc(u.username)}</b>. The server returns a secret, provisioning URI, and recovery codes <b>once</b>. Store them offline before closing the next dialog.`,
+    warningTitle: 'One-time secret',
+    warning: 'If you close the one-time dialog without storing the secret, you may need to disable and re-enable MFA.',
+    submit: 'Enable MFA',
+    busy: 'Enabling…',
+    endpoint: (u) => `POST /api/v1/admin/identity/users/${encodeURIComponent(u.username)}/mfa/enable`,
+    call: (u, reauth) => api.identityEnableMfa(u.username, reauth),
+  },
+  mfaDisable: {
+    eyebrow: 'Identity & Access',
+    title: (u) => `Disable MFA for ${u.username}`,
+    phrase: (u) => `DISABLE MFA ${u.username}`,
+    description: (u) => `Disable TOTP for <b>${C.esc(u.username)}</b>. Until MFA is enrolled again, the account relies on its password or identity provider.`,
+    warningTitle: 'Weaker sign-in',
+    warning: 'Disabling MFA removes the second factor from this account immediately. Confirm the account owner requested it.',
+    submit: 'Disable MFA',
+    busy: 'Disabling…',
+    danger: true,
+    endpoint: (u) => `POST /api/v1/admin/identity/users/${encodeURIComponent(u.username)}/mfa/disable`,
+    call: (u, reauth) => api.identityDisableMfa(u.username, reauth),
+  },
+  mfaRecovery: {
+    eyebrow: 'Identity & Access',
+    title: (u) => `Rotate recovery codes for ${u.username}`,
+    phrase: (u) => `RESET MFA ${u.username}`,
+    description: (u) => `Generate new recovery codes for <b>${C.esc(u.username)}</b>. Existing recovery codes should stop working once the server applies the rotation. The new codes are shown once.`,
+    warningTitle: 'Previous codes are invalidated',
+    warning: 'Store the new codes offline before closing the one-time dialog. The old codes should be treated as invalid immediately.',
+    submit: 'Rotate codes',
+    busy: 'Rotating…',
+    endpoint: (u) => `POST /api/v1/admin/identity/users/${encodeURIComponent(u.username)}/mfa/recovery`,
+    call: (u, reauth) => api.identityResetRecoveryCodes(u.username, reauth),
+  },
+};
+
+function identityActionErrorText(action, user, res) {
+  const endpoint = action.endpoint(user);
+  if (res.status === 404 || res.status === 501) {
+    return `This control plane does not expose ${endpoint} (HTTP ${res.status}). No change was made.`;
+  }
+  if (res.status === 401 || res.status === 403) {
+    return `Step-up verification failed or administrator access is required (HTTP ${res.status}): ${res.error || 'the server rejected the re-authentication'}. No change was made.`;
+  }
+  if (res.status === 0) {
+    return `The control plane was unreachable, so ${endpoint} was not applied. ${res.error || ''}`.trim();
+  }
+  return `${res.error || 'The control plane rejected the request.'} No change was confirmed.`;
+}
+
+function openIdentityActionDialog(user, key) {
+  const action = IDENTITY_ACTIONS[key];
+  if (!action) return;
+  if (!user || !user.username) {
+    C.toast('This identity has no username; the action was not sent.', 'bad');
+    return;
+  }
+  const phrase = action.phrase(user);
+  const ack = action.ack
+    ? `<label class="checkline" for="identityActionAck"><input type="checkbox" id="identityActionAck"><span>${C.esc(action.ack)}</span></label>`
+    : '';
+  const body = `<p>${action.description(user)}</p>
+    ${action.warning ? C.callout('warn', action.warningTitle || 'Confirm this change', action.warning) : ''}
+    <div class="confirm-box"><span class="confirm-label">Type <code>${C.esc(phrase)}</code> to confirm</span>
+      <input class="search" id="identityActionConfirm" autocomplete="off" spellcheck="false" aria-describedby="identityActionConfirmHelp">
+      <div class="field-help" id="identityActionConfirmHelp">Case-sensitive. This phrase applies to this request only.</div>
+    </div>
+    ${ack}
+    <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
+      <div class="form-grid">
+        ${C.field({ id: 'reauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password', help: 'Used only when the admin session is older than 15 minutes; never persisted.' })}
+        ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
+      </div>
+    </fieldset>
+    <div id="identityActionError" class="form-error" role="alert"></div>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'identityActionDialog',
+    title: action.title(user),
+    eyebrow: action.eyebrow,
+    body,
+    wide: true,
+    actions: `<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn ${action.danger ? 'danger' : 'pri'}" id="identityActionSubmit">${C.esc(action.submit)}</button>`,
+  });
+  const d = C.openDialog('identityActionDialog');
+  if (d) {
+    d.addEventListener('close', () => {
+      // The confirmation phrase and re-authentication fields are secrets too.
+      setTimeout(() => { if (d.isConnected) d.remove(); }, 0);
+    }, { once: true });
+  }
+  const btn = document.getElementById('identityActionSubmit');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    const err = document.getElementById('identityActionError');
+    const typed = (document.getElementById('identityActionConfirm') || {}).value || '';
+    if (!exactConfirm(typed, phrase)) {
+      if (err) err.textContent = `Type exactly: ${phrase}`;
+      const input = document.getElementById('identityActionConfirm');
+      if (input) input.focus();
+      return;
+    }
+    if (action.ack) {
+      const ackEl = document.getElementById('identityActionAck');
+      if (!ackEl || !ackEl.checked) {
+        if (err) err.textContent = 'Confirm that you understand what this action removes.';
+        if (ackEl) ackEl.focus();
+        return;
+      }
+    }
+    const reauth = readReauth();
+    btn.disabled = true;
+    btn.textContent = action.busy;
+    if (err) err.textContent = '';
+    const res = await action.call(user, reauth);
+    const rejected = res.ok && res.data && (res.data.ok === false || res.data.success === false);
+    if (!res.ok || rejected) {
+      const text = rejected
+        ? ((res.data && (res.data.error || res.data.message)) || 'The control plane reported that the change was not applied.')
+        : identityActionErrorText(action, user, res);
+      if (err) err.textContent = text;
+      btn.disabled = false;
+      btn.textContent = action.submit;
+      return;
+    }
+    C.closeDialog('identityActionDialog');
+    identityActionSucceeded(user, key, res);
+  });
+}
+
+function identityActionSucceeded(user, key, res) {
+  if (key === 'delete') {
+    C.toast(`Deleted ${user.username}.`, 'ok');
+    loadIdentity(true);
+    return;
+  }
+  if (key === 'mfaDisable') {
+    C.toast(`Disabled MFA for ${user.username}.`, 'ok');
+    loadIdentity(true);
+    return;
+  }
+  const material = normalizeMfaEnrollment(res.data);
+  if (!material.hasMaterial) {
+    const text = key === 'mfaEnable'
+      ? 'The server accepted MFA enrolment but returned no secret, provisioning URI, or recovery codes. Nothing was displayed. If MFA is now enabled, disable it and retry or recover through the server.'
+      : 'The server accepted the recovery-code rotation but returned no new codes. Nothing was displayed. Treat the previous codes as invalid and retry.';
+    C.toast(text, 'warn', 12000);
+    loadIdentity(true);
+    return;
+  }
+  openMfaMaterialDialog(user, material, key === 'mfaEnable' ? 'enable' : 'recovery');
+  loadIdentity(true);
+}
+
+function openMfaMaterialDialog(user, material, mode) {
+  const derived = !material.provisioningUri && !!material.secret;
+  const uri = material.provisioningUri || (derived ? buildOtpauthUri(material.secret, user.username) : '');
+  const codes = material.recoveryCodes.join('\n');
+  const secretBlock = material.secret
+    ? `<div class="confirm-box kit-box"><div class="confirm-label">TOTP secret</div><pre class="kit-codes" tabindex="0" aria-label="MFA TOTP secret">${C.esc(material.secret)}</pre></div>`
+    : '';
+  const uriBlock = uri
+    ? `<div class="confirm-box"><div class="confirm-label">Provisioning URI${derived ? ' (derived from the secret because the server did not return one)' : ''}</div><pre class="kit-codes" tabindex="0" aria-label="MFA provisioning URI">${C.esc(uri)}</pre></div>`
+    : '<div class="field-help">The control plane did not return a provisioning URI.</div>';
+  const codeBlock = codes
+    ? `<div class="confirm-box kit-box"><div class="confirm-label">Recovery codes</div><pre class="kit-codes" tabindex="0" aria-label="MFA recovery codes">${C.esc(codes)}</pre></div>`
+    : '<div class="field-help">The control plane did not return recovery codes.</div>';
+  const title = mode === 'enable'
+    ? `MFA enrolled for ${user.username}`
+    : `Recovery codes rotated for ${user.username}`;
+  const body = `<div class="callout bad" role="alert"><div class="callout-body"><div class="callout-title">Store this offline now — shown once</div>
+    <div class="callout-text">These values are removed from this page when the dialog closes. Do not email them, paste them into chat, or keep them on the protected host. Web does not write them to local storage.</div></div></div>
+    ${secretBlock}${uriBlock}${codeBlock}
+    <div id="mfaMaterialError" class="form-error" role="alert"></div>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'mfaMaterialDialog',
+    title,
+    eyebrow: 'Shown once',
+    body,
+    actions: '<button type="button" class="btn" id="mfaMaterialDismiss">Close without storing</button><button type="button" class="btn pri" id="mfaMaterialAck" data-autofocus>I stored these offline</button>',
+  });
+  const d = C.openDialog('mfaMaterialDialog');
+  let acknowledged = false;
+  if (d) {
+    d.addEventListener('close', () => {
+      // Remove the one-time material from the DOM whether the dialog was
+      // acknowledged, dismissed with Escape, or closed with the X button.
+      setTimeout(() => { if (d.isConnected) d.remove(); }, 0);
+      if (!acknowledged) {
+        C.toast('MFA material was cleared without acknowledgement. If you did not store it, disable and re-enable MFA or rotate the codes.', 'warn', 12000);
+      }
+    }, { once: true });
+  }
+  const ack = document.getElementById('mfaMaterialAck');
+  if (ack) {
+    ack.addEventListener('click', () => {
+      acknowledged = true;
+      C.closeDialog('mfaMaterialDialog');
+      C.toast('MFA material acknowledged and cleared from this page. Keep the offline copy secure.', 'ok', 9000);
+    });
+  }
+  const dismiss = document.getElementById('mfaMaterialDismiss');
+  if (dismiss) dismiss.addEventListener('click', () => C.closeDialog('mfaMaterialDialog'));
+}
+
 export function wireSettings() {
   document.querySelectorAll('[data-settings-refresh]').forEach((b) => {
     if (b._wired) return;
@@ -715,6 +939,19 @@ export function wireSettings() {
     b.addEventListener('click', () => {
       const u = roledUsers()[parseInt(b.dataset.identityDisable, 10)];
       if (u) openDisableDialog(u);
+    });
+  });
+  [['data-identity-delete', 'identityDelete', 'delete'],
+    ['data-identity-mfa-enable', 'identityMfaEnable', 'mfaEnable'],
+    ['data-identity-mfa-disable', 'identityMfaDisable', 'mfaDisable'],
+    ['data-identity-mfa-recovery', 'identityMfaRecovery', 'mfaRecovery']].forEach(([attr, datasetKey, action]) => {
+    document.querySelectorAll(`[${attr}]`).forEach((b) => {
+      if (b._wired) return;
+      b._wired = true;
+      b.addEventListener('click', () => {
+        const u = roledUsers()[parseInt(b.dataset[datasetKey], 10)];
+        if (u) openIdentityActionDialog(u, action);
+      });
     });
   });
 }

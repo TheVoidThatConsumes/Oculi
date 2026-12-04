@@ -1,0 +1,168 @@
+"""HTTP integration for the newly wired control-plane endpoints."""
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from ocelli import control, protectionsecrets, setupdraft
+from ocelli.auth import Auth
+from ocelli.correlate import Correlator
+from ocelli.server import _build_handler
+from ocelli.storage import Storage
+
+
+def _request(base: str, method: str, path: str, body=None, token=None):
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(base + path, data=data, headers=headers,
+                                method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        payload = exc.read()
+        try:
+            parsed = json.loads(payload or b"{}")
+        except json.JSONDecodeError:
+            parsed = {"raw": payload.decode(errors="replace")}
+        return exc.code, parsed
+
+
+@pytest.fixture()
+def api(tmp_path: Path, monkeypatch):
+    users = tmp_path / "users.json"
+    auth = Auth(users)
+    auth.add_user("admin", "correct-horse-battery", role="admin")
+    auth.add_user("victim", "victim-password-123", role="viewer")
+    auth.save_users()
+    storage = Storage(tmp_path / "events.db")
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [])
+    handler.tls = True
+    from http.server import ThreadingHTTPServer
+
+    monkeypatch.setattr(control, "CONFIG", tmp_path / "control" / "protection.json")
+    monkeypatch.setattr(control, "REPO", tmp_path / "repo")
+    monkeypatch.setattr(control, "JOBS", control.Jobs(tmp_path / "control" / "jobs.json"))
+    monkeypatch.setattr(protectionsecrets, "SECRETS_FILE",
+                        tmp_path / "control" / "protection-credentials.json")
+    monkeypatch.setattr(setupdraft, "DRAFT_FILE",
+                        tmp_path / "control" / "setup-draft.json")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    status, login = _request(base, "POST", "/auth/login",
+                             {"username": "admin",
+                              "password": "correct-horse-battery"})
+    assert status == 200, login
+    token = login["token"]
+    try:
+        yield base, token, auth, tmp_path
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
+
+
+def test_setup_draft_nested_round_trip(api):
+    base, token, _, tmp_path = api
+    payload = {
+        "tls": {"enabled": True, "mode": "self-signed",
+                "hostname": "ocelli.example.invalid", "port": 443},
+        "data": {"retention_days": 45, "storage_backend": "postgres"},
+        "protection": {"enabled": False, "offsite_kind": "none"},
+    }
+    status, body = _request(base, "PUT", "/api/v1/system/setup/draft",
+                            payload, token)
+    assert status == 200, body
+    assert body["draft"]["tls"]["hostname"] == "ocelli.example.invalid"
+    assert body["draft"]["retention_days"] == 45
+    status, body = _request(base, "GET", "/api/v1/system/setup/draft",
+                            token=token)
+    assert status == 200
+    assert body["draft"]["data"]["storage_backend"] == "postgres"
+    assert (tmp_path / "control" / "setup-draft.json").exists()
+    status, body = _request(base, "DELETE", "/api/v1/system/setup/draft",
+                            {}, token)
+    assert status == 200 and body["removed"] is True
+
+
+def test_identity_mfa_and_delete(api):
+    base, token, auth, _ = api
+    status, body = _request(
+        base, "POST", "/api/v1/admin/identity/users/victim/mfa/enable",
+        {}, token)
+    assert status == 200, body
+    mfa = body["mfa"]
+    assert mfa["secret"] and mfa["provisioning_uri"] and mfa["recovery_codes"]
+    assert auth.list_users()[1]["mfa"] is True
+
+    status, body = _request(
+        base, "POST", "/api/v1/admin/identity/users/victim/mfa/disable",
+        {}, token)
+    assert status == 200, body
+    assert auth.list_users()[1]["mfa"] is False
+
+    status, body = _request(
+        base, "DELETE", "/api/v1/admin/identity/users/victim",
+        {"reauth": {"password": "correct-horse-battery"}}, token)
+    assert status == 200, body
+    assert body["deleted"] is True
+    assert [u["username"] for u in auth.list_users()] == ["admin"]
+
+
+def test_identity_delete_self_is_rejected(api):
+    base, token, auth, _ = api
+    status, body = _request(
+        base, "DELETE", "/api/v1/admin/identity/users/admin",
+        {"reauth": {"password": "correct-horse-battery"}}, token)
+    assert status == 400
+    assert "own account" in body["error"]
+    assert auth.list_users()[0]["username"] == "admin"
+
+
+def test_protection_credentials_are_write_only(api):
+    base, token, _, tmp_path = api
+    status, body = _request(
+        base, "POST", "/api/v1/admin/protection/credentials",
+        {"kind": "s3", "credentials": {"secret_key": "s3-write-only"}}, token)
+    assert status == 200, body
+    assert body["status"] == {"secret_key": True}
+    assert "s3-write-only" not in json.dumps(body)
+    raw = (tmp_path / "control" / "protection-credentials.json").read_text()
+    assert "s3-write-only" in raw
+
+    # The protection GET exposes only presence flags.
+    status, body = _request(base, "GET", "/api/v1/admin/protection",
+                            token=token)
+    assert status == 200
+    assert "s3-write-only" not in json.dumps(body)
+
+
+def test_protection_test_explicitly_degrades(api):
+    base, token, _, _ = api
+    status, body = _request(base, "POST", "/api/v1/admin/protection/test",
+                            {"target": {"kind": "smb", "host": "nas",
+                                        "share": "backups"}}, token)
+    assert status == 501
+    assert "mounted" in body["error"]
+
+    status, body = _request(base, "POST", "/api/v1/admin/protection/test",
+                            {"target": {"kind": "s3",
+                                        "endpoint": "s3.example.invalid",
+                                        "bucket": "backups"}}, token)
+    assert status == 400
+    assert "required" in body["error"]
