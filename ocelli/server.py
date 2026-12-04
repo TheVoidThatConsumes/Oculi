@@ -41,6 +41,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
 
 from . import config
+from . import control
 from . import mitre
 from . import sbom
 from .init import secure_tls_permissions
@@ -78,35 +79,38 @@ class _OcelliHTTPServer(ThreadingHTTPServer):
 def resolve_web_dir(cfg: dict | None = None) -> Path:
     """Resolve the Gossamer Web assets (owned by gossamer-suite).
 
-    Web ships as the tiny ``gossamer-web`` package, so Ocelli can pull in the
-    UI without the suite CLI or any suite member. Resolution order:
-    config ``web.dir`` -> ``OCELLI_WEB_DIR`` -> installed ``gossamer-web`` ->
-    legacy installed ``gossamer`` sibling ``web/`` -> dev source checkout ->
-    local fallback.
+    The vendored assets are authoritative.  The PyPI ``gossamer-web`` name is
+    an unrelated project, so an installed package is only considered when the
+    operator explicitly sets ``web.allow_external``.  Resolution order:
+    config ``web.dir`` -> ``OCELLI_WEB_DIR`` -> explicit external package ->
+    local vendored ``ocelli/web`` -> dev source checkout -> local fallback.
     """
     cfg = cfg or {}
+    web_cfg = cfg.get("web") or {}
     here = Path(__file__).resolve()
     cands = []
-    wd = (cfg.get("web") or {}).get("dir")
+    wd = web_cfg.get("dir")
     if wd:
         cands.append(Path(wd).expanduser())
     env = os.environ.get("OCELLI_WEB_DIR")
     if env:
         cands.append(Path(env).expanduser())
-    try:
-        import gossamer_web  # the assets-only package (pip install gossamer-web)
-        cands.append(Path(gossamer_web.WEB_DIR))
-    except Exception:
-        pass
-    try:
-        import gossamer  # legacy: suite installed with a sibling web/
-        cands.append(Path(gossamer.__file__).resolve().parent.parent / "web")
-    except Exception:
-        pass
-    # working from the Ocelli source checkout next to gossamer-suite
+    if bool(web_cfg.get("allow_external", False)):
+        try:
+            import gossamer_web  # explicit opt-in only
+            cands.append(Path(gossamer_web.WEB_DIR))
+        except Exception:
+            pass
+        try:
+            import gossamer  # legacy: suite installed with a sibling web/
+            cands.append(Path(gossamer.__file__).resolve().parent.parent / "web")
+        except Exception:
+            pass
+    # Vendored assets are safe and always available in a normal install.
+    cands.append(here.parent / "web")
+    # Working from the Ocelli source checkout next to gossamer-suite.
     cands.append(here.parent.parent.parent / "gossamer-suite" / "packages"
                  / "gossamer-web" / "gossamer_web" / "assets")
-    cands.append(here.parent / "web")
     for c in cands:
         if (c / "dashboard.html").exists():
             return c
@@ -568,12 +572,18 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         return False
 
     def _audit(self, action: str, target: str | None = None, detail=None,
-               actor: str | None = None) -> None:
+               actor: str | None = None, *, critical: bool = False) -> None:
         try:
             self.storage.audit(actor or self._actor(), action, target, detail,
                                tenant=self._tenant_filter() or "default")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            # An audit write failure is a security event.  Non-critical
+            # telemetry can continue, but privileged state changes must not
+            # silently lose their audit trail.
+            print(f"ocelli: audit write failed for {action!r}: {exc}",
+                  file=sys.stderr)
+            if critical:
+                raise
 
     # ---- routing ----
     def _serve_static(self, rel: str) -> None:
@@ -688,6 +698,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/tabs":
             self._json(200, {"tabs": self._tabs()})
+            return
+
+        if path.startswith("/api/v1/"):
+            self._control_get(path)
             return
 
         if path == "/api/auth":
@@ -1076,6 +1090,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
         if path in ("/auth/oidc/logout", "/auth/backchannel-logout"):
             self._oidc_logout()
+            return
+
+        if path.startswith("/api/v1/"):
+            self._control_post(path)
             return
 
         if path == "/api/search":
@@ -1749,6 +1767,90 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         """
         return [{"id": "ocelli", "label": "Ocelli", "view": "siem",
                  "kind": "siem", "data": "/events"}]
+
+    def _control_get(self, path: str) -> None:
+        if path == "/api/v1/system/capabilities":
+            self._json(200, {"capabilities": control.capabilities(self)})
+            return
+        if path == "/api/v1/system/setup":
+            self._json(200, control.setup_state(self))
+            return
+        if path.startswith("/api/v1/admin/"):
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+        if path == "/api/v1/admin/protection":
+            self._json(200, control.protection()); return
+        if path == "/api/v1/admin/protection/snapshots":
+            self._json(200, {"snapshots": control.protection()["snapshots"]})
+            return
+        if path.startswith("/api/v1/admin/jobs/"):
+            job_id = path.rsplit("/", 1)[-1][:64]
+            job = control.job(job_id)
+            if job is None:
+                self._json(404, {"error": "job not found"}); return
+            self._json(200, job); return
+        self._json(404, {"error": "not found"})
+
+    def _control_post(self, path: str) -> None:
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw or b"{}")
+        except json.JSONDecodeError:
+            self._json(400, {"error": "invalid JSON"}); return
+        if not isinstance(body, dict):
+            self._json(400, {"error": "JSON object required"}); return
+        if path == "/api/v1/system/setup":
+            if self.auth.has_users:
+                self._json(409, {"error": "setup already complete"}); return
+            username = str(body.get("admin_username", "admin")).strip()[:64]
+            password = str(body.get("password", ""))
+            if not username or len(password) < 12:
+                self._json(400, {"error":
+                                 "admin_username and a 12+ character password are required"})
+                return
+            try:
+                self.auth.add_user(username, password, role="admin")
+                self.auth.save_users()
+            except (OSError, ValueError) as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._audit("setup_admin", target=username, critical=True)
+            self._json(200, control.setup_state(self)); return
+        if not self._ok("admin"):
+            self._json(401, {"error": "unauthorized"}); return
+        if path == "/api/v1/admin/protection":
+            try:
+                self._json(200, control.save_protection(body))
+            except (OSError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+            return
+        if path == "/api/v1/admin/protection/backup":
+            try:
+                self._audit("protection_backup", target="backup", critical=True)
+                self._json(202, control.start_backup(self._actor()))
+            except (OSError, RuntimeError) as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/api/v1/admin/protection/verify":
+            try:
+                self._audit("protection_verify", target="backup", critical=True)
+                self._json(202, control.start_verify(self._actor()))
+            except (OSError, RuntimeError) as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/api/v1/admin/protection/restore":
+            try:
+                job = control.start_restore(
+                    self._actor(), str(body.get("snapshot", ""))[:100],
+                    str(body.get("confirm", "")))
+                self._audit("protection_restore_staging",
+                            target=str(body.get("snapshot", ""))[:100],
+                            critical=True)
+                self._json(202, job)
+            except (OSError, ValueError, RuntimeError) as exc:
+                self._json(400, {"error": str(exc)})
+            return
+        self._json(404, {"error": "not found"})
 
     def _serve_report(self) -> None:
         from html import escape

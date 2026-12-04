@@ -67,9 +67,11 @@ fi
 
 sha256sum "$STAGING"/* > "$STAGING/SHA256SUMS"
 
+# Routine backups carry restore data, not the keys that unlock the platform.
+# OpenBao recovery shares, TPM PINs, root tokens, admin passwords, DSNs and
+# signing keys belong in the separately stored recovery kit.
 paths=(
     "$HOME_DIR/.config/ocelli"
-    "$HOME_DIR/.local/state/ocelli-free"
     "$HOME_DIR/.config/systemd/user"
     "$STAGING"
 )
@@ -82,6 +84,7 @@ set +e
     --compression max \
     --tag ocelli \
     --host "$(hostname)" \
+    --exclude "$HOME_DIR/.config/ocelli/release-gnupg" \
     --exclude "$STATE/openbao-raft*" \
     --exclude '*.pid' \
     --exclude '*.tmp' \

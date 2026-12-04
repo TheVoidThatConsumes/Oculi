@@ -40,9 +40,10 @@ jobs:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
-          if [ -z "$GPG_PRIVATE_KEY" ]; then
-            echo "GPG_PRIVATE_KEY is not configured; leaving artifacts unsigned"
-            exit 0
+          set -euo pipefail
+          if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
+            echo "GPG_PRIVATE_KEY is required; refusing to publish unsigned artifacts" >&2
+            exit 1
           fi
           install -d -m 700 "$HOME/.gnupg"
           printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch \
