@@ -66,10 +66,21 @@ label or a distinct `sensor_id`/`capture_interface` in health and events.
 Otherwise `source_health` merges them and a dead interface can look healthy
 because the other interface is still reporting.
 
-The current agent has one `suricata_eve` path. Running two Suricata instances on
-one host therefore needs two agent instances (separate configs/spools/tokens)
-or a future multi-path collector. That is an agent-side limitation, not an
-Ocelli server limitation.
+The agent accepts multiple `suricata_eve` entries, each with its own tail
+state and optional `sensor_id`:
+
+```json
+"suricata_eve": [
+  "/var/log/suricata/eve.json",
+  {"path": "/var/log/suricata/xfrmi-eve.json",
+   "sensor_id": "sensor-vpn-l7"}
+]
+```
+
+Keep a WireGuard entry only while that capture path is active; a static
+`wg0-eve.json` otherwise appears as a permanently stale source. The same
+multi-path mechanism supports the main interface, xfrmi/strongSwan, and wg0
+side by side when all three are live.
 
 ## Event requirements for the split
 
