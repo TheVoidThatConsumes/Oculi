@@ -244,6 +244,18 @@ class LiveRestore:
             ], env=self._docker_env(), stdin=handle, timeout=7200)
 
     # ---- service helpers --------------------------------------------------
+    def _audit(self, action: str, detail: dict[str, Any]) -> bool:
+        actor = str(self.actor or "").replace("'", "''")[:200]
+        target = str(self.snapshot or "").replace("'", "''")[:100]
+        payload = json.dumps(detail, sort_keys=True).replace("'", "''")
+        sql = (
+            "INSERT INTO audit_log (tenant_id, actor, action, target, detail) "
+            f"VALUES ('default', '{actor}', '{action}', '{target}', "
+            f"'{payload}'::jsonb);"
+        )
+        proc = self.psql(sql, check=False)
+        return proc is not None
+
     def _systemctl(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
         return _run([self.systemctl, "--user", *args], check=check,
                     timeout=180)
@@ -575,6 +587,10 @@ class LiveRestore:
             cutover = self._cutover()
             verification = self._verify_restored(self.database)
             _maintenance_disable(self.state)
+            self._audit("protection_restore_live", {
+                "snapshot": self.snapshot, **cutover,
+                "verification": verification, "source": "headless-helper",
+            })
             self.result(ok=True, state="succeeded", snapshot=self.snapshot,
                         finished=time.time(), **cutover,
                         verification=verification, error="")
@@ -587,6 +603,13 @@ class LiveRestore:
             else:
                 rollback = {"ok": True, "errors": [],
                             "manual_intervention": False}
+            try:
+                self._audit("protection_restore_live_failed", {
+                    "snapshot": self.snapshot, "error": str(exc)[:800],
+                    "rollback": rollback, "source": "headless-helper",
+                })
+            except Exception:  # noqa: BLE001
+                pass
             if rollback.get("ok"):
                 try:
                     _maintenance_disable(self.state)
