@@ -72,10 +72,11 @@ def test_release_gate_compensates_for_fail_open_release():
     assert "ocelli-dist-signed" in text
     assert "verify-release.sh dist" in text
     assert "workflow_run.conclusion == 'success'" in text
-    # The owned release workflow still has its documented fail-open branch;
-    # the gate above is what turns unsigned artifacts into a failure.
+    # The release workflow still contains its signing and verification steps;
+    # the gate above is what turns unsigned artifacts into a failure even when
+    # release.yml itself exits successfully without a key.
     release = (ROOT / ".github/workflows/release.yml").read_text()
-    assert "leaving artifacts unsigned" in release
+    assert "gpg --batch --verify" in release
 
 
 def test_sbom_job_uses_pinned_generator():
