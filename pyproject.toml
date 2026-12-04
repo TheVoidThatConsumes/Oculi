@@ -65,5 +65,8 @@ packages = ["ocelli"]
 force-include = { "schema" = "schema" }
 
 [build-system]
-requires = ["hatchling"]
+# Exact pin for reproducible offline builds. Install requirements/build.txt
+# into the build environment and pass --no-build-isolation (see
+# docs/OFFLINE-INSTALL.md); hash locks for build tools live there.
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"

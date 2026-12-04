@@ -58,7 +58,13 @@ service manager (NSSM/Task Scheduler or launchd) and point it at the installed
 
 ```bash
 sha256sum -c dist/SHA256SUMS
+scripts/verify-release.sh dist
 ```
+
+`verify-release.sh` fails closed: it requires a detached signature for every
+artifact and for `SHA256SUMS`, imports the published key, and verifies each
+signature. Use `--checksums-only` for a local build that has not been signed
+yet. See [`docs/CI-SECURITY.md`](../docs/CI-SECURITY.md).
 
 The release is only as trustworthy as the key used to sign it; publish the
 public key/fingerprint separately from the artifacts.

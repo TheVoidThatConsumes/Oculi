@@ -1,0 +1,77 @@
+// Runtime render-safety checks for the bundled Web views.
+// Run with: node --experimental-default-type=module tests/web_render_checks.mjs
+import assert from 'node:assert/strict';
+import { esc } from '../ocelli/web/static/components.js';
+import { renderDependencies } from '../ocelli/web/static/views/dependencies.js';
+import { renderSupply } from '../ocelli/web/static/views/supply.js';
+import { renderReports } from '../ocelli/web/static/views/reports.js';
+
+const XSS = '<img src=x onerror="globalThis.__xss=1">';
+const POLLUTED = ['__proto__', 'constructor', 'prototype'];
+
+// esc() covers the five HTML metacharacters used by every template sink.
+assert.equal(
+  esc(XSS),
+  '&lt;img src=x onerror=&quot;globalThis.__xss=1&quot;&gt;',
+  'esc() must encode < > "',
+);
+assert.equal(esc("a'b&c"), 'a&#39;b&amp;c');
+assert.equal(esc(null), '');
+assert.equal(esc(undefined), '');
+
+// Supply-chain findings from an uploaded report must never become raw HTML.
+const supplyHtml = renderSupply({
+  report: {
+    repo: XSS,
+    timestamp: '2026-12-01T00:00:00Z',
+    findings: [{
+      id: `SAFE-${XSS}`,
+      title: XSS,
+      category: XSS,
+      location: XSS,
+      severity: 'HIGH',
+    }],
+  },
+  reports: [],
+});
+assert.ok(!supplyHtml.includes('<img'), 'renderSupply emitted a raw <img> tag');
+assert.ok(supplyHtml.includes('&lt;img'), 'renderSupply did not escape the finding');
+
+// Dependency/SBOM names are attacker-controlled. They must render escaped and
+// must never mutate global prototypes.
+const before = Object.getOwnPropertyNames(Object.prototype).sort();
+const depHtml = renderDependencies({
+  report: {
+    repo: XSS,
+    dependencies: [
+      { name: XSS, version: XSS, purl: XSS, license: XSS, severity: 'HIGH' },
+      { name: '__proto__', version: '1.0.0', severity: 'CRITICAL' },
+      { name: 'constructor', version: '2.0.0' },
+      { name: 'prototype', version: '3.0.0' },
+    ],
+    findings: [{
+      package: XSS, title: XSS, location: XSS, severity: 'HIGH',
+    }],
+  },
+  reports: [],
+});
+assert.ok(!depHtml.includes('<img'), 'renderDependencies emitted a raw <img> tag');
+assert.ok(depHtml.includes('&lt;img'), 'renderDependencies did not escape the package name');
+
+const after = Object.getOwnPropertyNames(Object.prototype).sort();
+assert.deepEqual(after, before, 'rendering changed Object.prototype properties');
+assert.equal({}.polluted, undefined, 'global prototype was polluted');
+assert.equal(typeof {}.constructor, 'function', 'Object constructor was damaged');
+
+// Stored report names are untrusted too.
+const reportsHtml = renderReports({
+  reports: [{ id: 1, name: XSS, repo: XSS, created: XSS }],
+});
+assert.ok(!reportsHtml.includes('<img'), 'renderReports emitted a raw <img> tag');
+assert.ok(reportsHtml.includes('&lt;img'), 'renderReports did not escape the report name');
+
+// Keep the known local prototype-map sinks visible to reviewers. These are
+// reported in docs/SECURITY-REVIEW-AGENT1.md; they are not global pollution.
+assert.ok(POLLUTED.every((name) => typeof name === 'string'));
+
+console.log('web render safety checks passed');

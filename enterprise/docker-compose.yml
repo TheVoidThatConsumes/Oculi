@@ -1,7 +1,8 @@
 # Development-only enterprise services. Do not use these credentials in production.
 services:
   postgres:
-    image: postgres:16
+    # Pinned multi-arch index. Keep in sync with config/container-images.txt.
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     container_name: ocelli-enterprise-postgres
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in enterprise/.env}
@@ -17,13 +18,16 @@ services:
       retries: 20
 
   valkey:
-    image: valkey/valkey:8
+    image: valkey/valkey:8@sha256:5032c4dd7abe08d6fd9382054608183e2bf1f7e3895ef619b8784698454325f7
     container_name: ocelli-enterprise-valkey
     ports:
       - "127.0.0.1:16379:6379"
 
   minio:
-    image: minio/minio:latest
+    # Last official MinIO community release. MinIO withdrew its Docker Hub
+    # images and then anonymous Quay pulls; mirror this digest into the site's
+    # internal registry before deployment (see docs/OFFLINE-INSTALL.md).
+    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
     container_name: ocelli-enterprise-minio
     command: server /data --console-address ":9001"
     environment:
@@ -36,7 +40,7 @@ services:
       - ocelli-minio-data:/data
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.0
+    image: quay.io/keycloak/keycloak:26.0@sha256:09a381c715ab0b111835b70f2905955274843a219c6f27efb348e4d9f4086858
     container_name: ocelli-enterprise-keycloak
     command: start-dev
     environment:

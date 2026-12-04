@@ -1,0 +1,7 @@
+# Security-tool dependencies used by .github/workflows/security.yml.
+# These run in CI only (build-time network is allowed); the product runtime
+# never imports them. Compile with: scripts/update-locks.sh
+bandit==1.9.4
+pip-audit==2.10.1
+semgrep==1.176.0
+vsac==0.3.0
