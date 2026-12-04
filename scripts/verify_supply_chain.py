@@ -151,6 +151,15 @@ def _web_files(root: Path) -> Iterable[Path]:
             yield path
 
 
+def _allowed_web_url(url: str) -> bool:
+    for allowed in WEB_URL_ALLOW:
+        if url == allowed:
+            return True
+        if url.startswith(allowed) and url[len(allowed):][:1] in ("/", "#", "?",):
+            return True
+    return False
+
+
 def check_web_assets(root: Path) -> list[str]:
     problems: list[str] = []
     for path in _web_files(root):
@@ -158,7 +167,7 @@ def check_web_assets(root: Path) -> list[str]:
         for number, line in enumerate(text.splitlines(), 1):
             for match in URL_RE.finditer(line):
                 url = match.group(0).rstrip(".,;")
-                if not url.startswith(WEB_URL_ALLOW):
+                if not _allowed_web_url(url):
                     problems.append(
                         f"{_rel(root, path)}:{number}: external URL in Web "
                         f"asset: {url}"
