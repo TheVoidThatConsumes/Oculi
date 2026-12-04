@@ -7,7 +7,10 @@ import { renderSupply } from './views/supply.js';
 import { renderCases } from './views/cases.js';
 import { renderHunting } from './views/hunting.js';
 import { renderMitre } from './views/mitre.js';
-import { renderStatus } from './views/status.js';
+import { renderSettings, loadSettings, wireSettings } from './views/settings.js';
+import { renderProtection, loadProtection, wireProtection, stopProtectionPolling } from './views/protection.js';
+import { renderSetup, loadSetup, wireSetup } from './views/setup.js';
+import { renderHeadless, loadHeadless, wireHeadless } from './views/headless.js';
 import { renderAlerts } from './views/alerts.js';
 import { renderEvents } from './views/events.js';
 import { renderReports } from './views/reports.js';
@@ -56,14 +59,18 @@ async function load() {
     return;
   }
   if (s().view === 'status') {
-    try {
-      const [status, audit, detections] = await Promise.all([
-        api.status(), api.audit(50), api.detections(),
-      ]);
-      store.set({ status, audit, detections, error: null });
-    } catch (e) { store.set({ error: e.message }); }
+    // Legacy section name: settings owns runtime health now.
+    store.set({ view: 'settings', sec: 'settings' });
+    await loadSettings();
     return;
   }
+  if (s().view === 'settings') {
+    await loadSettings();
+    if (s().settingsSub === 'protection') await loadProtection();
+    return;
+  }
+  if (s().view === 'setup') { await loadSetup(); return; }
+  if (s().view === 'headless') { await loadHeadless(); return; }
   if (s().view === 'events') { await loadEvents(); return; }
   if (s().view === 'alerts') { await loadAlerts(); return; }
   if (s().view === 'network') { await loadNetwork(); return; }
@@ -244,16 +251,18 @@ function wireHunting() {
 
 function parseHash() {
   const h = location.hash || '#/overview';
-  const mm = h.match(/^#\/([a-z-]+)(?:\?(.*))?$/);
+  const mm = h.match(/^#\/([a-z-]+)(?:\/([a-z-]+))?(?:\?(.*))?$/);
   const sec = mm ? mm[1] : 'overview';
-  return { sec, params: new URLSearchParams((mm && mm[2]) || '') };
+  return { sec, sub: (mm && mm[2]) || '', params: new URLSearchParams((mm && mm[3]) || '') };
 }
 function applyHash() {
-  const { sec, params } = parseHash();
+  const { sec, sub, params } = parseHash();
   const v = sec === 'cases' ? 'cases'
     : sec === 'hunting' ? 'hunting'
     : sec === 'mitre' ? 'mitre'
-    : sec === 'settings' ? 'status'
+    : sec === 'settings' ? 'settings'
+    : sec === 'setup' ? 'setup'
+    : sec === 'headless' ? 'headless'
     : sec === 'alerts' ? 'alerts'
     : sec === 'events' ? 'events'
     : sec === 'network' ? 'network'
@@ -261,8 +270,12 @@ function applyHash() {
     : sec === 'reports' ? 'reports'
     : sec === 'sc-overview' ? 'sc-overview'
     : (sec === 'findings' ? 'sc' : 'siem');
+  const settingsSub = sec === 'settings' && ['identity', 'data', 'sensors', 'protection', 'system', 'danger'].includes(sub) ? sub : '';
   const patch = {
-    sec, view: v,
+    sec, view: v, settingsSub,
+    setupStep: sec === 'setup' && params.has('step')
+      ? Math.min(4, Math.max(0, parseInt(params.get('step'), 10) || 0))
+      : null,
     q: params.get('q') || '', range: params.get('range') || 'all',
     eventType: params.get('type') || '', page: parseInt(params.get('page') || '0', 10) || 0,
     sort: {
@@ -304,7 +317,8 @@ function applyHash() {
   }
   if (v === 'reports' || v === 'sc-overview') { load(); return; }
   if (v === 'siem' || v === 'cases' || v === 'hunting' || v === 'mitre'
-      || v === 'status' || v === 'alerts' || v === 'events' || v === 'network'
+      || v === 'settings' || v === 'setup' || v === 'headless'
+      || v === 'alerts' || v === 'events' || v === 'network'
       || v === 'reports' || v === 'sc-overview') load(); else render();
 }
 function syncControls() {
@@ -328,10 +342,13 @@ function syncHash() {
     if (s().events && s().events.q) p.set('q', s().events.q);
     if (s().events && s().events.eventType) p.set('type', s().events.eventType);
     if (s().events && s().events.page) p.set('page', String(s().events.page));
-  } else if (!['sc', 'dependencies', 'reports', 'sc-overview'].includes(s().view)) {
+  } else if (!['sc', 'dependencies', 'reports', 'sc-overview', 'settings', 'setup', 'headless'].includes(s().view)) {
     if (s().q) p.set('q', s().q);
     if (s().eventType) p.set('type', s().eventType);
     if (s().page) p.set('page', String(s().page));
+  }
+  if (s().view === 'setup' && s().setupStep !== null && s().setupStep !== undefined) {
+    p.set('step', String(s().setupStep));
   }
   if (s().range && s().range !== 'all') p.set('range', s().range);
   if ((s().view === 'sc' || s().view === 'dependencies') && s().reportId) p.set('report', String(s().reportId));
@@ -342,7 +359,11 @@ function syncHash() {
     p.set('dir', String(s().sort.dir || -1));
   }
   const qs = p.toString();
-  const h = '#/' + s().sec + (qs ? ('?' + qs) : '');
+  const path = s().view === 'setup' ? '#/setup'
+    : s().view === 'headless' ? '#/headless'
+      : s().sec === 'settings' && s().settingsSub ? '#/settings/' + s().settingsSub
+        : '#/' + s().sec;
+  const h = path + (qs ? ('?' + qs) : '');
   if (location.hash !== h) history.replaceState(null, '', h);
 }
 function render() {
@@ -366,15 +387,26 @@ function render() {
     t.classList.toggle('on', t.dataset.view === (scMode ? 'sc' : 'siem'));
   });
   const offline = !!s().error || s().live === false;
-  $('#liveTxt').textContent = offline ? 'Offline' : 'Live';
-  $('#live').className = 'live' + (offline ? ' bad' : '');
+  const standalone = s().siemAvailable === false;
+  $('#liveTxt').textContent = standalone ? 'Standalone' : offline ? 'Offline' : 'Live';
+  $('#live').className = 'live' + (standalone ? ' warn' : offline ? ' bad' : '');
   const app = $('#app');
-  const noSiem = s().siemAvailable === false && !scMode;
-  app.innerHTML = noSiem ? `<div class="big"><h2>SIEM consumer not installed</h2><p>This Web is not being served by the Ocelli SIEM. The SIEM tab and its sidebar are not registered.</p><p><a class="btn pri" href="#/sc-overview">Open Supply Chain</a></p></div>`
+  const noSiem = standalone && !scMode && !['settings', 'setup', 'headless'].includes(s().view);
+  let html = noSiem ? `<div class="big standalone">
+      <div class="eyebrow">Standalone Web</div>
+      <h2>Ocelli SIEM is not connected</h2>
+      <p>Supply Chain works now. The SIEM tab and its data stay hidden until an Ocelli server registers them through <span class="mono">GET /tabs</span>. No SIEM data is fabricated.</p>
+      <div class="standalone-grid">
+        <div><h3>Supply Chain</h3><p>Upload or open a Gossamer report, inspect findings and dependencies, and keep working without Ocelli.</p><a class="btn pri" href="#/sc-overview">Open Supply Chain</a></div>
+        <div><h3>Connect Ocelli</h3><p>Install the Ocelli server, point its <span class="mono">web.dir</span> at the gossamer-web assets, and open the same origin. Ocelli registers the SIEM tab automatically.</p><a class="btn" href="#/setup">Setup &amp; connection guidance</a></div>
+      </div>
+    </div>`
+    : s().view === 'setup' ? renderSetup(s())
+    : s().view === 'headless' ? renderHeadless(s())
     : s().view === 'cases' ? renderCases(s())
     : s().view === 'hunting' ? renderHunting(s())
     : s().view === 'mitre' ? renderMitre(s())
-    : s().view === 'status' ? renderStatus(s())
+    : s().view === 'settings' ? (s().settingsSub === 'protection' ? renderProtection(s()) : renderSettings(s()))
     : s().view === 'alerts' ? renderAlerts(s())
     : s().view === 'events' ? renderEvents(s())
     : s().view === 'network' ? renderNetwork(s())
@@ -382,8 +414,19 @@ function render() {
     : s().view === 'reports' ? renderReports(s())
     : s().view === 'sc-overview' ? renderScOverview(s())
     : (s().view === 'siem' ? renderSiem(s(), s().data, s().geo) : renderSupply(s()));
+  if (standalone && scMode) {
+    html = `<div class="standalone-banner" role="status"><span class="cap-badge warn"><span class="d" aria-hidden="true"></span>Standalone</span><span>SIEM is not connected. Supply Chain works without Ocelli.</span><a class="btn" href="#/setup">Connect guidance</a></div>` + html;
+  }
+  app.innerHTML = html;
   applyMap(); wireMap(); syncHash();
   if (s().view === 'hunting') wireHunting();
+  if (s().view === 'setup') wireSetup();
+  if (s().view === 'headless') wireHeadless();
+  if (s().view === 'settings') {
+    if (s().settingsSub === 'protection') wireProtection();
+    else wireSettings();
+  }
+  if (!(s().view === 'settings' && s().settingsSub === 'protection')) stopProtectionPolling();
 }
 
 function applyMap() {
@@ -596,7 +639,7 @@ function openCase(g) {
       return el;
     };
     const nodes = [];
-    const epos = {};
+    const epos = Object.create(null);
     entities.forEach((e, i) => {
       const angle = (Math.PI * 2 * i) / Math.max(1, entities.length) - Math.PI / 2;
       const x = cx + Math.cos(angle) * 105;
@@ -1020,18 +1063,17 @@ async function boot() {
   window.addEventListener('ocelli:unauthorized', onUnauthorized);
   currentUser = await api.me();
   renderUser();
-  try {
-    const tabs = await api.tabs();
-    const hasSiem = tabs.some((t) => t && (t.view === 'siem' || t.id === 'ocelli'));
-    // Do not notify subscribers yet: a render before applyHash() would
-    // syncHash() the still-default SIEM state over a deep link.
-    store.state.siemAvailable = hasSiem;
-    if (!hasSiem && (!location.hash || location.hash === '#/overview')) {
-      history.replaceState(null, '', '#/sc-overview');
-    }
-  } catch (_) { /* keep the optimistic default */ }
+  const probe = await api.tabsProbe();
+  const hasSiem = probe.tabs.some((t) => t && (t.view === 'siem' || t.id === 'ocelli'));
+  // Do not notify subscribers yet: a render before applyHash() would
+  // syncHash() the still-default SIEM state over a deep link.
+  store.state.siemAvailable = hasSiem;
+  store.state.standalone = !hasSiem;
+  if (!hasSiem && (!location.hash || location.hash === '#/overview')) {
+    history.replaceState(null, '', '#/sc-overview');
+  }
   if (!currentUser) showLogin('');
-  const authCfg = await api.authConfig();
+  const authCfg = hasSiem ? await api.authConfig() : null;
   const loginForm = document.getElementById('loginForm');
   if (loginForm && authCfg) {
     const providers = [
@@ -1045,7 +1087,7 @@ async function boot() {
       const sso = document.createElement('a');
       sso.className = 'btn pri';
       sso.style.cssText = 'display:block;text-align:center;margin:8px 0;text-decoration:none';
-      sso.textContent = 'Sign in with ' + (p.name || key.toUpperCase());
+      sso.textContent = 'SIGN IN';
       sso.href = href + '?next=' + encodeURIComponent('/');
       loginForm.insertBefore(sso, err);
     });
@@ -1170,8 +1212,14 @@ async function boot() {
       'aria-expanded', t.hidden ? 'false' : 'true');
   });
   document.getElementById('flyClose').addEventListener('click', () => { document.getElementById('flyout').hidden = true; });
-  api.stream((ev) => { scheduleReload(); if (ev && ev.event_type === 'alert') scheduleAlertReload(); }, (ok) => store.set({ live: ok }));
-  setInterval(() => { if (!document.hidden && s().view === 'siem') load(); }, 20000);
+  if (s().siemAvailable !== false) {
+    api.stream((ev) => { scheduleReload(); if (ev && ev.event_type === 'alert') scheduleAlertReload(); }, (ok) => store.set({ live: ok }));
+  }
+  setInterval(() => {
+    if (document.hidden) return;
+    if (s().siemAvailable === false) return;
+    if (s().view === 'siem') load();
+  }, 20000);
 
   // saved objects (dashboards/searches)
   const menu = document.getElementById('savedMenu');
