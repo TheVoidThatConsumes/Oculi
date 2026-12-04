@@ -4,7 +4,7 @@ services:
     image: postgres:16
     container_name: ocelli-enterprise-postgres
     environment:
-      POSTGRES_PASSWORD: ocelli-dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in enterprise/.env}
       POSTGRES_DB: ocelli
     ports:
       - "127.0.0.1:15432:5432"
@@ -27,8 +27,8 @@ services:
     container_name: ocelli-enterprise-minio
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ocelli-dev
-      MINIO_ROOT_PASSWORD: ocelli-dev-secret
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ocelli}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in enterprise/.env}
     ports:
       - "127.0.0.1:19000:9000"
       - "127.0.0.1:19001:9001"
@@ -40,8 +40,8 @@ services:
     container_name: ocelli-enterprise-keycloak
     command: start-dev
     environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set KC_BOOTSTRAP_ADMIN_PASSWORD in enterprise/.env}
       KC_HOSTNAME_STRICT: "false"
     ports:
       - "127.0.0.1:18080:8080"

@@ -134,7 +134,7 @@ def test_wyrm_contract_requires_id_and_shape():
 def test_totp_vectors_and_recovery_matching():
     from ocelli import mfa
 
-    secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    secret = base64.b32encode(b"12345678901234567890").decode()
     assert mfa.code_at(secret, 59) == "287082"
     assert mfa.verify(secret, "287082", at=59) == 1
     assert mfa.verify(secret, "287082", at=90) is None

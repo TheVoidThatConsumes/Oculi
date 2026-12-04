@@ -8,6 +8,7 @@ with a PKCS#11-backed HSM; dev mode is never a production key store.
 from __future__ import annotations
 
 import json
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,7 @@ from ocelli.envelope import (  # noqa: E402
 
 NAME = "ocelli-vault-validate"
 ADDR = "http://127.0.0.1:18200"
-TOKEN = "ocelli-dev-root"
+TOKEN = "dev-" + secrets.token_urlsafe(24)
 
 
 def wait() -> None:

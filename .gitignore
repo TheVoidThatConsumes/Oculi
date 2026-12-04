@@ -29,7 +29,19 @@ env/
 *.db
 *.db-wal
 *.db-shm
+*.dump
 *.sqlite
 *.sqlite3
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
 *.key
+*.p12
+*.pfx
+*.jks
+*.kdbx
+*.ovpn
 *.csr

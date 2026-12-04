@@ -1,0 +1,11 @@
+# Gitleaks configuration.
+#
+# The only historical match is the RFC 6238 TOTP test vector, which is a
+# public protocol fixture and not a credential. Keep the allowlist narrow.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public RFC 6238 TOTP test vector used only by tests"
+regexes = ['''GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ''']
+paths = ['''tests/''']

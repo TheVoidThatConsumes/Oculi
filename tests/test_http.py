@@ -18,7 +18,7 @@ from ocelli.correlate import Correlator
 from ocelli.server import _build_handler
 from ocelli.storage import Storage
 
-TEST_MFA_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+TEST_MFA_SECRET = base64.b32encode(b"12345678901234567890").decode()
 TEST_RECOVERY = "AAAAA-BBBBB"
 
 

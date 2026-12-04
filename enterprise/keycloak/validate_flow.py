@@ -17,6 +17,7 @@ import html
 import http.cookiejar
 import json
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -43,7 +44,8 @@ KC_PORT = 18080
 KC = f"http://127.0.0.1:{KC_PORT}"
 REALM = "ocelli"
 USER = "alice"
-PASSWORD = "alice-pass"
+PASSWORD = secrets.token_urlsafe(18)
+ADMIN_PASSWORD = secrets.token_urlsafe(18)
 
 
 def free_port() -> int:
@@ -82,7 +84,7 @@ def start_keycloak() -> None:
         "-p", f"127.0.0.1:{KC_PORT}:8080",
         "--add-host=host.docker.internal:host-gateway",
         "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
-        "-e", "KC_BOOTSTRAP_ADMIN_PASSWORD=admin",
+        "-e", f"KC_BOOTSTRAP_ADMIN_PASSWORD={ADMIN_PASSWORD}",
         "quay.io/keycloak/keycloak:26.0", "start-dev",
     ], check=True, capture_output=True)
     wait_http(f"{KC}/realms/master")
@@ -91,7 +93,7 @@ def start_keycloak() -> None:
 def admin_token() -> str:
     body = urllib.parse.urlencode({
         "grant_type": "password", "client_id": "admin-cli",
-        "username": "admin", "password": "admin",
+        "username": "admin", "password": ADMIN_PASSWORD,
     }).encode()
     with request("POST", f"{KC}/realms/master/protocol/openid-connect/token",
                  data=body, timeout=60,
