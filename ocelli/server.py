@@ -43,6 +43,7 @@ from urllib.parse import urlparse, parse_qs, quote
 
 from . import config
 from . import control
+from . import recoverykit
 from . import mitre
 from . import sbom
 from .init import secure_tls_permissions
@@ -1817,6 +1818,16 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if path == "/api/v1/admin/protection/snapshots":
             self._json(200, {"snapshots": control.protection()["snapshots"]})
             return
+        if path.startswith("/api/v1/admin/protection/recovery-kit/"):
+            token = path.rsplit("/", 1)[-1][:128]
+            kit = recoverykit.consume(token, self._actor())
+            if kit is None:
+                self._json(404, {"error": "recovery kit token expired"}); return
+            self._audit("recovery_kit_download", target=kit.name, critical=True)
+            self._bytes(200, kit.read_bytes(), "application/octet-stream",
+                        {"Content-Disposition":
+                         f'attachment; filename="{kit.name}"'})
+            return
         if path.startswith("/api/v1/admin/jobs/"):
             job_id = path.rsplit("/", 1)[-1][:64]
             job = control.job(job_id)
@@ -1824,6 +1835,22 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(404, {"error": "job not found"}); return
             self._json(200, job); return
         self._json(404, {"error": "not found"})
+
+    def _step_up_ok(self, body: dict) -> bool:
+        if not self.auth.enforced:
+            return True
+        session = self._session()
+        try:
+            if session and time.time() - float(session.get("created", 0)) <= 900:
+                return True
+        except (TypeError, ValueError):
+            pass
+        reauth = body.get("reauth") if isinstance(body.get("reauth"), dict) else {}
+        password = str(reauth.get("password", ""))
+        otp = str(reauth.get("otp", "")) or None
+        if password:
+            return bool(self.auth.authenticate(self._actor(), password, otp))
+        return False
 
     def _control_post(self, path: str) -> None:
         length = int(self.headers.get("Content-Length", "0") or 0)
@@ -1852,6 +1879,28 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, control.setup_state(self)); return
         if not self._ok("admin"):
             self._json(401, {"error": "unauthorized"}); return
+        sensitive = (path == "/api/v1/admin/identity/users"
+                     or path == "/api/v1/admin/protection/restore"
+                     or path == "/api/v1/admin/protection/recovery-kit"
+                     or path == "/api/v1/admin/protection/credentials"
+                     or "/identity/users/" in path)
+        if sensitive and not self._step_up_ok(body):
+            self._json(403, {"error": "step-up authentication required",
+                             "step_up": True}); return
+        if path == "/api/v1/admin/protection/recovery-kit":
+            try:
+                kit = recoverykit.issue(self._actor())
+                self._audit("recovery_kit_issue", target=kit["id"],
+                            critical=True)
+                self._json(200, {"recovery_kit": kit})
+            except (OSError, FileNotFoundError) as exc:
+                self._json(404, {"error": str(exc)})
+            return
+        if path == "/api/v1/admin/protection/credentials":
+            # Credentials are not persisted in the protection JSON.  The
+            # secret-broker adapter is a follow-up; fail explicitly.
+            self._json(501, {"error": "secret broker is not configured"})
+            return
         if path == "/api/v1/admin/identity/users":
             user = body.get("user") if isinstance(body.get("user"), dict) else body
             username = str(user.get("username") or user.get("id") or "").strip()[:64]

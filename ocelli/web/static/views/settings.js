@@ -594,7 +594,7 @@ function openUserDialog(user) {
     <label class="checkline" for="userEnabled"><input type="checkbox" id="userEnabled"${u.enabled !== false ? ' checked' : ''}><span>Account enabled</span></label>
     <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
       <div class="form-grid">
-        ${C.field({ id: 'reauthPassword', label: 'Your current password', type: 'password', required: true, autocomplete: 'current-password', help: 'Sent only with this request; never persisted.' })}
+        ${C.field({ id: 'reauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password', help: 'Used only for step-up when the session is older than 15 minutes; never persisted.' })}
         ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
       </div>
     </fieldset>
@@ -626,7 +626,6 @@ function openUserDialog(user) {
     if (!/^[A-Za-z0-9._-]{2,64}$/.test(username)) { formError('identityFormError', 'Username must be 2–64 letters, numbers, dot, dash, or underscore.'); return; }
     if (password && password.length < 12) { formError('identityFormError', 'Password must be at least 12 characters.'); return; }
     if (password !== confirm) { formError('identityFormError', 'Passwords do not match.'); return; }
-    if (!reauth.password) { formError('identityFormError', 'Re-authentication is required before changing an account.'); return; }
     if (!['admin', 'analyst', 'viewer'].includes(role)) { formError('identityFormError', 'Choose a valid role.'); return; }
     const payload = {
       id: editingNow ? (u.id || username) : undefined,
@@ -659,7 +658,7 @@ function openDisableDialog(user) {
     </div>
     <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
       <div class="form-grid">
-        ${C.field({ id: 'reauthPassword', label: 'Your current password', type: 'password', required: true, autocomplete: 'current-password' })}
+        ${C.field({ id: 'reauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password' })}
         ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
       </div>
     </fieldset>
@@ -674,7 +673,6 @@ function openDisableDialog(user) {
     const btn = document.getElementById('disableSubmit');
     if (typed !== phrase) { formError('disableError', `Type exactly: ${phrase}`); return; }
     const reauth = readReauth();
-    if (!reauth.password) { formError('disableError', 'Re-authentication is required.'); return; }
     btn.disabled = true; btn.textContent = 'Disabling…';
     const res = await api.identitySaveUser({ id: user.id || user.username, username: user.username, enabled: false }, reauth);
     if (res.ok) {

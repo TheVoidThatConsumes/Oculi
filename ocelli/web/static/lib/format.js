@@ -191,6 +191,9 @@ export function normalizeRecoveryKit(value) {
     codes,
     text: String(text),
     created: value.created || value.created_at || null,
+    downloadUrl: value.download_url || value.downloadUrl || null,
+    sha256: value.sha256 || null,
+    expires: value.expires || null,
   };
 }
 

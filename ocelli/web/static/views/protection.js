@@ -492,11 +492,16 @@ function openKitDialog(kit) {
   const text = recoveryKitText(kit);
   const body = `<div class="callout bad" role="alert"><div class="callout-body"><div class="callout-title">Store this offline now</div>
     <div class="callout-text">This recovery kit is shown once. Anyone with it can recover the encrypted backups. Do not email it, paste it into chat, or keep it on the protected host.</div></div></div>
-    <div class="confirm-box kit-box"><div class="confirm-label">Recovery kit ${C.esc(kit.id || '')}</div><pre class="kit-codes" tabindex="0" aria-label="Recovery kit codes">${C.esc(text || 'The control plane did not return readable kit material.')}</pre></div>
+    <div class="confirm-box kit-box"><div class="confirm-label">Recovery kit ${C.esc(kit.id || '')}</div>
+      ${kit.downloadUrl
+        ? `<p class="dim">Download the encrypted kit, then store it offline with the recovery passphrase. The control plane does not display the passphrase.</p>
+           <a class="btn pri" href="${C.esc(kit.downloadUrl)}" download data-protection-kit-download>Download encrypted kit</a>`
+        : `<pre class="kit-codes" tabindex="0" aria-label="Recovery kit codes">${C.esc(text || 'The control plane did not return readable kit material.')}</pre>`}
+    </div>
     <div id="kitError" class="form-error" role="alert"></div>`;
   dialogRoot().innerHTML = C.dialog({
     id: 'kitDialog', title: 'Recovery kit', eyebrow: 'Shown once', body,
-    actions: `<button type="button" class="btn" data-protection-kit-download>Download kit</button><button type="button" class="btn pri" data-protection-kit-done data-autofocus>I stored it offline</button>`,
+    actions: `${kit.downloadUrl ? '' : '<button type="button" class="btn" data-protection-kit-download>Download kit</button>'}<button type="button" class="btn pri" data-protection-kit-done data-autofocus>I stored it offline</button>`,
   });
   const d = C.openDialog('kitDialog');
   if (d) {
@@ -507,7 +512,7 @@ function openKitDialog(kit) {
     }, { once: true });
   }
   const dl = d && d.querySelector('[data-protection-kit-download]');
-  if (dl) dl.addEventListener('click', () => {
+  if (dl && !kit.downloadUrl) dl.addEventListener('click', () => {
     try {
       const payload = `OCELLI RECOVERY KIT\nCreated: ${kit.created || new Date().toISOString()}\nStore offline. Anyone with this kit can recover the encrypted backups.\n\n${text}\n`;
       const blob = new Blob([payload], { type: 'text/plain' });
@@ -544,7 +549,7 @@ function openKitRequestDialog() {
     </div>
     <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
       <div class="form-grid">
-        ${C.field({ id: 'reauthPassword', label: 'Your current password', type: 'password', required: true, autocomplete: 'current-password' })}
+        ${C.field({ id: 'reauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password' })}
         ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
       </div>
     </fieldset>
@@ -559,7 +564,6 @@ function openKitRequestDialog() {
     const err = document.getElementById('kitRequestError');
     if (val('kitConfirm') !== 'REVEAL') { if (err) err.textContent = 'Type exactly: REVEAL'; return; }
     const reauth = { password: val('reauthPassword'), otp: val('reauthOtp') };
-    if (!reauth.password) { if (err) err.textContent = 'Re-authentication is required.'; return; }
     btn.disabled = true; btn.textContent = 'Requesting…';
     const res = await api.requestRecoveryKit(reauth);
     if (res.ok) {
@@ -591,7 +595,7 @@ function openRestoreDialog(snapshot) {
     <label class="checkline" for="restoreAck"><input type="checkbox" id="restoreAck"><span>I have a current backup and an offline recovery kit.</span></label>
     <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
       <div class="form-grid">
-        ${C.field({ id: 'reauthPassword', label: 'Your current password', type: 'password', required: true, autocomplete: 'current-password' })}
+        ${C.field({ id: 'reauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password' })}
         ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
       </div>
     </fieldset>
@@ -607,7 +611,6 @@ function openRestoreDialog(snapshot) {
     if (val('restoreConfirm') !== phrase) { if (err) err.textContent = `Type exactly: ${phrase}`; return; }
     if (!checked('restoreAck')) { if (err) err.textContent = 'Confirm that you have a current backup and an offline recovery kit.'; return; }
     const reauth = { password: val('reauthPassword'), otp: val('reauthOtp') };
-    if (!reauth.password) { if (err) err.textContent = 'Re-authentication is required.'; return; }
     btn.disabled = true; btn.textContent = 'Starting…';
     const res = await api.restoreProtection(snapshot.id, phrase, reauth);
     if (res.ok) {
