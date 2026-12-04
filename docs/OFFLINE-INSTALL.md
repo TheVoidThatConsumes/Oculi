@@ -87,7 +87,9 @@ ocelli up
 
 `ocelli up` starts the server, agent, and bundled Web dashboard. Nothing in the
 runtime path calls the internet; the only optional network command is the
-explicit `ocelli geoip fetch`, which is never automatic.
+explicit `ocelli geoip fetch`, which is never automatic. DB-IP does not publish
+a checksum for the free MMDB, so high-assurance sites should stage the file
+out-of-band and set `enrichment.geoip_db` instead of fetching it.
 
 Load container images when using the enterprise reference stack:
 
