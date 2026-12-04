@@ -1,0 +1,6 @@
+# Development/test dependencies for the offline wheelhouse.
+# Keep this in sync with [project.optional-dependencies].dev in pyproject.toml.
+# Compile with: scripts/update-locks.sh
+pytest>=8.0
+signxml>=4.2,<5
+psycopg[binary]>=3.2

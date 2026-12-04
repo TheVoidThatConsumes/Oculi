@@ -30,6 +30,9 @@ ocelli init --role agent       # scaffolds agent.json + agent cert (reuses the C
 ocelli doctor                  # verify schema + runtime
 ```
 
+For reproducible, hash-locked, no-network installs (wheelhouse + digest-pinned
+container archives), see [`docs/OFFLINE-INSTALL.md`](docs/OFFLINE-INSTALL.md).
+
 For a shared/multi-user host, deploy trust for every user in one root command:
 
 ```bash

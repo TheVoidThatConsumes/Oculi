@@ -1,0 +1,6 @@
+# Core runtime dependencies for the offline wheelhouse.
+# Keep this in sync with [project].dependencies in pyproject.toml.
+# Compile with: scripts/update-locks.sh
+jsonschema>=4.20,<5.0
+cryptography>=41.0
+PyYAML>=6.0

@@ -1,0 +1,6 @@
+# Build-time dependencies for reproducible, no-network source builds.
+# Install this lock into the build environment, then build with
+# `python -m build --no-isolation` or `pip install --no-build-isolation`.
+# Compile with: scripts/update-locks.sh
+build>=1.2,<2
+hatchling>=1.27,<2

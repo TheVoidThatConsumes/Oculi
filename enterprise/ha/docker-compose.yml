@@ -1,7 +1,7 @@
 # Disposable Patroni/etcd HA drill. Not a production deployment.
 services:
   etcd1:
-    image: quay.io/coreos/etcd:v3.5.15
+    image: quay.io/coreos/etcd:v3.5.15@sha256:0934690612905554eb61ddefb9faaaecb47c2f6931dbb453e694358092ee8990
     command:
       - /usr/local/bin/etcd
       - --name=etcd1
@@ -17,7 +17,7 @@ services:
       - etcd1:/etcd-data
 
   etcd2:
-    image: quay.io/coreos/etcd:v3.5.15
+    image: quay.io/coreos/etcd:v3.5.15@sha256:0934690612905554eb61ddefb9faaaecb47c2f6931dbb453e694358092ee8990
     command:
       - /usr/local/bin/etcd
       - --name=etcd2
@@ -33,7 +33,7 @@ services:
       - etcd2:/etcd-data
 
   etcd3:
-    image: quay.io/coreos/etcd:v3.5.15
+    image: quay.io/coreos/etcd:v3.5.15@sha256:0934690612905554eb61ddefb9faaaecb47c2f6931dbb453e694358092ee8990
     command:
       - /usr/local/bin/etcd
       - --name=etcd3
@@ -79,7 +79,7 @@ services:
     depends_on: [etcd1, etcd2, etcd3]
 
   haproxy:
-    image: haproxy:2.9-alpine
+    image: haproxy:2.9-alpine@sha256:3e29449a6beed63262e36104adf531b4e41b359f61937303f5ea8607987b3748
     volumes:
       - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     ports:

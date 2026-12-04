@@ -1,5 +1,5 @@
 # Patroni node image: PostgreSQL 16 + Patroni 4 (etcd3 DCS).
-FROM postgres:16
+FROM postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-venv curl \
