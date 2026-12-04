@@ -1,0 +1,104 @@
+# Ocelli control plane (v1 contract)
+
+Ocelli remains usable headless: the API and CLI are the contract, and
+gossamer-web is an optional consumer.  This document defines the first
+control-plane surface used by the Web UI and the setup path.
+
+## Security boundary
+
+- The unprivileged Web/server process must not execute arbitrary commands.
+- Privileged operations are allowlisted jobs: backup, verify, staging restore,
+  setup, identity, and system actions.
+- Every admin action is server-authorized (`admin` role), audited, and
+  rate-limited.  Destructive actions require a separate typed confirmation and
+  step-up authentication when available.
+- Secrets are write-only: never returned by the API, rendered in the browser,
+  written to logs, or placed in the routine backup repository.
+- Routine backups exclude `~/.local/state/ocelli-free` and signing keys; the
+  separate recovery kit is stored offline.
+
+## Capability state
+
+`GET /api/v1/system/capabilities` (public, non-secret):
+
+```json
+{
+  "capabilities": {
+    "api_version": "v1",
+    "storage": {"backend": "postgres", "available": true},
+    "backup": {
+      "local": true, "offsite": false,
+      "targets": ["local", "usb", "smb", "s3"],
+      "schedule": true, "restore": true
+    },
+    "seal": {"tpm2": true, "shamir": true, "hardware_backed": true},
+    "identity": {"local": false, "local_breakglass": true,
+                 "oidc": true, "saml": false},
+    "ha": false,
+    "web": true,
+    "geoip": true,
+    "offline": true
+  }
+}
+```
+
+States are explicit: a missing capability is `false` or
+`available: false`, never silently hidden.  The UI must show local-only backup
+as amber, never green.
+
+## Setup
+
+`GET /api/v1/system/setup` returns:
+
+```json
+{"complete": true, "steps": [{"id": "system", "state": "complete"}]}
+```
+
+`POST /api/v1/system/setup` accepts an admin bootstrap only while no users
+exist:
+
+```json
+{"admin_username": "admin", "password": "at-least-12-characters"}
+```
+
+Further network/TLS/storage/backup setup steps remain separate admin actions;
+they must not be simulated as complete by the UI.
+
+## Protection
+
+`GET /api/v1/admin/protection` (admin) returns non-secret config, status,
+recovery-kit warning, and recent snapshots.
+
+`POST /api/v1/admin/protection` saves target/schedule/retention.  Credentials
+are not accepted here; a later secret-broker endpoint owns them.
+
+`POST /api/v1/admin/protection/backup` starts a typed backup job.
+`POST /api/v1/admin/protection/verify` starts a repository integrity job.
+`POST /api/v1/admin/protection/restore` accepts:
+
+```json
+{"snapshot": "2ee4b13b", "confirm": "RESTORE"}
+```
+
+The v1 restore is a **staging restore** only; it never cuts over the live
+database.  Live cutover belongs in the recovery console with maintenance mode,
+preflight, rollback, and two-person approval where configured.
+
+## Jobs
+
+`GET /api/v1/admin/jobs/{id}`:
+
+```json
+{"id": "abc", "kind": "backup", "state": "running",
+ "progress": 5, "message": "running", "created": 0, "updated": 0}
+```
+
+Job states: `queued`, `running`, `succeeded`, `failed`.  The v1 implementation
+keeps jobs in process; a durable job store is required before multi-node use.
+The UI must degrade cleanly if a job disappears after a server restart.
+
+## CLI and Web parity
+
+Every control action must remain available to a headless deployment.  The Web
+UI is one consumer; it must not be the only way to set up, back up, verify, or
+restore.

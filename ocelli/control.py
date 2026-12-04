@@ -148,7 +148,7 @@ def _restic_snapshots() -> list[dict[str, Any]]:
             return []
         rows = json.loads(proc.stdout or "[]")
         out = []
-        for row in rows[-20:]:
+        for row in reversed(rows[-20:]):
             out.append({
                 "id": row.get("short_id") or row.get("id"),
                 "time": row.get("time"),
