@@ -65,7 +65,7 @@ if [ -x "$HOME_DIR/.local/opt/openbao-hsm/bao" ] \
     fi
 fi
 
-sha256sum "$STAGING"/* > "$STAGING/SHA256SUMS"
+(cd "$STAGING" && sha256sum * > SHA256SUMS)
 
 # Routine backups carry restore data, not the keys that unlock the platform.
 # OpenBao recovery shares, TPM PINs, root tokens, admin passwords, DSNs and

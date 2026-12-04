@@ -25,7 +25,7 @@ PASSWORD = BASE / "password"
 CONFIG = HOME / ".local" / "state" / "ocelli" / "control" / "protection.json"
 RESTIC = HOME / ".local" / "bin" / "restic"
 BACKUP_SCRIPT = HOME / ".local" / "bin" / "ocelli-backup"
-RESTORE_ROOT = Path("/tmp") / "ocelli-restore"
+RESTORE_ROOT = Path("/var/tmp") / "ocelli-restore"
 
 _DEFAULT_PROTECTION = {
     "target": {"kind": "local", "path": str(REPO)},
@@ -283,8 +283,21 @@ def start_restore(actor: str, snapshot: str, confirm: str) -> dict[str, Any]:
         raise ValueError("restic is not installed")
     target = RESTORE_ROOT / uuid.uuid4().hex[:12]
     target.mkdir(parents=True, exist_ok=True)
-    return JOBS.create("restore-staging", actor, lambda: subprocess.run(
-        [str(RESTIC), "restore", snapshot, "--target", str(target), "--no-cache", "--no-lock"],
-        env=_env(), capture_output=True, text=True, timeout=3600, check=True,
-        stdin=subprocess.DEVNULL,
-    ).stdout[-4000:])
+    helper = HOME / ".local" / "bin" / "ocelli-restore-staging"
+    if not helper.is_file():
+        raise ValueError("staging restore helper is not installed")
+    unit = "ocelli-restore-" + uuid.uuid4().hex[:12]
+
+    def _restore() -> str:
+        proc = subprocess.run(
+            ["systemd-run", "--user", "--wait", "--collect", "--pipe",
+             "--unit", unit, str(helper), snapshot, str(target)],
+            capture_output=True, text=True, timeout=3600,
+            stdin=subprocess.DEVNULL,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or proc.stdout or
+                                "restore failed").strip()[-1200:])
+        return (proc.stdout or "")[-4000:]
+
+    return JOBS.create("restore-staging", actor, _restore)
