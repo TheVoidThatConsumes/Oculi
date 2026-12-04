@@ -2,17 +2,17 @@
 
 Mirrors gossamer-suite's validate.py: loads JSON schemas at runtime from
 site-packages/schema/ (or the source tree), and enforces RFC3339 timestamps
-via rfc3339-validator so ``format: date-time`` is not silently vacuously
-satisfied.
+locally so ``format: date-time`` is not silently vacuously satisfied.
 """
 from __future__ import annotations
 
 import json
+import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import jsonschema
-from rfc3339_validator import validate_rfc3339
 
 SCHEMA_DIR = Path(__file__).parent.parent / "schema"
 EVENT_SCHEMA = SCHEMA_DIR / "event.schema.json"
@@ -20,6 +20,26 @@ EVENT_SCHEMA = SCHEMA_DIR / "event.schema.json"
 
 class ValidationError(ValueError):
     """Raised when an event fails schema validation."""
+
+
+_RFC3339_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?"
+    r"(?:[Zz]|[+-]\d{2}:\d{2})$"
+)
+
+
+def _validate_rfc3339(value: str) -> bool:
+    """Validate RFC3339 date-time without an extra dependency."""
+    if not isinstance(value, str) or not _RFC3339_RE.match(value):
+        return False
+    normalized = value.replace("t", "T").replace("z", "Z")
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    try:
+        datetime.fromisoformat(normalized)
+    except ValueError:
+        return False
+    return True
 
 
 _validator_cache = None
@@ -57,7 +77,7 @@ def validate_event(event: dict[str, Any]) -> None:
         raise ValidationError("event must be a JSON object")
 
     ts = event.get("timestamp")
-    if ts is not None and not validate_rfc3339(ts):
+    if ts is not None and not _validate_rfc3339(ts):
         raise ValidationError(f"timestamp is not valid RFC3339: {ts!r}")
 
     try:
