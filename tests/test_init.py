@@ -54,3 +54,62 @@ def test_cert_chain_has_ski_and_full_aki(tmp_path: Path):
     assert aki.key_identifier is not None
     assert aki.authority_cert_issuer is not None
     assert aki.authority_cert_serial_number == ca.serial_number
+
+
+def test_init_defaults_output_to_config_dir(tmp_path: Path):
+    out = init("agent", config_dir=tmp_path / "cfg")
+    assert out == tmp_path / "cfg" / "agent.json"
+    assert out.exists()
+
+
+def test_init_warns_when_no_browser_trust_store(tmp_path: Path, monkeypatch,
+                                                capsys):
+    monkeypatch.setattr("ocelli.trust.trust_user", lambda path: [])
+    out = init("server", config_dir=tmp_path, out=tmp_path / "server.json",
+               deploy_trust=True)
+    assert out.exists()
+    assert "browser trust not installed" in capsys.readouterr().err
+
+
+def test_cli_config_path_uses_xdg(tmp_path: Path, monkeypatch):
+    from ocelli import cli
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    target = tmp_path / "ocelli" / "server.json"
+    target.parent.mkdir(parents=True)
+    target.write_text("{}")
+    assert cli._config_path("server.json") == str(target)
+
+
+def test_cli_users_path_prefers_config_users_file(tmp_path: Path):
+    from types import SimpleNamespace
+    from ocelli import cli
+    config = tmp_path / "server.json"
+    users = tmp_path / "custom-users.json"
+    config.write_text('{"auth": {"users_file": "%s"}}' % users)
+    args = SimpleNamespace(users_file=None, config=str(config))
+    assert cli._users_path(args) == users
+
+
+def test_ensure_agent_access_creates_and_reuses_a_valid_token(tmp_path: Path):
+    from ocelli import cli
+    from ocelli.auth import Auth
+    users = tmp_path / "users.json"
+    agent = {}
+    cli._ensure_agent_access(users, agent)
+    token = agent["auth_token"]
+    assert token
+    session = Auth(users).session(token)
+    assert session and session["role"] == "agent"
+    again = {"auth_token": token}
+    cli._ensure_agent_access(users, again)
+    assert again["auth_token"] == token
+
+
+def test_doctor_reports_missing_config(tmp_path: Path, capsys):
+    from types import SimpleNamespace
+    from ocelli.cli import _cmd_doctor
+    rc = _cmd_doctor(SimpleNamespace(config=str(tmp_path / "missing.json")))
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "config: not found" in captured.out
+    assert "next: ocelli up" in captured.out

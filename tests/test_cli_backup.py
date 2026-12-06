@@ -1,0 +1,52 @@
+"""CLI backup/restore safety regressions."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+from ocelli.cli import _cmd_backup, _cmd_restore
+from ocelli.storage import Storage
+
+
+def _config(tmp_path: Path, db: Path) -> Path:
+    cfg = tmp_path / "server.json"
+    cfg.write_text(json.dumps({
+        "role": "server",
+        "storage": {"backend": "sqlite", "path": str(db)},
+    }))
+    return cfg
+
+
+def test_backup_refuses_to_replace_without_force(tmp_path: Path):
+    db = tmp_path / "events.db"
+    s = Storage(db)
+    s.insert({"event_type": "flow", "source": "test", "host": "h", "id": "1"})
+    s.close()
+    cfg = _config(tmp_path, db)
+    out = tmp_path / "backup.bak"
+    args = SimpleNamespace(config=str(cfg), out=str(out), force=False, keep=0)
+    assert _cmd_backup(args) == 0
+    assert out.exists()
+    assert _cmd_backup(args) == 2
+    args.force = True
+    assert _cmd_backup(args) == 0
+
+
+def test_restore_keeps_a_safety_copy_of_a_corrupt_database(tmp_path: Path):
+    source = tmp_path / "source.db"
+    s = Storage(source)
+    s.insert({"event_type": "flow", "source": "test", "host": "h", "id": "1"})
+    backup = s.backup(tmp_path / "good.bak")
+    s.close()
+
+    target = tmp_path / "target.db"
+    target.write_bytes(b"not a sqlite database")
+    cfg = _config(tmp_path, target)
+    result = _cmd_restore(SimpleNamespace(
+        config=str(cfg), from_path=str(backup), yes=True))
+    assert result == 0
+    assert target.read_bytes().startswith(b"SQLite format 3")
+    safe = target.with_name(target.name + ".pre-restore")
+    assert safe.read_bytes() == b"not a sqlite database"
+    assert Storage(target).counts() == {"flow": 1}

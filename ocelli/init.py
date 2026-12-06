@@ -568,7 +568,7 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None,
         "ca_sha256": ca_fingerprint(ca_cert),
     }
 
-    out = Path(out) if out else Path.cwd() / f"{role}.json"
+    out = Path(out) if out else config_dir / f"{role}.json"
     if out.exists():
         # Re-running init must not wipe auth, storage, rules, or other
         # operator settings. Preserve the config and update TLS material only.
@@ -621,10 +621,16 @@ def init(role: str, config_dir: Path | None = None, out: Path | None = None,
                 print("browser trust installed for this user; fully quit "
                       "and reopen Firefox/Chromium", file=sys.stderr)
         except Exception as exc:
-            raise RuntimeError(
-                f"CA trust deployment failed: {exc}. Use --no-browser-trust "
-                "only for a headless server, or install trust explicitly."
-            ) from exc
+            if system_trust:
+                raise RuntimeError(
+                    f"system CA trust deployment failed: {exc}"
+                ) from exc
+            # Local browser trust is a convenience, not a prerequisite for a
+            # working server. Headless hosts and minimal images often have no
+            # NSS store; warn and continue so first run is not aborted.
+            print(f"warning: browser trust not installed: {exc}",
+                  file=sys.stderr)
+            deploy_trust = False
 
     print(f"CA SHA-256: {tls_update['ca_sha256']}", file=sys.stderr)
     if role == "server":

@@ -11,10 +11,12 @@ from . import __version__
 
 def _config_path(name: str = "server.json") -> str:
     """Find the active config without forcing operators to pass --config."""
-    env = os.environ.get("OCELLI_CONFIG") if name == "server.json" else None
+    env_name = "OCELLI_CONFIG" if name == "server.json" else "OCELLI_AGENT_CONFIG"
+    env = os.environ.get(env_name)
     if env:
         return env
-    configured = Path.home() / ".config" / "ocelli" / name
+    from .init import default_config_dir
+    configured = default_config_dir() / name
     if configured.exists():
         return str(configured)
     local = Path.cwd() / name
@@ -22,6 +24,100 @@ def _config_path(name: str = "server.json") -> str:
         return str(local)
     return str(configured)
 
+
+def _users_path(args) -> Path:
+    """Resolve the users file from --users-file, auth.users_file, or default."""
+    explicit = getattr(args, "users_file", None)
+    if explicit:
+        return Path(explicit).expanduser()
+    cfg_path = Path(getattr(args, "config", None) or _config_path())
+    if cfg_path.exists():
+        try:
+            from . import config as config_mod
+            cfg = config_mod.load(cfg_path)
+            configured = (cfg.get("auth") or {}).get("users_file")
+            if configured:
+                return Path(str(configured)).expanduser()
+        except (OSError, ValueError):
+            pass
+    from .init import default_config_dir
+    return default_config_dir() / "users.json"
+
+
+
+def _listen_url(value: str | None, default_port: int = 6969,
+                scheme: str = "https") -> str:
+    text = str(value or "").strip()
+    host, port = "127.0.0.1", default_port
+    if text:
+        if text.startswith("["):
+            end = text.find("]")
+            host = text[1:end] if end > 0 else "127.0.0.1"
+            rest = text[end + 1:] if end > 0 else ""
+            if rest.startswith(":") and rest[1:].isdigit():
+                port = int(rest[1:])
+        elif ":" in text:
+            host, _, port_text = text.rpartition(":")
+            host = host or "127.0.0.1"
+            if port_text.isdigit():
+                port = int(port_text)
+        elif text.isdigit():
+            port = int(text)
+        else:
+            host = text
+    if host in ("0.0.0.0", "::", ""):
+        host = "127.0.0.1"
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"{scheme}://{host}:{port}"
+
+
+def _wait_for_health(url: str, proc, timeout: float = 20.0) -> bool:
+    import ssl
+    import time
+    import urllib.request
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    deadline = time.monotonic() + timeout
+    target = url.rstrip("/") + "/health"
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return False
+        try:
+            with urllib.request.urlopen(
+                    target, context=context, timeout=2) as response:
+                if response.status == 200:
+                    return True
+        except Exception:
+            pass
+        time.sleep(0.25)
+    return False
+
+
+def _ensure_agent_access(users_file: Path, agent_cfg: dict) -> None:
+    """Create the local agent account and write a valid token into its config."""
+    import secrets
+    from .auth import Auth
+    auth = Auth(users_file)
+    if auth.startup_error:
+        raise RuntimeError(f"cannot prepare users file: {auth.startup_error}")
+    rows = {u["username"]: u for u in auth.list_users()}
+    existing = rows.get("agent")
+    if existing is None:
+        auth.add_user("agent", secrets.token_urlsafe(24), role="agent")
+        auth.save_users()
+    elif existing.get("disabled"):
+        raise RuntimeError(
+            "the 'agent' account is disabled; enable it with "
+            "`ocelli user enable --username agent`")
+    elif existing.get("role") != "agent":
+        raise RuntimeError("the 'agent' account exists with a non-agent role")
+    token = str(agent_cfg.get("auth_token") or "")
+    session = auth.session(token) if token else None
+    if not session or session.get("role") != "agent":
+        token = auth.issue_token("agent")
+        agent_cfg["auth_token"] = token
 
 
 def _cmd_init(args) -> int:
@@ -52,24 +148,19 @@ def _cmd_agent(args) -> int:
 
 
 def _cmd_up(args) -> int:
-    """One command: auto-init + start server + agent + print the Web URL.
-
-    Reduces setup to `pip install ocelli && ocelli up`, and avoids the
-    empty-server case by starting the agent (and its always-available local
-    collectors) together with the server.
-    """
+    """One command: init, enroll the local agent, start both, wait until ready."""
     import json
-    import os
     import subprocess
     import time
     from pathlib import Path
     from . import config as config_mod
     from . import init as _init
 
-    cfg_dir = Path(args.config_dir) if args.config_dir else _init.default_config_dir()
+    cfg_dir = (Path(args.config_dir) if args.config_dir
+               else _init.default_config_dir())
     cfg_dir.mkdir(parents=True, exist_ok=True)
     try:
-        os.chmod(cfg_dir, 0o700)
+        cfg_dir.chmod(0o700)
     except OSError:
         pass
 
@@ -85,59 +176,80 @@ def _cmd_up(args) -> int:
     try:
         if not server_cfg.exists():
             _init.init("server", config_dir=cfg_dir, out=server_cfg,
-                       deploy_trust=True)
+                       deploy_trust=not args.no_browser_trust)
         if not agent_cfg.exists():
             _init.init("agent", config_dir=cfg_dir, out=agent_cfg)
     except RuntimeError as exc:
         print(f"ocelli up: {exc}", file=sys.stderr)
         return 1
 
-    scheme = "http" if args.no_tls else "https"
-    s = json.loads(server_cfg.read_text())
+    try:
+        s = json.loads(server_cfg.read_text())
+        a = json.loads(agent_cfg.read_text())
+        auth_cfg = s.setdefault("auth", {})
+        users_file = Path(str(auth_cfg.get("users_file")
+                              or (cfg_dir / "users.json"))).expanduser()
+        auth_cfg["users_file"] = str(users_file)
+        auth_cfg.setdefault("rbac", True)
+        _init._ensure_admin("server", s)
+        _ensure_agent_access(users_file, a)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"ocelli up: {exc}", file=sys.stderr)
+        return 1
 
-    # make sure the agent ships to the local server
-    a = json.loads(agent_cfg.read_text())
-    a["server_url"] = f"{scheme}://127.0.0.1:6969"
-    if args.no_tls:
-        a["tls"] = {}
+    api_url = _listen_url(s.get("listen"), 6969)
+    a["server_url"] = api_url
+    a.setdefault("tls", {})
+    if s.get("tls", {}).get("ca"):
+        a["tls"]["ca"] = s["tls"]["ca"]
+        a["tls"]["ca_sha256"] = s["tls"].get("ca_sha256", "")
     config_mod.dump(agent_cfg, a)
+    config_mod.dump(server_cfg, s)
 
-    if args.no_tls:
-        s["tls"] = {}
-        s.setdefault("web", {})["tls"] = False
-        config_mod.dump(server_cfg, s)
-
-    local_web = s.get("http_listen") if not args.no_tls else ""
-    web_url = f"{scheme}://127.0.0.1:6969/"
-    if local_web:
-        port = str(local_web).rsplit(":", 1)[-1]
-        web_url = f"{'http' if args.no_tls else 'https'}://localhost:{port}/"
+    web_tls = bool((s.get("web") or {}).get("tls", True))
+    web_url = _listen_url(s.get("http_listen") or "127.0.0.1:7777", 7777,
+                          "https" if web_tls else "http")
+    web_url = web_url.replace("://127.0.0.1:", "://localhost:")
 
     prefix = [sys.executable, "-m", "ocelli.cli"]
-    server_proc = subprocess.Popen(prefix + ["server", "--config", str(server_cfg)])
+    server_proc = subprocess.Popen(
+        prefix + ["server", "--config", str(server_cfg)])
+    if not _wait_for_health(api_url, server_proc):
+        print("ocelli up: server did not become healthy; see the output above",
+              file=sys.stderr)
+        try:
+            server_proc.terminate()
+        except Exception:
+            pass
+        return 1
+
+    agent_proc = subprocess.Popen(
+        prefix + ["agent", "--config", str(agent_cfg)])
     time.sleep(1.0)
-    agent_proc = subprocess.Popen(prefix + ["agent", "--config", str(agent_cfg)])
+    if agent_proc.poll() is not None:
+        print("ocelli up: agent exited during startup; see the output above",
+              file=sys.stderr)
+        server_proc.terminate()
+        return 1
 
     print("\nocelli up")
     print(f"  Web    : {web_url}")
-    if not args.no_tls:
-        print(f"  agents : https://127.0.0.1:6969/")
-        print(f"  CA     : {cfg_dir / 'ca.crt'}  (auto-imported; restart browser if needed)")
+    print(f"  agent  : {api_url}  (enrolled as 'agent')")
     print(f"  config : {server_cfg}  ,  {agent_cfg}")
-    print("  backup : ocelli backup  (local backup; store a copy off-host)")
+    print("  backup : ocelli backup  (store a copy off-host)")
     print("  Ctrl-C to stop.\n")
 
     try:
-        server_proc.wait()
+        return 0 if server_proc.wait() == 0 else 1
     except KeyboardInterrupt:
         print("\nstopping...")
+        return 0
     finally:
-        for p in (agent_proc, server_proc):
+        for proc in (agent_proc, server_proc):
             try:
-                p.terminate()
+                proc.terminate()
             except Exception:
                 pass
-    return 0
 
 
 def _cmd_geoip(args) -> int:
@@ -186,7 +298,7 @@ def _cmd_user(args) -> int:
             except Exception:
                 pass
 
-    users_file = Path(args.users_file) if args.users_file else default_config_dir() / "users.json"
+    users_file = _users_path(args)
     auth = Auth(users_file)
 
     def audit(action: str, target: str, detail: dict | None = None) -> None:
@@ -450,6 +562,10 @@ def _cmd_doctor(args) -> int:
         from .auth import Auth
         from .server import resolve_web_dir
 
+        if not Path(config_path).expanduser().exists():
+            print(f"config: not found — {config_path}")
+            print("next: ocelli up")
+            return 1
         try:
             cfg = config_mod.load(config_path)
             print("config: ok")
@@ -531,9 +647,14 @@ def _cmd_doctor(args) -> int:
                 print("collectors: FAILED — none configured")
                 failed = True
         else:
-            users_file = (cfg.get("auth") or {}).get("users_file")
+            auth_cfg = cfg.get("auth") or {}
+            users_file = auth_cfg.get("users_file")
+            require_auth = bool(
+                auth_cfg.get("rbac") or auth_cfg.get("require_auth")
+                or (auth_cfg.get("oidc") or {}).get("enabled")
+                or (auth_cfg.get("saml") or {}).get("enabled"))
             if users_file:
-                auth = Auth(users_file)
+                auth = Auth(users_file, require_auth=require_auth)
                 if auth.startup_error:
                     print(f"auth: FAILED — {auth.startup_error}")
                     failed = True
@@ -545,6 +666,9 @@ def _cmd_doctor(args) -> int:
                             and not auth.enforced):
                         print("auth bind: FAILED — non-loopback listen without auth")
                         failed = True
+            elif require_auth:
+                print("auth: FAILED — auth is required but no users_file is configured")
+                failed = True
 
             ca = tls.get("ca")
             if ca and tls.get("ca_sha256"):
@@ -611,8 +735,9 @@ def _cmd_doctor(args) -> int:
                               "found; import the CA manually or use --system-trust")
 
             web_cfg = cfg.get("web") or {}
+            web_enabled = bool(web_cfg.get("enabled", True))
             web_tls = bool(web_cfg.get("tls", True))
-            if web_tls:
+            if web_enabled and web_tls:
                 cert_path = tls.get("cert")
                 try:
                     from cryptography import x509 as _x509
@@ -648,15 +773,18 @@ def _cmd_doctor(args) -> int:
                 elif not _shutil.which("certutil"):
                     print("tls trust: WARNING — certutil missing; install "
                           "libnss3-tools / nss-tools / brew nss")
-            else:
+            elif web_enabled:
                 print("web tls: WARNING — plaintext dashboard explicitly enabled")
-
-            web = resolve_web_dir(cfg)
-            if (web / "dashboard.html").is_file():
-                print(f"web: ok ({web})")
             else:
-                print(f"web: FAILED — no dashboard at {web}")
-                failed = True
+                print("web: disabled")
+
+            if web_enabled:
+                web = resolve_web_dir(cfg)
+                if (web / "dashboard.html").is_file():
+                    print(f"web: ok ({web})")
+                else:
+                    print(f"web: FAILED — no dashboard at {web}")
+                    failed = True
 
             storage_cfg = cfg.get("storage") or {}
             backend = str(storage_cfg.get("backend", "sqlite")).lower()
@@ -908,6 +1036,7 @@ def _cmd_backup(args) -> int:
     import time
     from pathlib import Path
     from . import config as config_mod
+    from .init import default_data_dir
     from .pgstorage import open_storage
 
     try:
@@ -926,19 +1055,39 @@ def _cmd_backup(args) -> int:
     name = f"ocelli-{stamp}.{suffix}"
     if args.out:
         target = Path(args.out).expanduser()
-        out = target / name if target.is_dir() else target
+        if target.is_dir() or str(args.out).endswith(("/", "\\")):
+            out = target / name
+        else:
+            out = target
     else:
-        base = Path.home() / ".local" / "state" / "ocelli" / "backups"
-        out = base / name
+        out = default_data_dir() / "backups" / name
     out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists() and not getattr(args, "force", False):
+        print(f"backup: {out} already exists; use --force to replace it",
+              file=sys.stderr)
+        return 2
     try:
         path = open_storage(cfg).backup(str(out))
-        os.chmod(path, 0o600)
     except Exception as exc:
         print(f"backup failed: {exc}", file=sys.stderr)
         return 1
+    try:
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        print(f"warning: could not set backup permissions: {exc}",
+              file=sys.stderr)
     print(f"backup: {path}")
     print(f"restore: ocelli restore --from {path} --yes  (stop the server first)")
+    keep = max(0, int(getattr(args, "keep", 0) or 0))
+    if keep:
+        backups = sorted(out.parent.glob(f"ocelli-*.{suffix}"),
+                         key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in backups[keep:]:
+            try:
+                old.unlink()
+            except OSError as exc:
+                print(f"warning: could not remove old backup {old}: {exc}",
+                      file=sys.stderr)
     return 0
 
 
@@ -976,15 +1125,23 @@ def _cmd_restore(args) -> int:
         if not dsn:
             print("config has no storage.dsn", file=sys.stderr)
             return 1
+        archive = Path(args.from_path).expanduser()
+        if not archive.is_file():
+            print(f"restore: backup not found: {archive}", file=sys.stderr)
+            return 1
         if not args.yes:
             print("restore: stop ocelli-server, then re-run with --yes "
                   "(the current PostgreSQL schema/data will be replaced)",
                   file=sys.stderr)
             return 2
         try:
+            # Validate the archive before --clean drops any live objects.
+            subprocess.run(["pg_restore", "--list", str(archive)],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.PIPE)
             subprocess.run(
                 ["pg_restore", "--clean", "--if-exists", "--no-owner",
-                 "--no-acl", "-d", dsn, str(Path(args.from_path).expanduser())],
+                 "--no-acl", "-d", dsn, str(archive)],
                 check=True)
         except (OSError, subprocess.CalledProcessError) as exc:
             print(f"restore failed: {exc}", file=sys.stderr)
@@ -1007,10 +1164,15 @@ def _cmd_restore(args) -> int:
         return 2
     target = Path(db).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
-    # Keep a safety copy of the current database before replacement.
+    # Keep a byte-for-byte safety copy even when the current database is the
+    # reason a restore is needed. Opening a corrupt database would abort here.
     if target.exists():
         safe = target.with_name(target.name + ".pre-restore")
-        Storage(target).backup(safe)
+        shutil.copy2(target, safe)
+        try:
+            os.chmod(safe, 0o600)
+        except OSError:
+            pass
         print(f"previous database: {safe}")
     tmp = target.with_name(target.name + ".restore-tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -1392,7 +1554,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_up.add_argument("--config-dir", default=None)
     p_up.add_argument("--server-config", default=None)
     p_up.add_argument("--agent-config", default=None)
-    p_up.add_argument("--no-tls", action="store_true", help="INSECURE: plain HTTP on loopback (explicit opt-in)")
+    p_up.add_argument("--no-browser-trust", action="store_true",
+                      help="skip local browser trust installation")
     p_up.set_defaults(func=_cmd_up)
 
     p_user = sub.add_parser("user", help="manage users and API tokens")
@@ -1448,8 +1611,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_lst.set_defaults(func=_cmd_report)
 
     p_doctor = sub.add_parser("doctor", help="check schema + runtime health")
-    p_doctor.add_argument("--config", default=(_config_path() if Path(_config_path()).exists() else None),
-                          help="also check config, TLS key mode, auth, Web, storage")
+    p_doctor.add_argument("--config", default=_config_path(),
+                          help="config to check (default: discovered)")
     p_doctor.set_defaults(func=_cmd_doctor)
 
     p_rules = sub.add_parser("rules", help="detection rule tools")
@@ -1503,7 +1666,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_backup.add_argument("--config", default=_config_path())
     p_backup.add_argument(
         "--out", default=None,
-        help="file, or existing directory (default: ~/.local/state/ocelli/backups)")
+        help="file, or directory (default: ~/.local/state/ocelli/backups)")
+    p_backup.add_argument("--force", action="store_true",
+                          help="replace an existing backup file")
+    p_backup.add_argument("--keep", type=int, default=0, metavar="N",
+                          help="keep only the newest N backups in the directory")
     p_backup.set_defaults(func=_cmd_backup)
 
     p_restore = sub.add_parser("restore", help="restore a verified database backup")

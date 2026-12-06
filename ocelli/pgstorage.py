@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import os
 import re
 import subprocess
 import threading
@@ -138,7 +139,7 @@ class PostgresStorage(Storage):
 
     def __init__(self, dsn: str, retention_days: int = 90,
                  vacuum_interval_days: int = 30, envelope=None,
-                 tenant: str = "default"):
+                 tenant: str = "default", backup_dsn: str | None = None):
         try:
             import psycopg  # type: ignore
             from psycopg.rows import dict_row  # type: ignore
@@ -150,6 +151,7 @@ class PostgresStorage(Storage):
             raise ValueError(
                 "PostgreSQL backend requires storage.encryption.enabled")
         self.dsn = str(dsn)
+        self.backup_dsn = str(backup_dsn) if backup_dsn else str(dsn)
         self.retention_days = int(retention_days)
         self.vacuum_interval_days = 0
         self.envelope = envelope
@@ -499,7 +501,7 @@ class PostgresStorage(Storage):
         target.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             ["pg_dump", "--format=custom", "--no-owner", "--no-acl",
-             "--file", str(target), self.dsn],
+             "--file", str(target), self.backup_dsn],
             check=True, capture_output=True)
         try:
             target.chmod(0o600)
@@ -1964,7 +1966,9 @@ def open_storage(cfg: dict) -> Storage:
         return PostgresStorage(
             dsn, storage_cfg.get("retention_days", 90),
             storage_cfg.get("vacuum_interval_days", 30),
-            envelope=envelope, tenant=storage_cfg.get("tenant", "default"))
+            envelope=envelope, tenant=storage_cfg.get("tenant", "default"),
+            backup_dsn=(storage_cfg.get("backup_dsn")
+                        or os.environ.get("OCELLI_PG_BACKUP_DSN")))
     envelope = (EnvelopeCipher.from_config(enc_cfg)
                 if enc_cfg.get("enabled") else None)
     return Storage(

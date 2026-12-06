@@ -41,6 +41,7 @@ rejects. Keep the SQLite file until the Postgres instance has been validated.
 "storage": {
   "backend": "postgres",
   "dsn": "postgresql://ocelli_login:…@db/ocelli",
+  "backup_dsn": "postgresql://ocelli_admin:…@db/ocelli",
   "tenant": "default",
   "retention_days": 90,
   "encryption": {
@@ -55,6 +56,10 @@ rejects. Keep the SQLite file until the Postgres instance has been validated.
   }
 }
 ```
+
+`ocelli backup` uses `storage.backup_dsn` (or `OCELLI_PG_BACKUP_DSN`) when
+set. Use a dedicated `BYPASSRLS` backup role: `pg_dump` cannot read RLS tables
+as the normal application role. The admin DSN is only used for the dump.
 
 The Postgres backend stores wrapped DEKs in `tenant_keys`; the local `provider`
 is supported for air-gapped/test deployments. `storage.encryption.enabled` is
