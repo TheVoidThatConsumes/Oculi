@@ -163,6 +163,8 @@ def test_correlation_sequences_and_metadata():
                            "src_ip": "203.0.113.5"},
                 timestamp="2026-12-04T00:00:20Z")
     assert c.evaluate(fail, now=_ts(0)) == []
+    assert c.evaluate(fail, now=_ts(2)) == []
+    assert c.evaluate(fail, now=_ts(4)) == []
     alerts = c.evaluate(ok, now=_ts(20))
     assert len(alerts) == 1
     alert = alerts[0]

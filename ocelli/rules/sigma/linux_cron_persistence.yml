@@ -8,8 +8,8 @@ author: Ocelli Detection Engineering
 date: 2026-12-04
 license: GPL-3.0-or-later
 tags: [attack.persistence, attack.t1053.003]
-level: high
-confidence: 85
+level: medium
+confidence: 65
 detection:
   path:
     event_type: fim

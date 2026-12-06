@@ -4,7 +4,7 @@
   "title": "SSH success after repeated failures from one source",
   "severity": "CRITICAL",
   "category": "credential-access",
-  "description": "A source that failed SSH authentication later succeeded from the same address. Treat as a possible successful brute-force or credential-stuffing attempt.",
+  "description": "Three or more failed SSH authentications followed by a successful login from the same source. Treat as a possible successful brute-force or credential-stuffing attempt.",
   "tags": [
     "attack.credential_access",
     "attack.lateral_movement",
@@ -16,6 +16,24 @@
     "https://attack.mitre.org/techniques/T1110/"
   ],
   "sequence": [
+    {
+      "event_type": "syslog",
+      "all": [
+        {
+          "field": "data.message",
+          "contains": "Failed password"
+        }
+      ]
+    },
+    {
+      "event_type": "syslog",
+      "all": [
+        {
+          "field": "data.message",
+          "contains": "Failed password"
+        }
+      ]
+    },
     {
       "event_type": "syslog",
       "all": [

@@ -1,6 +1,6 @@
 title: Account or PAM configuration file changed
 id: SIGMA-LNX-ACCOUNT-FILE
-status: stable
+status: test
 description: A sensitive account, group, or PAM file changed. This can add a backdoor account, alter privileges, or modify authentication behavior.
 references:
   - https://attack.mitre.org/techniques/T1098/
@@ -9,8 +9,8 @@ author: Ocelli Detection Engineering
 date: 2026-12-04
 license: GPL-3.0-or-later
 tags: [attack.persistence, attack.defense_evasion, attack.t1098, attack.t1556.003]
-level: high
-confidence: 85
+level: medium
+confidence: 60
 detection:
   path:
     event_type: fim

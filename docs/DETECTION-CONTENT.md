@@ -41,6 +41,29 @@ ocelli rules test --config server.json --limit 20000
 ocelli rules test --config server.json --limit 20000 --json
 ```
 
+## Tuning baseline
+
+A 200,000-event replay of the oldest retained telemetry produced this profile:
+
+| Rule | Hits | Tuning decision |
+|---|---:|---|
+| Honeypot interaction | 975 | Expected by design; deception traffic is intentionally high-volume |
+| Downloaded content piped into a shell | 26 | Keep high; review installer/automation sources |
+| Systemd service/timer changed | 26 | Lowered to medium/test; package and service management changes are routine |
+| Network scanning tool execution | 15 | Keep medium/low confidence; authorized admin scans are common |
+| Network scan signature | 9 | Keep existing |
+| Large outbound transfer | 6 | Keep low confidence; backups and software distribution are expected |
+| Account/PAM file changed | 6 | Lowered to medium/test; package updates and onboarding are routine |
+| Reverse/bind shell command | 6 | Keep high; these need operator review |
+| Sensitive account/sudoers FIM | 1 | Keep existing |
+| Sudo authentication failure | 1 | Keep existing |
+
+The generic cron, systemd, account-file, and shell-profile rules are tuned as
+context signals rather than automatic incidents.  The SSH success-after-failure
+correlation now requires **three failures followed by a success**, not one typo
+followed by a login.  Honeypot contact remains intentionally noisy because the
+deception surface is expected to be probed.
+
 ## Deploying Linux audit watches
 
 The Sigma rules that match `type: EXECVE` need process execution telemetry.
