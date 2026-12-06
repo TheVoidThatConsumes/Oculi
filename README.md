@@ -1,4 +1,6 @@
-# Ocelli
+<p align="center">
+  <img src="docs/assets/ocelli-wordmark.png" alt="OCELLI" width="448">
+</p>
 
 Ocelli is a lightweight, self-hosted SIEM that follows the Gossamer philosophy in its own right: **it collects on
 the endpoint where traffic is already decrypted, stores and analyzes on a box
