@@ -999,7 +999,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             })
         elif path == "/api/mitre":
             self._json(200, mitre.aggregate(
-                self.storage.alert_events(tenant=self._tenant_filter()),
+                self.storage.alert_meta_events(tenant=self._tenant_filter()),
                 self.mitre_map))
         elif path == "/api/detections":
             if not self._ok("read"):
@@ -1576,10 +1576,6 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         self._redirect(pending["next"], {"Set-Cookie": cookie})
 
     def _login(self) -> None:
-        if ((self.oidc and self.oidc.cfg.get("disable_local"))
-                or (self.saml and self.saml.cfg.get("disable_local"))):
-            self._json(403, {"error": "local login is disabled; use SSO"})
-            return
         length = int(self.headers.get("Content-Length", "0"))
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -1599,6 +1595,15 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(429, {"error": "too many login attempts", "retry_after": retry},
                            {"Retry-After": str(retry)})
                 return
+        local_disabled = bool(
+            (self.oidc and self.oidc.cfg.get("disable_local"))
+            or (self.saml and self.saml.cfg.get("disable_local")))
+        if local_disabled:
+            if self.oidc and self.oidc.password_login:
+                self._oidc_password_login(body, username, ip, keys, limiter)
+                return
+            self._json(403, {"error": "local login is disabled; use SSO"})
+            return
         status, token = self.auth.authenticate_ex(
             username, body.get("password", ""), body.get("otp"))
         if status == "mfa_required":
@@ -1624,6 +1629,56 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             200,
             {"token": token, "username": session.get("username"),
              "role": session.get("role")},
+            {"Set-Cookie": f"ocelli_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
+                           + ("; Secure" if self.tls else "")},
+        )
+
+    def _oidc_password_login(self, body: dict, username: str, ip: str,
+                             keys: tuple[str, str], limiter) -> None:
+        """Authenticate through Keycloak's Direct Access Grant.
+
+        Keycloak remains the credential authority and role/tenant mapper. A
+        successful grant produces an Ocelli session without sending the
+        browser to the identity-provider login page.
+        """
+        if not self.oidc:
+            self._json(403, {"error": "OIDC is not configured"})
+            return
+        try:
+            claims = self.oidc.password_grant(
+                username, body.get("password", ""), body.get("otp"))
+            identity = self.oidc.identity(claims)
+            token = self.auth.external_login(
+                identity["username"], identity["role"], identity["tenant"],
+                subject=str(claims.get("sub") or "") or None,
+                sid=str(claims.get("sid") or "") or None)
+        except ValueError:
+            self._json(403, {"error": "user is disabled"})
+            return
+        except OIDCError as exc:
+            for key in keys:
+                limiter.fail(key)
+            message = str(exc)
+            lowered = message.lower()
+            self._audit("login_oidc_password_failed", target=username,
+                        detail={"ip": ip, "error": message[:200]},
+                        actor=username or "anonymous")
+            if ("otp" in lowered or "one-time" in lowered
+                    or "fully set up" in lowered or "mfa" in lowered):
+                self._json(401, {"error": "mfa_required"})
+            else:
+                self._json(401, {"error": "invalid credentials"})
+            return
+        for key in keys:
+            limiter.reset(key)
+        session = self.auth.session(token) or {}
+        max_age = self.auth.session_ttl if self.auth.session_ttl > 0 else 86400
+        self._audit("login_oidc_password", target=identity["username"],
+                    detail={"ip": ip}, actor=identity["username"])
+        self._json(
+            200,
+            {"token": token, "username": session.get("username"),
+             "role": session.get("role"), "provider": "oidc"},
             {"Set-Cookie": f"ocelli_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
                            + ("; Secure" if self.tls else "")},
         )

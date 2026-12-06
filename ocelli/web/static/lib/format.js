@@ -488,3 +488,263 @@ export function rpoInfo(protection, now = Date.now()) {
     detail: `Target ${fmtDuration(target)}; last success ${fmtDuration(age)} ago (${fmtDate(last)}).`,
   };
 }
+
+/* ===== event presentation =====
+   One summary implementation for every SIEM table. The server schema is
+   nested and inconsistent by collector, so views must not each guess at
+   `d.message` independently. */
+
+const SYS_CALLS = {
+  0: 'read', 1: 'write', 2: 'open', 3: 'close', 42: 'connect',
+  43: 'accept', 49: 'bind', 56: 'clone', 57: 'fork', 58: 'vfork',
+  59: 'execve', 62: 'kill', 82: 'rename', 87: 'unlink', 90: 'chmod',
+  92: 'chown', 101: 'ptrace', 105: 'setuid', 106: 'setgid',
+  257: 'openat', 258: 'mkdirat', 263: 'unlinkat', 264: 'renameat',
+  268: 'fchmodat', 269: 'faccessat', 288: 'accept4', 322: 'execveat',
+};
+
+function str(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return '';
+}
+
+function clip(value, max = 190) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? text.slice(0, max - 1) + '…' : text;
+}
+
+function joinParts(parts, fallback = '') {
+  return parts.map(str).filter(Boolean).join(' · ') || fallback;
+}
+
+function summary(value, max = 96) {
+  return clip(value, max);
+}
+
+function endpoint(ip, port) {
+  const host = str(ip);
+  if (!host) return '';
+  return port === undefined || port === null || port === '' ? host : `${host}:${port}`;
+}
+
+function netPath(d) {
+  const src = endpoint(d.src_ip, d.src_port);
+  const dst = endpoint(d.dest_ip, d.dest_port);
+  return src && dst ? `${src} → ${dst}` : (src || dst);
+}
+
+function protoName(d) {
+  return str(d.app_proto).toUpperCase() || str(d.proto).toUpperCase();
+}
+
+export function summarizeEvent(ev) {
+  const d = asObject(ev && ev.data);
+  const type = String((ev && ev.event_type) || 'event');
+  switch (type) {
+    case 'alert':
+      return summary(str(asObject(d.alert).signature) || 'Alert');
+    case 'dns': {
+      const dns = asObject(d.dns);
+      const query = str(dns.query) || str(asObject(Array.isArray(dns.queries) ? dns.queries[0] : null).rrname);
+      const result = str(dns.rcode);
+      return summary(query ? (result ? `${query} → ${result}` : `${query} lookup`) : 'DNS lookup');
+    }
+    case 'http': {
+      const h = asObject(d.http);
+      const method = str(h.method || h.http_method).toUpperCase();
+      const host = str(h.hostname);
+      const path = str(h.url).split('?')[0];
+      let target = path || host;
+      if (host && path && !/^https?:\/\//i.test(path)) target = host + (path.startsWith('/') ? path : '/' + path);
+      if (target.length > 68) {
+        const parts = target.split('/');
+        target = parts[0] + '/…/' + parts[parts.length - 1];
+      }
+      const status = str(h.status);
+      return summary((method ? method + ' ' : '') + (target || 'HTTP request') + (status ? ` → ${status}` : ''));
+    }
+    case 'tls': {
+      const tls = asObject(d.tls);
+      const sni = str(tls.sni);
+      const version = str(tls.version);
+      return summary(sni ? `TLS ${sni}${version ? ' · ' + version : ''}` : 'TLS session');
+    }
+    case 'ssh': {
+      const ssh = asObject(d.ssh);
+      const client = str(asObject(ssh.client).software_version);
+      const server = str(asObject(ssh.server).software_version);
+      return summary(client || server ? `SSH ${client || 'client'} → ${server || 'server'}` : 'SSH session');
+    }
+    case 'flow': {
+      const f = asObject(d.flow);
+      const bytes = Number(f.bytes_toserver || 0) + Number(f.bytes_toclient || 0);
+      return summary(`${protoName(d) || 'Network'} flow${bytes ? ' · ' + fmtBytes(bytes) : ''}`);
+    }
+    case 'syslog': {
+      const message = str(d.message);
+      const stripped = message.replace(/^\d{4}-\d{2}-\d{2}T\S+\s+\S+\s+/, '');
+      return summary(stripped || 'Syslog message');
+    }
+    case 'journald': {
+      const message = str(d.MESSAGE) || str(d.message);
+      return summary(message || 'Journal entry');
+    }
+    case 'auditd': {
+      const comm = str(d.comm) || str(d.program) || (str(d.exe).split('/').pop() || '');
+      const call = SYS_CALLS[Number(d.syscall)] || (d.syscall ? `syscall ${d.syscall}` : '');
+      return summary(joinParts([comm, call], str(d.type) || 'Audit event'));
+    }
+    case 'fim': {
+      const change = str(d.change);
+      const path = str(d.path) || str(asObject(d.file).path);
+      return summary(path ? `File ${change || 'changed'}: ${path}` : 'File integrity event');
+    }
+    case 'sca':
+      return summary(joinParts([str(d.issue), str(d.path)], 'Configuration check'));
+    case 'inventory':
+      return summary(joinParts([d.system, d.release], 'Host inventory'));
+    case 'health': {
+      const health = asObject(d.health);
+      const capture = asObject(health.capture);
+      const streams = Array.isArray(health.streams) ? health.streams.length : 0;
+      if (capture.state) return summary(`Capture ${capture.state}${capture.interface ? ' · ' + capture.interface : ''}`);
+      if (streams) return summary(`Collector ${str(d.status) === 'ok' ? 'healthy' : str(d.status)} · ${streams} streams`);
+      return summary(str(d.status) === 'ok' ? 'Healthy' : 'Sensor ' + str(d.status));
+    }
+    case 'anomaly':
+      return summary(str(asObject(d.anomaly).event) || 'Protocol anomaly');
+    case 'fileinfo': {
+      const f = asObject(d.fileinfo);
+      const filename = str(f.filename) || str(asObject(d.file).filename);
+      const size = Number(f.size || asObject(d.file).size || 0);
+      return summary(joinParts([filename ? 'File ' + filename : '', size ? fmtBytes(size) : ''], 'File transfer'));
+    }
+    case 'ike': {
+      const ike = asObject(d.ike);
+      const alg = [str(ike.alg_enc), str(ike.alg_auth)].filter((x) => x && x !== 'NONE').join('/');
+      return summary(alg ? `IKE ${alg}` : 'IKE negotiation');
+    }
+    case 'dhcp': {
+      const dhcp = asObject(d.dhcp);
+      return summary(joinParts([`DHCP ${str(dhcp.dhcp_type) || 'lease'}`, str(dhcp.assigned_ip)], 'DHCP lease'));
+    }
+    case 'smb': {
+      const smb = asObject(d.smb);
+      const command = str(smb.command).replace(/^SMB\d?_COMMAND_/, '').replace(/_/g, ' ').toLowerCase();
+      return summary(command ? `SMB ${command}` : 'SMB session');
+    }
+    case 'malware':
+      return summary(joinParts([str(d.path), str(d.message)], 'Malware detection'));
+    default:
+      return summary(joinParts([str(d.message), str(d.summary), str(d.action)], type));
+  }
+}
+
+export function eventContext(ev) {
+  const d = asObject(ev && ev.data);
+  const type = String((ev && ev.event_type) || 'event');
+  switch (type) {
+    case 'alert': {
+      const a = asObject(d.alert);
+      return summary(joinParts([a.category, netPath(d), protoName(d)]), 120);
+    }
+    case 'dns': {
+      const dns = asObject(d.dns);
+      const rr = str(asObject(Array.isArray(dns.queries) ? dns.queries[0] : null).rrtype);
+      return summary(joinParts([netPath(d), rr], 'DNS'), 120);
+    }
+    case 'http':
+    case 'tls':
+    case 'ssh':
+    case 'flow':
+      return summary(joinParts([netPath(d), protoName(d)]), 120);
+    case 'syslog':
+      return summary(str(d.program), 80);
+    case 'journald':
+      return summary(joinParts([str(d.program) || str(d.SYSLOG_IDENTIFIER), d.pid ? 'pid ' + str(d.pid) : ''], 80), 80);
+    case 'auditd': {
+      const success = str(d.success);
+      return summary(joinParts([
+        str(d.key),
+        success ? (success === 'yes' ? 'success' : 'failure') : '',
+        d.uid !== undefined && d.uid !== '' ? 'uid ' + str(d.uid) : '',
+      ]), 120);
+    }
+    case 'health': {
+      const h = asObject(d.health);
+      const capture = asObject(h.capture);
+      if (capture.state) {
+        return summary(joinParts([
+          str(capture.interface),
+          capture.received_total ? fmtBytes(capture.received_total) + ' received' : '',
+          capture.drops_kernel_total ? str(capture.drops_kernel_total) + ' kernel drops' : '',
+        ]), 120);
+      }
+      if (Array.isArray(h.streams)) {
+        return summary(joinParts([
+          h.queue_depth ? 'queue ' + str(h.queue_depth) : 'queue empty',
+          h.spool_bytes ? fmtBytes(h.spool_bytes) + ' spool' : 'spool empty',
+          h.version ? 'v' + str(h.version) : '',
+        ]), 110);
+      }
+      return '';
+    }
+    case 'anomaly': {
+      const a = asObject(d.anomaly);
+      return summary(joinParts([a.layer, a.app_proto]), 100);
+    }
+    case 'fileinfo': {
+      const f = asObject(d.fileinfo);
+      return summary(joinParts([str(asObject(d.http).hostname), str(f.state)]), 110);
+    }
+    case 'ike': {
+      const ike = asObject(d.ike);
+      const v2 = asObject(ike.ikev2);
+      return summary(joinParts([Array.isArray(v2.notify) ? v2.notify.join(', ') : v2.notify, ike.role]), 110);
+    }
+    case 'dhcp': {
+      const dhcp = asObject(d.dhcp);
+      return summary(joinParts([dhcp.hostname, dhcp.client_mac]), 110);
+    }
+    case 'smb': {
+      const smb = asObject(d.smb);
+      return summary(joinParts([smb.dialect, netPath(d)]), 110);
+    }
+    case 'inventory':
+      return summary(joinParts([d.machine, d.python ? 'python ' + str(d.python) : '']), 100);
+    default:
+      return '';
+  }
+}
+const HIDDEN_FIELDS = /^(__|_BOOT_ID|_MACHINE_ID|_SOURCE_|_TRANSPORT|_RUNTIME|payload|raw|tenant$)/;
+
+export function flattenEventData(ev, limit = 90) {
+  const out = [];
+  const walk = (node, prefix, depth) => {
+    if (out.length >= limit || node === null || node === undefined) return;
+    if (Array.isArray(node)) {
+      const scalar = node.filter((v) => typeof v !== 'object').slice(0, 6);
+      if (scalar.length) out.push([prefix, scalar.join(', ')]);
+      else if (node.length) out.push([prefix, `${node.length} item(s)`]);
+      return;
+    }
+    if (typeof node === 'object') {
+      if (depth >= 3) {
+        try { out.push([prefix, clip(JSON.stringify(node), 260)]); } catch (_) { /* ignore */ }
+        return;
+      }
+      Object.keys(node).sort().forEach((key) => {
+        if (HIDDEN_FIELDS.test(key)) return;
+        if (out.length >= limit) return;
+        walk(node[key], prefix ? `${prefix}.${key}` : key, depth + 1);
+      });
+      return;
+    }
+    if (node === '') return;
+    out.push([prefix, clip(node, 320)]);
+  };
+  walk(asObject(ev && ev.data), '', 0);
+  return out;
+}

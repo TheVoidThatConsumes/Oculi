@@ -1,29 +1,8 @@
 // views/siem.js — renders from SERVER aggregations (/api/search), not client grouping
 import * as C from '../components.js';
+import { summarizeEvent } from '../lib/format.js';
 const B = (a) => (a && a.buckets) || [];
 const V = (a) => (a && a.value) || 0;
-
-function summ(e) {
-  const d = e.data || {};
-  switch (e.event_type) {
-    case 'alert': return (d.alert && d.alert.signature) || 'alert';
-    case 'dns': return (d.dns && (d.dns.query || d.dns.rrname)) || 'dns';
-    case 'http': return (d.http && (d.http.url || d.http.hostname)) || 'http';
-    case 'tls': return (d.tls && (d.tls.sni || d.tls.subject)) || 'tls';
-    case 'ssh': return 'ssh';
-    case 'flow': return d.src_ip ? `${d.src_ip} → ${d.dest_ip ?? ''}` : 'flow';
-    case 'syslog': return d.message || 'syslog';
-    case 'journald': return d.MESSAGE || d.message || 'journald';
-    case 'auditd': return d.message || 'auditd';
-    case 'nft': return d.message || 'nft';
-    case 'fim': return `${d.change || ''} ${d.path || ''}`.trim();
-    case 'sca': return `${d.path || ''} ${d.issue || ''}`.trim();
-    case 'inventory': return `${d.system || ''} ${d.machine || ''}`.trim();
-    case 'health': return d.status || 'health';
-    case 'malware': return d.path || 'malware';
-    default: return e.event_type;
-  }
-}
 
 function edgeSection(state) {
   const edge = state.wyrm || {};
@@ -43,8 +22,21 @@ function edgeSection(state) {
     return hit ? hit.count : 0;
   };
   const health = sources.find((s) => s.source === 'wyrm-health');
-  const active = sources.filter((s) => !s.stale).length;
-  const stale = sources.filter((s) => s.stale).length;
+  // Source labels from old test/soak runs are historical. A source that has
+  // not produced anything for a day is not a sensor that just missed a
+  // heartbeat; keep it out of the live count and label it honestly.
+  const isHistorical = (s) => {
+    if (s.inactive) return true;
+    const ts = s.last ? new Date(s.last).getTime() : 0;
+    return !ts || (Date.now() - ts > 2 * 3600 * 1000);
+  };
+  const activeSources = sources.filter((s) => !s.stale && !isHistorical(s));
+  const staleSources = sources.filter((s) => s.stale && !isHistorical(s));
+  const inactiveSources = sources.filter((s) => isHistorical(s));
+  const active = activeSources.length;
+  const stale = staleSources.length;
+  const inactive = inactiveSources.length;
+  const healthHistorical = health ? isHistorical(health) : true;
   const alerts = res.total || 0;
   const severities = B_('severity');
   const signatures = B_('signatures');
@@ -72,7 +64,7 @@ function edgeSection(state) {
     ['VPN', sourceCount('wyrm-vpn'), 'VPN lifecycle/auth'],
     ['Honeypot', sourceCount('wyrm-honeypot'), 'interaction alerts'],
     ['RF / jamming', sourceCount('wyrm-rf'), 'RF observations'],
-    ['Sensors', `${active}/${sources.length}`, stale ? `${stale} stale` : 'all live'],
+    ['Sensors', `${active}`, stale ? `${stale} stale` : (inactive ? `${inactive} historical` : 'all live')],
   ];
   const sigRows = signatures.length ? signatures.map((s) => {
     const sid = sigIds[s.key] != null ? sigIds[s.key] : '—';
@@ -85,13 +77,18 @@ function edgeSection(state) {
       <td class="dim">${C.esc(categoryCount(a.category || ''))}</td>
       <td class="num">${s.count}</td></tr>`;
   }).join('') : '<tr><td colspan="5" class="empty">no edge signatures in this window</td></tr>';
-  const healthRows = sources.length ? sources.map((s) => `<tr>
-    <td><span class="sysdot" style="background:${s.stale ? 'var(--crit)' : 'var(--low)'}"></span>${C.esc(s.source)}${s.sensor_id ? ' · ' + C.esc(s.sensor_id) : ''}</td>
-    <td class="dim">${C.esc(s.host || '')}</td>
-    <td class="dim">${C.esc(s.last ? new Date(s.last).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '—')}</td>
-    <td class="dim num">${s.count || 0}</td>
-    <td>${s.stale ? '<span class="badge s-CRITICAL">stale</span>' : '<span class="badge s-LOW">live</span>'}</td>
-  </tr>`).join('') : '<tr><td colspan="5" class="empty">no Wyrmwood health telemetry</td></tr>';
+  const healthRows = sources.length ? sources.map((s) => {
+    const historical = isHistorical(s);
+    const state = historical ? 'historical' : (s.stale ? 'stale' : 'live');
+    const stateCls = historical ? 's-INFO' : (s.stale ? 's-CRITICAL' : 's-LOW');
+    return `<tr>
+      <td><span class="sysdot ${historical ? 'inactive' : state}"></span>${C.esc(s.source)}${s.sensor_id ? ' · ' + C.esc(s.sensor_id) : ''}</td>
+      <td class="dim">${C.esc(s.host || '')}</td>
+      <td class="dim">${C.esc(s.last ? new Date(s.last).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '—')}</td>
+      <td class="dim num">${s.count || 0}</td>
+      <td><span class="badge ${stateCls}">${state}</span></td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="5" class="empty">no Wyrmwood health telemetry</td></tr>';
   const latest = hits.slice(0, 12).map((ev) => {
     const d = ev.data || {};
     const a = d.alert || {};
@@ -131,8 +128,9 @@ function edgeSection(state) {
     <div class="edgehead">
       <div><div class="eyebrow">Wireless &amp; edge</div>
         <div class="edgesub">Wyrmwood wireless, RF, VPN and honeypot telemetry with sensor and capture health.</div></div>
-      <div class="edgestate ${health && health.stale ? 'bad' : ''}">
-        <span class="sysdot"></span>${health ? (health.stale ? 'sensor stale' : 'sensor live') : 'no heartbeat'}
+      <div class="edgestate ${health && (health.stale || healthHistorical) ? 'bad' : ''}">
+        <span class="sysdot"></span>${health ? (healthHistorical ? 'no live heartbeat' : health.stale ? 'sensor stale' : 'sensor live') : 'no heartbeat'}
+        ${inactive ? `<span class="edgestate-note">${inactive} historical</span>` : ''}
       </div>
     </div>
     <div class="edgegrid edgegrid-6">
@@ -191,6 +189,10 @@ function pivotBars(items, field) {
 }
 
 export function renderSiem(state, res, geo) {
+  if (!res) {
+    return C.pagehead('Security operations', 'Security overview', 'Live event volume, alert pressure, source geography, and the newest telemetry across the monitored estate.')
+      + (state.error ? C.callout('bad', 'Overview could not be loaded', C.esc(state.error)) : C.loading('Loading the security overview…'));
+  }
   const agg = (res && res.aggregations) || {};
   const total = (res && res.total) || 0;
   const hits = (res && res.hits) || [];
@@ -210,7 +212,8 @@ export function renderSiem(state, res, geo) {
   const sorted = (k) => sortKey === k ? ' class="sorted"' : '';
   const rows = hits.map((ev, i) => {
     const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
-    return `<tr data-idx="${i}"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti">${C.esc(summ(ev))}</td></tr>`;
+    const sm = summarizeEvent(ev);
+    return `<tr data-idx="${i}" tabindex="0" title="Open event details"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
   }).join('') || `<tr><td colspan="5" class="empty">no events</td></tr>`;
 
   const pills = types.map((t) => `<span class="pill${state.eventType === t.key ? ' on' : ''}" data-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
@@ -218,27 +221,28 @@ export function renderSiem(state, res, geo) {
   const eventSpark = hist.map((b) => b.count || 0);
   const alertSpark = hist.map((b) => (b.series && b.series.alert) || 0);
   return `
-    ${C.pagehead('Security operations', 'Security overview', 'Live event volume, alert pressure, source geography, and the newest telemetry across the monitored estate.')}
+    ${C.pagehead('Security operations', 'Security overview', 'Live volume, alert pressure, source geography, and the newest telemetry.', '<a class="btn" href="#/events">Open event explorer</a><a class="btn" href="#/alerts">Review alerts</a>')}
     <div class="kpis">
-      ${C.stat('Events', total, { accent: true, spark: eventSpark, sparkColor: 'var(--primary)' })}
-      ${C.stat('Alerts', alerts, { cls: 'crit', spark: alertSpark, sparkColor: 'var(--crit)' })}
-      ${C.stat('Sources', srcCount, { sub: 'unique IPs' })}
-      ${C.stat('Hosts', hostCount, { sub: 'reporting' })}
+      ${C.stat('Events', total, { accent: true, href: '#/events', spark: eventSpark, sparkColor: 'var(--primary)' })}
+      ${C.stat('Alerts', alerts, { cls: 'crit', href: '#/alerts', spark: alertSpark, sparkColor: 'var(--crit)' })}
+      ${C.stat('Sources', srcCount, { href: '#/network', sub: 'unique IPs' })}
+      ${C.stat('Hosts', hostCount, { href: '#/network', sub: 'reporting' })}
     </div>
     ${edgeSection(state)}
     <div class="grid">
-      ${C.panel('Events over time', C.histStacked(hist))}
-      ${C.panel('Event types', C.donut(types))}
-      ${C.panel('Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, state.groupField || 'data.src_ip') + '<div class="mnote">Click a row to hunt that value.</div>')}
+      ${C.panel('Events over time', C.histStacked(hist), '', '<a href="#/events">View events</a>')}
+      ${C.panel('Event types', C.donut(types), '', '<a href="#/events">Filter events</a>')}
+      ${C.panel('Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, state.groupField || 'data.src_ip') + '<div class="mnote">Each bar has an explicit hunt action. Opening an event never leaves the list.</div>', '', '<a href="#/hunting">Hunt a field</a>')}
     </div>
     ${hasGeo ? C.panel('Attack origins — world map', C.worldMap(geo, cmap, cmapDst), 'style="margin-bottom:12px"') : ''}
     <div class="panel" style="padding:0">
+      <div class="panel-head"><h3>Latest events</h3><div class="panel-action"><a href="#/events">Open event explorer</a></div></div>
       <div class="pills">${pills}</div>
       <table><thead><tr>
         <th data-k="ts"${sorted('ts')}>Time<span class="ar">${arrow('ts')}</span></th>
         <th data-k="event_type"${sorted('event_type')}>Type<span class="ar">${arrow('event_type')}</span></th>
-        <th data-k="source"${sorted('source')}>Source<span class="ar">${arrow('source')}</span></th>
-        <th data-k="host"${sorted('host')}>Host<span class="ar">${arrow('host')}</span></th><th>Summary</th>
+        <th data-k="source"${sorted('source')}>Collector<span class="ar">${arrow('source')}</span></th>
+        <th data-k="host"${sorted('host')}>Host<span class="ar">${arrow('host')}</span></th><th>Description</th>
       </tr></thead><tbody>${rows}</tbody></table>
       <div class="count"><span class="pager"><button class="pg" data-pg="-1" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${s}–${e} of ${total}` : '0'} <button class="pg" data-pg="1" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
     </div>`;

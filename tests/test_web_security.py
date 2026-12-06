@@ -107,7 +107,7 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
     # New settings/protection dialogs use C.dialog/C.field with escaped
     # values. Keep this inventory narrow and reviewed.
     assert counts == {
-        "main.js": 6,
+        "main.js": 8,
         "views/protection.js": 6,
         "views/settings.js": 4,
     }

@@ -17,12 +17,44 @@ import { renderReports } from './views/reports.js';
 import { renderScOverview } from './views/sc_overview.js';
 import { renderNetwork } from './views/network.js';
 import { renderDependencies } from './views/dependencies.js';
+import * as C from './components.js';
+import { summarizeEvent, flattenEventData } from './lib/format.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let mapView = { s: 1, cx: 380, cy: 180 }, reloadTimer = null, alertTimer = null, currentUser = null;
 
 const s = () => store.state;
+
+function applyMode(mode) {
+  const next = mode === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.mode = next;
+  try { localStorage.setItem('ocelli-mode', next); } catch (_) { /* private mode */ }
+  const btn = document.getElementById('themeToggle');
+  if (btn) {
+    btn.setAttribute('aria-label', next === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+    btn.setAttribute('title', next === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+    btn.dataset.mode = next;
+  }
+}
+applyMode(document.documentElement.dataset.mode || 'light');
+
+function currentSearch() {
+  const st = s();
+  if (st.view === 'events') return (st.events && st.events.q) || '';
+  if (st.view === 'alerts') return (st.alerts && st.alerts.q) || '';
+  if (st.view === 'hunting') return (st.hunt && st.hunt.q) || '';
+  return st.q || '';
+}
+
+function currentType() {
+  const st = s();
+  if (st.view === 'events') return (st.events && st.events.eventType) || '';
+  if (st.view === 'alerts') return 'alert';
+  if (st.view === 'hunting') return (st.hunt && st.hunt.eventType) || '';
+  return st.eventType || '';
+}
+
 const secFilter = (sec) => sec === 'alerts' ? ['alert'] : (sec === 'network' ? ['flow', 'dns', 'http', 'tls', 'ssh'] : null);
 const sinceISO = (range) => { const m = { '1h': 3600, '24h': 86400, '7d': 604800, '30d': 2592000 }[range]; return m ? new Date(Date.now() - m * 1000).toISOString() : null; };
 const intervalFor = (range) => ({ '1h': 60, '24h': 900, '7d': 10800, '30d': 43200 }[range] || 3600);
@@ -51,11 +83,23 @@ function query() {
 }
 
 async function load() {
-  if (s().view === 'cases') { try { store.set({ cases: await api.cases(s().caseWindow) }); } catch (e) { store.set({ error: e.message }); } return; }
+  document.body.dataset.busy = 'true';
+  try { await loadRoute(); }
+  finally { document.body.dataset.busy = 'false'; }
+}
+
+async function loadRoute() {
+  if (s().view === 'cases') {
+    store.set({ cases: undefined, casesError: null });
+    try { store.set({ cases: await api.cases(s().caseWindow) }); }
+    catch (e) { store.set({ cases: undefined, casesError: e.message || 'Cases could not be loaded' }); }
+    return;
+  }
   if (s().view === 'hunting') { await loadHunting(); return; }
   if (s().view === 'mitre') {
+    store.set({ mitre: undefined, mitreError: null });
     try { store.set({ mitre: await api.mitre(), error: null }); }
-    catch (e) { store.set({ error: e.message }); }
+    catch (e) { store.set({ mitre: undefined, mitreError: e.message || 'ATT&CK view could not be loaded' }); }
     return;
   }
   if (s().view === 'status') {
@@ -120,8 +164,9 @@ async function loadWyrmwood() {
 }
 
 async function loadReports() {
-  try { store.set({ reports: await api.reports() }); }
-  catch (e) { store.set({ error: e.message }); }
+  store.set({ reports: undefined, reportsError: null });
+  try { store.set({ reports: await api.reports(), reportsError: null }); }
+  catch (e) { store.set({ reports: undefined, reportsError: e.message || 'Reports could not be loaded' }); }
 }
 
 async function loadReportById(id) {
@@ -146,15 +191,18 @@ async function loadEvents() {
   };
   if (e.q) q.q = e.q;
   if (e.eventType) q.event_type = e.eventType;
+  if (e.host) q.host = e.host;
+  if (e.source) q.source = e.source;
   const since = sinceISO(s().range); if (since) q.since = since;
-  try { store.set({ events: { ...s().events, data: await api.search(q) } }); }
-  catch (err) { store.set({ error: err.message }); }
+  try { store.set({ events: { ...s().events, data: await api.search(q), error: null } }); }
+  catch (err) { store.set({ events: { ...s().events, data: undefined, error: err.message } }); }
 }
 
 async function loadAlerts(live = false) {
   const a = s().alerts || {};
+  const pageSize = a.pageSize || 25;
   const q = {
-    size: a.pageSize || 10, offset: (a.page || 0) * (a.pageSize || 10),
+    size: pageSize, offset: (a.page || 0) * pageSize,
     event_type: 'alert', sort: 'ts', order: 'desc',
   };
   if (a.q) q.q = a.q;
@@ -163,6 +211,7 @@ async function loadAlerts(live = false) {
   try {
     const prevTop = a.data && a.data.hits && a.data.hits[0] ? a.data.hits[0].timestamp : null;
     const [summary, data] = await Promise.all([api.alertsSummary(), api.search(q)]);
+    if (!summary) throw new Error('Alert summary is unavailable');
     const top = data && data.hits && data.hits[0] ? data.hits[0].timestamp : null;
     const fresh = !!live && !!top && (!prevTop || String(top) > String(prevTop));
     store.set({ alerts: { ...s().alerts, summary, data, error: null, fresh } });
@@ -170,6 +219,7 @@ async function loadAlerts(live = false) {
 }
 
 async function loadNetwork() {
+  store.set({ network: { data: undefined, error: null } });
   const q = {
     size: 1, offset: 0,
     event_types: ['flow', 'dns', 'http', 'tls', 'ssh'],
@@ -188,13 +238,15 @@ async function loadNetwork() {
       { name: 'over_time', type: 'date_histogram', interval: intervalFor(s().range), split: 'event_type' },
     ],
   };
+  if (s().q) q.q = s().q;
   const since = sinceISO(s().range); if (since) q.since = since;
-  try { store.set({ network: { data: await api.search(q) } }); }
-  catch (e) { store.set({ network: { error: e.message } }); }
+  try { store.set({ network: { data: await api.search(q), error: null } }); }
+  catch (e) { store.set({ network: { data: undefined, error: e.message } }); }
 }
 
 async function loadHunting() {
   const h = s().hunt || {};
+  store.set({ hunt: { ...h, data: undefined, error: null } });
   try {
     if (!h.fields || !h.fields.length) {
       h.fields = (await api.fields()).map((f) => f.name).filter((n) => !/^data\.__?/.test(n));
@@ -288,6 +340,7 @@ function applyHash() {
     patch.events = {
       ...(s().events || {}),
       q: params.get('q') || '', eventType: params.get('type') || '',
+      host: params.get('host') || '', source: params.get('source') || '',
       page: parseInt(params.get('page') || '0', 10) || 0,
     };
   }
@@ -323,7 +376,14 @@ function applyHash() {
 }
 function syncControls() {
   const q = $('#search');
-  if (q && q.value !== (s().q || '')) q.value = s().q || '';
+  const value = currentSearch();
+  if (q && q.value !== value) q.value = value;
+  if (q) {
+    q.placeholder = s().view === 'events' ? 'Search event payloads…'
+      : s().view === 'alerts' ? 'Search alerts…'
+        : s().view === 'network' ? 'Search network telemetry…'
+          : 'Search events, hosts, IPs…';
+  }
   const r = $('#range');
   if (r && r.value !== (s().range || 'all')) r.value = s().range || 'all';
 }
@@ -341,6 +401,8 @@ function syncHash() {
   } else if (s().view === 'events') {
     if (s().events && s().events.q) p.set('q', s().events.q);
     if (s().events && s().events.eventType) p.set('type', s().events.eventType);
+    if (s().events && s().events.host) p.set('host', s().events.host);
+    if (s().events && s().events.source) p.set('source', s().events.source);
     if (s().events && s().events.page) p.set('page', String(s().events.page));
   } else if (!['sc', 'dependencies', 'reports', 'sc-overview', 'settings', 'setup', 'headless'].includes(s().view)) {
     if (s().q) p.set('q', s().q);
@@ -372,7 +434,13 @@ function render() {
   if (logoMark) logoMark.classList.toggle('web', scMode);
   const logoName = document.getElementById('logoName');
   if (logoName) logoName.textContent = scMode ? 'GOSSAMER' : 'OCELLI';
+  const logoTab = document.getElementById('logoTab');
+  if (logoTab) logoTab.textContent = scMode ? 'SUPPLY CHAIN' : 'LOCAL SIEM';
   document.title = scMode ? 'GOSSAMER' : 'OCELLI';
+  document.body.dataset.product = scMode ? 'sc' : 'siem';
+  document.body.dataset.view = s().view || 'overview';
+  const toolbar = document.getElementById('toolbar');
+  if (toolbar) toolbar.hidden = !['siem', 'overview', 'alerts', 'events', 'network'].includes(s().view);
   const siemNav = document.getElementById('nav-siem');
   const scNav = document.getElementById('nav-sc');
   if (siemNav) siemNav.hidden = scMode;
@@ -475,21 +543,165 @@ function scheduleAlertReload() {
 
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
+function dialogBase(id, opts) {
+  const root = document.getElementById('dialogRoot');
+  if (!root) return null;
+  const existing = document.getElementById(id);
+  if (existing) existing.remove();
+  root.insertAdjacentHTML('beforeend', C.dialog({
+    id,
+    title: opts.title,
+    eyebrow: opts.eyebrow || '',
+    body: opts.body,
+    actions: opts.actions,
+  }));
+  return document.getElementById(id);
+}
+
+function openNameDialog({ title, label, value = '', submit = 'Save' }) {
+  return new Promise((resolve) => {
+    const id = 'ocelliNameDialog';
+    const d = dialogBase(id, {
+      title,
+      eyebrow: 'Save',
+      body: `<label class="field"><span class="field-label">${esc(label)}</span><input id="ocelliNameInput" class="search" value="${esc(value)}" autocomplete="off"></label>`,
+      actions: `<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn pri" id="ocelliNameSubmit">${esc(submit)}</button>`,
+    });
+    if (!d) { resolve(null); return; }
+    C.openDialog(id);
+    const input = d.querySelector('#ocelliNameInput');
+    const done = (result) => { C.closeDialog(id); resolve(result); };
+    const submitFn = () => {
+      const name = (input && input.value || '').trim();
+      if (!name) { if (input) input.focus(); return; }
+      done(name);
+    };
+    const btn = d.querySelector('#ocelliNameSubmit');
+    if (btn) btn.addEventListener('click', submitFn);
+    if (input) input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); submitFn(); }
+    });
+    d.addEventListener('close', () => resolve(null), { once: true });
+  });
+}
+
+function confirmDialog({ title, body, confirmLabel = 'Confirm', danger = false, eyebrow = 'Confirm' }) {
+  return new Promise((resolve) => {
+    const id = 'ocelliConfirmDialog';
+    const d = dialogBase(id, {
+      title,
+      eyebrow,
+      body,
+      actions: `<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn ${danger ? 'danger' : 'pri'}" id="ocelliConfirmSubmit">${esc(confirmLabel)}</button>`,
+    });
+    if (!d) { resolve(false); return; }
+    C.openDialog(id);
+    let answer = false;
+    const btn = d.querySelector('#ocelliConfirmSubmit');
+    if (btn) btn.addEventListener('click', () => {
+      answer = true;
+      C.closeDialog(id);
+      resolve(true);
+    });
+    d.addEventListener('close', () => resolve(answer), { once: true });
+  });
+}
+
+function detailRows(ev) {
+  const d = ev.data || {};
+  const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }) : '—';
+  const rows = [
+    ['Timestamp', ts],
+    ['Event type', ev.event_type || '—'],
+    ['Source', ev.source || '—'],
+    ['Host', ev.host || '—'],
+    ['Sensor', ev.sensor_id || '—'],
+  ];
+  const add = (label, value) => {
+    if (value !== undefined && value !== null && value !== '') rows.push([label, String(value)]);
+  };
+  add('Source IP', d.src_ip);
+  add('Source port', d.src_port);
+  add('Destination IP', d.dest_ip);
+  add('Destination port', d.dest_port);
+  add('Protocol', d.proto || d.app_proto);
+  if (d.alert) {
+    add('Signature', d.alert.signature);
+    add('Severity', d.alert.severity_label || d.alert.severity);
+    add('Signature ID', d.alert.signature_id);
+    add('Category', d.alert.category);
+  }
+  if (d.dns) { add('DNS query', d.dns.query || (d.dns.queries && d.dns.queries[0] && d.dns.queries[0].rrname)); add('DNS response', d.dns.rcode); }
+  if (d.http) { add('HTTP method', d.http.method || d.http.http_method); add('HTTP host', d.http.hostname); add('HTTP status', d.http.status); }
+  if (d.tls) { add('TLS SNI', d.tls.sni); add('TLS version', d.tls.version); add('JA3', d.tls.ja3 && d.tls.ja3.hash); }
+  if (d.auditd || d.comm) { add('Command', d.comm); add('Executable', d.exe); add('Audit key', d.key); add('Syscall', d.syscall); }
+  if (d.health) { add('Sensor status', d.status); add('Capture state', d.health.capture && d.health.capture.state); }
+  return rows;
+}
+
+function openEvent(ev) {
+  const f = document.getElementById('flyout');
+  if (!f) return;
+  const summary = summarizeEvent(ev);
+  document.getElementById('flyKicker').textContent = `${(ev.event_type || 'Event')} event`;
+  document.getElementById('flyTitle').textContent = summary || 'Event';
+  const rows = detailRows(ev);
+  const fields = flattenEventData(ev, 70);
+  const type = ev.event_type || '';
+  const d = ev.data || {};
+  const huntType = ['flow', 'dns', 'http', 'tls', 'ssh'].includes(type) ? type : type;
+  const actions = [];
+  if (ev.host) actions.push(`<a class="btn" href="#/events?host=${encodeURIComponent(ev.host)}" data-close-modal>Filter events by host</a>`);
+  if (d.src_ip) actions.push(`<a class="btn" href="#/hunting?type=${encodeURIComponent(huntType)}&q=${encodeURIComponent(d.src_ip)}" data-close-modal>Hunt source IP</a>`);
+  if (d.dest_ip) actions.push(`<a class="btn" href="#/hunting?type=${encodeURIComponent(huntType)}&q=${encodeURIComponent(d.dest_ip)}" data-close-modal>Hunt destination IP</a>`);
+  actions.push('<button class="btn" type="button" data-copy-json>Copy JSON</button>');
+  const body = document.getElementById('flyBody');
+  body.innerHTML = `<div class="detail-meta">${esc(rows[0][1])} · ${esc(ev.source || 'unknown collector')} · ${esc(ev.host || 'unknown host')}</div>
+    <div class="detail-actions">${actions.join('')}</div>
+    <div class="detail-grid">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+    <details class="detail-raw"><summary>All normalized fields and raw JSON</summary>
+      <div class="detail-fields">${fields.map(([k, v]) => `<div><span class="mono">${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+      <pre>${esc(JSON.stringify(ev, null, 2))}</pre>
+    </details>`;
+  const copy = body.querySelector('[data-copy-json]');
+  if (copy) copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(ev, null, 2));
+      C.toast('Event JSON copied to clipboard.', 'ok');
+    } catch (_) {
+      C.toast('Clipboard access was denied.', 'warn');
+    }
+  });
+  body.querySelectorAll('[data-close-modal]').forEach((a) => {
+    a.addEventListener('click', () => { f.hidden = true; });
+  });
+  f.hidden = false;
+}
+
 function openAlert(ev) {
   const f = document.getElementById('flyout');
   const d = ev.data || {}; const al = d.alert || {};
+  document.getElementById('flyKicker').textContent = 'Alert triage';
   document.getElementById('flyTitle').textContent = (al.severity_label || 'alert') + ' · ' + (al.signature || 'alert');
   const body = document.getElementById('flyBody');
   const opt = (v) => `<option value="${v}"${(ev.ack_status || 'open') === v ? ' selected' : ''}>${v}</option>`;
-  body.innerHTML = `<div class="caseform">
-    <div class="cfrow">
-      <label>Status<select id="alertStatus" class="sel">${opt('open')}${opt('ack')}${opt('closed')}</select></label>
-      <label>Assignee<input id="alertAssignee" class="search" value="${esc(ev.ack_assignee || '')}" placeholder="analyst"></label>
+  const when = ev.timestamp ? new Date(ev.timestamp).toLocaleString() : '—';
+  const path = [d.src_ip, d.dest_ip].filter(Boolean).join(' → ');
+  const actions = [];
+  if (ev.host) actions.push(`<a class="btn" href="#/events?host=${encodeURIComponent(ev.host)}" data-close-modal>Filter host events</a>`);
+  if (al.signature) actions.push(`<a class="btn" href="#/hunting?type=alert&q=${encodeURIComponent(al.signature)}" data-close-modal>Hunt signature</a>`);
+  body.innerHTML = `<div class="detail-meta">${C.severityBadge(al.severity_label || 'INFO')} ${esc(when)} · ${esc(ev.host || 'unknown host')}${path ? ' · ' + esc(path) : ''}</div>
+    <div class="detail-actions">${actions.join('')}</div>
+    <div class="caseform triage">
+      <div class="cfrow">
+        <label>Status<select id="alertStatus" class="sel">${opt('open')}${opt('ack')}${opt('closed')}</select></label>
+        <label>Assignee<input id="alertAssignee" class="search" value="${esc(ev.ack_assignee || '')}" placeholder="analyst"></label>
+      </div>
+      <label class="cfnote">Note<textarea id="alertNote" class="search" rows="3" placeholder="Investigation note">${esc(ev.ack_note || '')}</textarea></label>
+      <div class="cfactions"><button class="btn pri" id="alertSave" type="button">Save triage</button><span id="alertMsg" class="loginerr"></span></div>
     </div>
-    <label class="cfnote">Note<textarea id="alertNote" class="search" rows="3">${esc(ev.ack_note || '')}</textarea></label>
-    <div class="cfactions"><button class="btn pri" id="alertSave">Save</button><span id="alertMsg" class="loginerr"></span></div>
-    <div class="cftl">${esc(JSON.stringify(ev, null, 2))}</div>
-  </div>`;
+    <details class="detail-raw"><summary>Raw alert JSON</summary><pre>${esc(JSON.stringify(ev, null, 2))}</pre></details>`;
+  body.querySelectorAll('[data-close-modal]').forEach((a) => a.addEventListener('click', () => { f.hidden = true; }));
   f.hidden = false;
   document.getElementById('alertSave').addEventListener('click', async () => {
     const payload = {
@@ -498,9 +710,63 @@ function openAlert(ev) {
       note: document.getElementById('alertNote').value,
     };
     const r = await api.updateAlert(ev._eid, payload);
-    if (r) { ev.ack_status = r.status; ev.ack_assignee = r.assignee; ev.ack_note = r.note; f.hidden = true; loadAlerts(); }
-    else { const m = document.getElementById('alertMsg'); if (m) m.textContent = 'Not permitted or failed'; }
+    if (r) {
+      ev.ack_status = r.status; ev.ack_assignee = r.assignee; ev.ack_note = r.note;
+      f.hidden = true;
+      C.toast('Alert triage saved.', 'ok');
+      loadAlerts();
+    } else {
+      const m = document.getElementById('alertMsg');
+      if (m) m.textContent = 'Not permitted or failed';
+    }
   });
+}
+
+function openFinding(f, report) {
+  const modal = document.getElementById('flyout');
+  if (!modal || !f) return;
+  document.getElementById('flyKicker').textContent = 'Finding detail';
+  document.getElementById('flyTitle').textContent = f.title || 'Finding';
+  const toolKey = String(f.id || '').split('-')[0] || '';
+  const tool = ({ TW: 'tokenwatch', PW: 'pipewatch', VS: 'vsac',
+    ML: 'molt', OC: 'ocelli' })[toolKey] || toolKey || 'report';
+  const location = String(f.location || '');
+  const rows = [
+    ['Finding ID', f.id || '—'],
+    ['Tool', tool],
+    ['Category', f.category || '—'],
+    ['Location', location || '—'],
+    ['Package', f.package || f.dependency || '—'],
+    ['Version', f.version || '—'],
+    ['License', f.license || '—'],
+    ['PURL', f.purl || '—'],
+    ['Scored', f.non_scored === true ? 'no — coverage gap' : 'yes'],
+    ['Report', report ? (report.repo || report.name || 'loaded report') : '—'],
+  ];
+  const actions = [];
+  if (/^https?:\/\//i.test(location)) {
+    actions.push(`<a class="btn" href="${esc(location)}" target="_blank" rel="noreferrer noopener">Open location</a>`);
+  }
+  actions.push('<button class="btn" type="button" data-copy-finding>Copy JSON</button>');
+  const description = f.description || f.details || f.message || '';
+  const remediation = f.remediation || f.fix || '';
+  const body = document.getElementById('flyBody');
+  body.innerHTML = `<div class="detail-meta">${C.severityBadge(f.severity || 'INFO')} ${esc(f.id || '')} · ${esc(report ? (report.repo || report.name || '') : '')}</div>
+    <div class="detail-actions">${actions.join('')}</div>
+    <div class="detail-grid">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+    ${description ? `<div class="detail-section"><h4>Description</h4><p>${esc(description)}</p></div>` : ''}
+    ${remediation ? `<div class="detail-section"><h4>Remediation</h4><p>${esc(remediation)}</p></div>` : ''}
+    <details class="detail-raw"><summary>Raw finding JSON</summary><pre>${esc(JSON.stringify(f, null, 2))}</pre></details>`;
+  const copy = body.querySelector('[data-copy-finding]');
+  if (copy) copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(f, null, 2));
+      C.toast('Finding JSON copied to clipboard.', 'ok');
+    } catch (_) {
+      C.toast('Clipboard access was denied.', 'warn');
+    }
+  });
+  modal.hidden = false;
 }
 
 async function openCaseById(id) {
@@ -511,6 +777,7 @@ async function openCaseById(id) {
 
 function openCase(g) {
   const f = document.getElementById('flyout');
+  document.getElementById('flyKicker').textContent = 'Case investigation';
   document.getElementById('flyTitle').textContent = g.title + ' · ' + g.host + ' (' + g.count + ')';
   const body = document.getElementById('flyBody');
   const members = (g.members || []).map((m) => `${m.timestamp || ''}  ${m.signature}  ${m.src} -> ${m.dst} ${m.proto || ''}${m.rule ? '  [' + m.rule + ']' : ''}`).join('\n') || 'no members';
@@ -850,10 +1117,16 @@ function onClick(e) {
   if (reportSave) {
     (async () => {
       const rep = s().report; if (!rep) return;
-      const name = (rep.repo || 'report') + ' · ' + new Date().toLocaleString();
+      const name = await openNameDialog({
+        title: 'Save report to server',
+        label: 'Report name',
+        value: (rep.repo || 'report') + ' · ' + new Date().toLocaleString(),
+        submit: 'Save report',
+      });
+      if (!name) return;
       const r = await api.saveReport(name, rep);
-      if (r) { store.set({ reportId: r.id }); await loadReports(); }
-      else alert('Save failed');
+      if (r) { store.set({ reportId: r.id }); await loadReports(); C.toast('Report saved to the server.', 'ok'); }
+      else C.toast('The report could not be saved.', 'bad');
     })();
     return;
   }
@@ -861,7 +1134,17 @@ function onClick(e) {
   if (reportLoad) { loadReportById(parseInt(reportLoad.dataset.reportLoad, 10)); return; }
   const reportDel = e.target.closest('[data-report-del]');
   if (reportDel) {
-    (async () => { await api.deleteReport(reportDel.dataset.reportDel); await loadReports(); })();
+    (async () => {
+      const ok = await confirmDialog({
+        title: 'Delete report',
+        body: '<p>Delete this stored report? The source JSON and any immutable audit records are not affected.</p>',
+        confirmLabel: 'Delete report', danger: true,
+      });
+      if (!ok) return;
+      await api.deleteReport(reportDel.dataset.reportDel);
+      await loadReports();
+      C.toast('Report deleted.', 'ok');
+    })();
     return;
   }
   const reportClose = e.target.closest('[data-report-close]');
@@ -889,7 +1172,12 @@ function onClick(e) {
     a.q = q ? q.value.trim() : ''; a.page = 0; store.set({ alerts: { ...a } }); loadAlerts(); return;
   }
   const alertClear = e.target.closest('[data-alert-clear]');
-  if (alertClear) { store.set({ alerts: { ...(s().alerts || {}), q: '', severity: '', page: 0 } }); loadAlerts(); return; }
+  if (alertClear) {
+    store.set({ alerts: { ...(s().alerts || {}), q: '', severity: '', page: 0, data: undefined, summary: undefined, error: null } });
+    syncControls();
+    loadAlerts();
+    return;
+  }
   const alertPg = e.target.closest('[data-alert-pg]');
   if (alertPg) {
     const a = s().alerts || {}; a.page = Math.max(0, (a.page || 0) + parseInt(alertPg.dataset.alertPg, 10));
@@ -909,34 +1197,46 @@ function onClick(e) {
     ev.q = q ? q.value.trim() : ''; ev.page = 0; store.set({ events: { ...ev } }); loadEvents(); return;
   }
   const eventClear = e.target.closest('[data-event-clear]');
-  if (eventClear) { store.set({ events: { ...(s().events || {}), q: '', eventType: '', page: 0 } }); loadEvents(); return; }
+  if (eventClear) {
+    store.set({ events: { ...(s().events || {}), q: '', eventType: '', host: '', source: '', page: 0, data: undefined, error: null } });
+    syncControls();
+    loadEvents();
+    return;
+  }
   const eventPg = e.target.closest('[data-event-pg]');
   if (eventPg) {
     const ev = s().events || {}; ev.page = Math.max(0, (ev.page || 0) + parseInt(eventPg.dataset.eventPg, 10));
     store.set({ events: { ...ev } }); loadEvents(); return;
   }
+  const frow = e.target.closest('#app tbody tr[data-finding-id]');
+  if (frow) {
+    const id = frow.dataset.findingId;
+    const finding = ((s().report && s().report.findings) || []).find((f) => String(f.id || '') === id);
+    if (finding) openFinding(finding, s().report);
+    return;
+  }
   const erow = e.target.closest('#app tbody tr[data-eidx]');
   if (erow) {
     const i = parseInt(erow.dataset.eidx, 10);
     const ev = s().events && s().events.data && s().events.data.hits && s().events.data.hits[i];
-    if (ev) {
-      const f = document.getElementById('flyout');
-      document.getElementById('flyTitle').textContent = (ev.event_type || '') + ' · ' + (ev.source || '');
-      document.getElementById('flyBody').textContent = JSON.stringify(ev, null, 2);
-      f.hidden = false;
-    }
+    if (ev) openEvent(ev);
     return;
   }
   const huntSave = e.target.closest('[data-hunt-save]');
   if (huntSave) {
     (async () => {
       const h = readHuntForm();
-      const name = prompt('Save hunt as:', (h.q || 'hunt') + (h.eventType ? ' · ' + h.eventType : ''));
+      const name = await openNameDialog({
+        title: 'Save hunt',
+        label: 'Hunt name',
+        value: (h.q || 'hunt') + (h.eventType ? ' · ' + h.eventType : ''),
+        submit: 'Save hunt',
+      });
       if (!name) return;
       const payload = { q: h.q || '', eventType: h.eventType || '', filters: h.filters || [], range: s().range, pageSize: h.pageSize || 25 };
       const r = await api.createObject('hunt', name, payload);
-      if (r) { h.saved = await api.listObjects('hunt'); store.set({ hunt: { ...h } }); }
-      else alert('Save failed');
+      if (r) { h.saved = await api.listObjects('hunt'); store.set({ hunt: { ...h } }); C.toast('Hunt saved.', 'ok'); }
+      else C.toast('The hunt could not be saved.', 'bad');
     })();
     return;
   }
@@ -954,8 +1254,11 @@ function onClick(e) {
   const huntDel = e.target.closest('[data-hunt-del]');
   if (huntDel) {
     (async () => {
+      const ok = await confirmDialog({ title: 'Delete saved hunt', body: '<p>Delete this saved query? Event data is unaffected.</p>', confirmLabel: 'Delete hunt', danger: true });
+      if (!ok) return;
       await api.deleteObject(huntDel.dataset.huntDel);
       const h = s().hunt || {}; h.saved = await api.listObjects('hunt'); store.set({ hunt: { ...h } });
+      C.toast('Hunt deleted.', 'ok');
     })();
     return;
   }
@@ -971,8 +1274,8 @@ function onClick(e) {
   if (crow) { const i = parseInt(crow.dataset.cidx, 10); const g = (s().cases || [])[i]; if (g) openCase(g); return; }
   const refresh = e.target.closest('[data-act="status-refresh"]'); if (refresh) { load(); return; }
   const mitreTech = e.target.closest('[data-mitre-sig]'); if (mitreTech) { location.hash = '#/hunting?type=alert&q=' + encodeURIComponent(mitreTech.dataset.mitreSig || ''); return; }
-  const row = e.target.closest('#app tbody tr[data-idx]'); if (row) { const i = parseInt(row.dataset.idx, 10); const ev = s().data && s().data.hits && s().data.hits[i]; if (ev) { const f = document.getElementById('flyout'); document.getElementById('flyTitle').textContent = (ev.event_type || '') + ' · ' + (ev.source || ''); document.getElementById('flyBody').textContent = JSON.stringify(ev, null, 2); f.hidden = false; } return; }
-  const hrow = e.target.closest('#app tbody tr[data-hidx]'); if (hrow) { const i = parseInt(hrow.dataset.hidx, 10); const ev = s().hunt && s().hunt.data && s().hunt.data.hits && s().hunt.data.hits[i]; if (ev) { const f = document.getElementById('flyout'); document.getElementById('flyTitle').textContent = (ev.event_type || '') + ' · ' + (ev.source || ''); document.getElementById('flyBody').textContent = JSON.stringify(ev, null, 2); f.hidden = false; } return; }
+  const row = e.target.closest('#app tbody tr[data-idx]'); if (row) { const i = parseInt(row.dataset.idx, 10); const ev = s().data && s().data.hits && s().data.hits[i]; if (ev) openEvent(ev); return; }
+  const hrow = e.target.closest('#app tbody tr[data-hidx]'); if (hrow) { const i = parseInt(hrow.dataset.hidx, 10); const ev = s().hunt && s().hunt.data && s().hunt.data.hits && s().hunt.data.hits[i]; if (ev) openEvent(ev); return; }
   const loadReport = e.target.closest('[data-act="load-report"]'); if (loadReport) { const f = document.getElementById('file'); if (f) f.click(); return; }
   const nav = e.target.closest('.nav[data-sec]'); if (nav) { router.go(nav.dataset.sec); return; }
   const tab = e.target.closest('.tab[data-view]'); if (tab) { router.go(tab.dataset.view === 'sc' ? 'sc-overview' : 'overview'); return; }
@@ -994,7 +1297,13 @@ function onFile(e) {
       if (Array.isArray(o) && o.length && o[0].findings) o.forEach((r) => findings.push(...(r.findings || [])));
       else if (Array.isArray(o)) findings = o;
       else findings = o.findings || [];
-      window.GossamerWeb.load({ findings, repo: (Array.isArray(o) ? 'merged' : o.repo), timestamp: (Array.isArray(o) ? null : o.timestamp) });
+      const base = (o && !Array.isArray(o) && typeof o === 'object') ? o : {};
+      window.GossamerWeb.load({
+        ...base,
+        findings,
+        repo: Array.isArray(o) ? 'merged' : (base.repo || 'uploaded report'),
+        timestamp: Array.isArray(o) ? null : (base.timestamp || new Date().toISOString()),
+      });
     }).catch((err) => alert('Bad report: ' + err.message));
 }
 
@@ -1007,8 +1316,39 @@ async function exportCsv() {
     // Export the whole current result set (capped), not just the visible page.
     let h = (s().data && s().data.hits) || [];
     try {
-      const q = Object.assign(query(), { size: 5000, offset: 0, aggs: [] });
-      h = (await api.search(q)).hits || h;
+      let q;
+      if (s().view === 'events') {
+        const e = s().events || {};
+        q = { size: 5000, offset: 0, sort: 'ts', order: 'desc' };
+        if (e.q) q.q = e.q;
+        if (e.eventType) q.event_type = e.eventType;
+        if (e.host) q.host = e.host;
+        if (e.source) q.source = e.source;
+        if (sinceISO(s().range)) q.since = sinceISO(s().range);
+        h = (await api.search(q)).hits || [];
+      } else if (s().view === 'alerts') {
+        const a = s().alerts || {};
+        q = { size: 5000, offset: 0, sort: 'ts', order: 'desc', event_type: 'alert' };
+        if (a.q) q.q = a.q;
+        if (a.severity) q.filters = [{ field: 'data.alert.severity_label', op: 'eq', value: a.severity }];
+        if (sinceISO(s().range)) q.since = sinceISO(s().range);
+        h = (await api.search(q)).hits || [];
+      } else if (s().view === 'hunting') {
+        const hunt = s().hunt || {};
+        q = { size: 5000, offset: 0, sort: 'ts', order: 'desc', filters: (hunt.filters || []).filter((f) => f.field && (f.op === 'exists' || String(f.value ?? '').trim() !== '')) };
+        if (hunt.q) q.q = hunt.q;
+        if (hunt.eventType) q.event_type = hunt.eventType;
+        if (sinceISO(s().range)) q.since = sinceISO(s().range);
+        h = (await api.search(q)).hits || [];
+      } else if (s().view === 'network') {
+        q = { size: 5000, offset: 0, sort: 'ts', order: 'desc', event_types: ['flow', 'dns', 'http', 'tls', 'ssh'] };
+        if (s().q) q.q = s().q;
+        if (sinceISO(s().range)) q.since = sinceISO(s().range);
+        h = (await api.search(q)).hits || [];
+      } else {
+        q = Object.assign(query(), { size: 5000, offset: 0, aggs: [] });
+        h = (await api.search(q)).hits || h;
+      }
     } catch (_) { /* fall back to the current page */ }
     rows = [['timestamp', 'event_type', 'source', 'host', 'data']].concat(
       h.map((e) => [e.timestamp || '', e.event_type, e.source || '', e.host || '', JSON.stringify(e.data || {})]),
@@ -1076,6 +1416,7 @@ async function boot() {
   const authCfg = hasSiem ? await api.authConfig() : null;
   const loginForm = document.getElementById('loginForm');
   if (loginForm && authCfg) {
+    const directOidc = !!(authCfg.oidc && authCfg.oidc.password_login);
     const providers = [
       ['oidc', '/auth/oidc/start'],
       ['saml', '/auth/saml/start'],
@@ -1084,18 +1425,25 @@ async function boot() {
     providers.forEach(([key, href]) => {
       const p = authCfg[key];
       if (!p || !p.enabled) return;
+      // Direct Grant keeps the operator on the Ocelli form. Only show the
+      // browser redirect when the server has not enabled password login.
+      if (key === 'oidc' && directOidc) return;
       const sso = document.createElement('a');
       sso.className = 'btn pri';
-      sso.style.cssText = 'display:block;text-align:center;margin:8px 0;text-decoration:none';
+      sso.style.cssText = 'display:block;text-align:center;text-decoration:none';
       sso.textContent = 'SIGN IN';
       sso.href = href + '?next=' + encodeURIComponent('/');
-      loginForm.insertBefore(sso, err);
+      const ssoBox = document.getElementById('loginSso');
+      if (ssoBox) ssoBox.appendChild(sso);
+      else loginForm.insertBefore(sso, err);
     });
   }
   const otpToggle = document.getElementById('otpToggle');
   const otpField = document.getElementById('otpField');
   const otpInput = document.getElementById('loginOtp');
-  if (loginForm && authCfg && authCfg.local === false) {
+  const directOidc = !!(authCfg && authCfg.oidc && authCfg.oidc.password_login);
+  const passwordAvailable = !!(authCfg && (authCfg.local !== false || directOidc));
+  if (loginForm && authCfg && !passwordAvailable) {
     ['loginUser', 'loginPass', 'loginOtp'].forEach((id) => {
       const el = document.getElementById(id); if (el) el.parentElement.hidden = true;
     });
@@ -1163,16 +1511,43 @@ async function boot() {
   });
   if (!location.hash || !/^#\//.test(location.hash)) history.replaceState(null, '', '#/overview');
   applyHash();
-  $('#search').addEventListener('input', debounce((e) => { store.set({ q: e.target.value.trim(), page: 0 }); load(); }, 300));
-  $('#range').addEventListener('change', (e) => { store.set({ range: e.target.value, page: 0 }); load(); });
+  const applySearch = (value) => {
+    const text = String(value || '').trim();
+    if (s().view === 'events') store.set({ events: { ...(s().events || {}), q: text, page: 0 } });
+    else if (s().view === 'alerts') store.set({ alerts: { ...(s().alerts || {}), q: text, page: 0 } });
+    else if (s().view === 'hunting') store.set({ hunt: { ...(s().hunt || {}), q: text, page: 0 } });
+    else store.set({ q: text, page: 0 });
+    load();
+  };
+  const searchInput = $('#search');
+  if (searchInput) searchInput.addEventListener('input', debounce((e) => applySearch(e.target.value), 320));
+  const rangeInput = $('#range');
+  if (rangeInput) rangeInput.addEventListener('change', (e) => {
+    store.set({ range: e.target.value, page: 0,
+      events: { ...(s().events || {}), page: 0 },
+      alerts: { ...(s().alerts || {}), page: 0 },
+      hunt: { ...(s().hunt || {}), page: 0 } });
+    load();
+  });
+  const refreshBtn = $('#refreshBtn');
+  if (refreshBtn) refreshBtn.addEventListener('click', () => load());
+  const themeBtn = $('#themeToggle');
+  if (themeBtn) {
+    applyMode(document.documentElement.dataset.mode || 'light');
+    themeBtn.addEventListener('click', () => {
+      applyMode(document.documentElement.dataset.mode === 'dark' ? 'light' : 'dark');
+    });
+  }
   document.addEventListener('change', (e) => {
     if (e.target && e.target.id === 'caseWindow') {
       store.set({ caseWindow: parseInt(e.target.value, 10) || 0 });
       load();
     }
   });
-  $('#loadBtn').addEventListener('click', () => $('#file').click());
-  $('#file').addEventListener('change', onFile);
+  const loadBtn = $('#loadBtn');
+  if (loadBtn) loadBtn.addEventListener('click', () => $('#file').click());
+  const fileInput = $('#file');
+  if (fileInput) fileInput.addEventListener('change', onFile);
   $('#exportBtn').addEventListener('click', exportCsv);
   document.addEventListener('click', onClick);
   document.querySelectorAll('.nav[data-sec]').forEach((n) => {
@@ -1186,6 +1561,7 @@ async function boot() {
   const flyout = document.getElementById('flyout');
   let flyReturn = null;
   new MutationObserver(() => {
+    document.body.classList.toggle('modal-open', !flyout.hidden);
     if (!flyout.hidden) {
       flyReturn = document.activeElement;
       const close = document.getElementById('flyClose');
@@ -1197,21 +1573,38 @@ async function boot() {
   }).observe(flyout, { attributes: true, attributeFilter: ['hidden'] });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !flyout.hidden) flyout.hidden = true;
+    if (e.key === 'Enter') {
+      const target = e.target;
+      if (target && target.id === 'huntQ') {
+        const run = document.querySelector('[data-hunt="run"]');
+        if (run) { e.preventDefault(); run.click(); }
+      } else if (target && target.id === 'eventQ') {
+        const run = document.querySelector('[data-event-search]');
+        if (run) { e.preventDefault(); run.click(); }
+      } else if (target && target.id === 'alertQ') {
+        const run = document.querySelector('[data-alert-search]');
+        if (run) { e.preventDefault(); run.click(); }
+      } else {
+        const row = target && target.closest && target.closest('tr[data-eidx],tr[data-aidx],tr[data-cidx],tr[data-idx],tr[data-hidx],tr[data-finding-id]');
+        if (row) { e.preventDefault(); row.click(); }
+      }
+    }
+    if (e.key === '/' && !/input|textarea|select/i.test((e.target && e.target.tagName) || '')) {
+      const q = document.getElementById('search');
+      if (q && !document.getElementById('toolbar').hidden) { e.preventDefault(); q.focus(); }
+    }
   });
   document.getElementById('reportBtn').addEventListener('click', () => {
     const p = new URLSearchParams({ format: 'html' });
-    if (s().q) p.set('q', s().q);
+    if (currentSearch()) p.set('q', currentSearch());
     const since = sinceISO(s().range); if (since) p.set('since', since);
-    if (s().eventType) p.set('event_type', s().eventType);
+    if (currentType()) p.set('event_type', currentType());
     window.open('/api/report?' + p.toString(), '_blank');
   });
-  document.getElementById('toolsBtn').addEventListener('click', () => {
-    const t = document.getElementById('toolbar');
-    t.hidden = !t.hidden;
-    document.getElementById('toolsBtn').setAttribute(
-      'aria-expanded', t.hidden ? 'false' : 'true');
-  });
   document.getElementById('flyClose').addEventListener('click', () => { document.getElementById('flyout').hidden = true; });
+  document.querySelectorAll('[data-modal-close]').forEach((el) => {
+    el.addEventListener('click', () => { document.getElementById('flyout').hidden = true; });
+  });
   if (s().siemAvailable !== false) {
     api.stream((ev) => { scheduleReload(); if (ev && ev.event_type === 'alert') scheduleAlertReload(); }, (ok) => store.set({ live: ok }));
   }
@@ -1224,11 +1617,23 @@ async function boot() {
   // saved objects (dashboards/searches)
   const menu = document.getElementById('savedMenu');
   document.getElementById('saveBtn').addEventListener('click', async () => {
-    const name = prompt('Save current view as:', s().sec + ' — ' + (s().q || 'all'));
+    const name = await openNameDialog({
+      title: 'Save current view',
+      label: 'View name',
+      value: s().sec + ' — ' + (currentSearch() || 'all'),
+      submit: 'Save view',
+    });
     if (!name) return;
-    const payload = { sec: s().sec, q: s().q, range: s().range, eventType: s().eventType, sort: s().sort, page: s().page, groupField: s().groupField, geoField: s().geoField };
+    const payload = {
+      sec: s().sec, view: s().view, q: currentSearch(),
+      range: s().range, eventType: currentType(), sort: s().sort,
+      page: s().page, groupField: s().groupField, geoField: s().geoField,
+      events: s().events ? { host: s().events.host || '', source: s().events.source || '' } : undefined,
+      alerts: s().alerts ? { severity: s().alerts.severity || '' } : undefined,
+    };
     const r = await api.createObject('dashboard', name, payload);
-    alert(r ? 'Saved.' : 'Save failed');
+    if (r) { C.toast('View saved.', 'ok'); }
+    else C.toast('The view could not be saved.', 'bad');
   });
   document.getElementById('savedBtn').addEventListener('click', async () => {
     menu.hidden = !menu.hidden;
@@ -1238,13 +1643,29 @@ async function boot() {
     menu.querySelectorAll('[data-load]').forEach((b) => b.addEventListener('click', async () => {
       const o = await api.getObject(b.dataset.load); if (!o) return;
       const p = o.payload || {};
-      store.set({ sec: p.sec || 'overview', q: p.q || '', range: p.range || 'all', eventType: p.eventType || '', page: p.page || 0, sort: p.sort || s().sort, groupField: p.groupField || 'data.src_ip', geoField: p.geoField || 'data.geoip.src_ip.iso' });
+      const view = p.view || (p.sec === 'events' ? 'events' : p.sec === 'alerts' ? 'alerts' : p.sec === 'network' ? 'network' : p.sec === 'hunting' ? 'hunting' : 'siem');
+      const patch = {
+        sec: p.sec || 'overview', view, q: p.q || '', range: p.range || 'all',
+        eventType: p.eventType || '', page: p.page || 0, sort: p.sort || s().sort,
+        groupField: p.groupField || 'data.src_ip', geoField: p.geoField || 'data.geoip.src_ip.iso',
+      };
+      if (view === 'events') patch.events = { q: p.q || '', eventType: p.eventType || '', host: (p.events && p.events.host) || '', source: (p.events && p.events.source) || '', page: p.page || 0, pageSize: 50, data: undefined, error: null };
+      if (view === 'alerts') patch.alerts = { q: p.q || '', severity: (p.alerts && p.alerts.severity) || '', page: p.page || 0, pageSize: 25, data: undefined, summary: undefined, error: null };
+      if (view === 'hunting') patch.hunt = { ...(s().hunt || {}), q: p.q || '', eventType: p.eventType || '', page: 0, data: undefined };
+      store.set(patch);
       menu.hidden = true;
       syncHash();
       syncControls();
       load();
     }));
-    menu.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await api.deleteObject(b.dataset.del); b.closest('.savedrow').remove(); }));
+    menu.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+      const row = b.closest('.savedrow');
+      const name = row && row.querySelector('.sn') ? row.querySelector('.sn').textContent : 'this saved view';
+      const ok = await confirmDialog({ title: 'Delete saved view', body: `<p>Delete <b>${esc(name)}</b>? This does not delete any events.</p>`, confirmLabel: 'Delete view', danger: true });
+      if (!ok) return;
+      await api.deleteObject(b.dataset.del);
+      if (row) row.remove();
+    }));
   });
   // data-view / field picker
   const fmenu = document.getElementById('fieldsMenu');
@@ -1268,6 +1689,18 @@ async function boot() {
     const g = fmenu.querySelector('#grpSel'); if (g) g.addEventListener('change', (e) => { store.set({ groupField: e.target.value, page: 0 }); load(); });
     const gm = fmenu.querySelector('#geoSel'); if (gm) gm.addEventListener('change', (e) => { store.set({ geoField: e.target.value }); load(); });
   });
+  document.body.dataset.booted = 'true';
 }
 
-boot();
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    document.body.dataset.booted = '';
+    location.reload();
+  }
+});
+
+boot().catch((err) => {
+  document.body.dataset.booted = 'true';
+  showLogin('The console could not finish loading. Sign in again or reload.');
+  console.error(err);
+});

@@ -2,6 +2,15 @@
 import * as C from '../components.js';
 
 export function renderMitre(state) {
+  const pageHead = () => C.pagehead(
+    'Analyze',
+    'MITRE ATT&CK',
+    'Alert coverage mapped from Sigma tags, Suricata metadata, and Ocelli heuristics. Rule coverage and alert coverage are shown separately.',
+    '<a class="btn" href="#/alerts">Open alert queue</a>',
+  );
+  if (!state.mitre) {
+    return pageHead() + (state.mitreError ? C.callout('bad', 'ATT&CK view could not be loaded', C.esc(state.mitreError)) : C.loading('Mapping alerts to ATT&CK…'));
+  }
   const m = state.mitre || {};
   const tactics = m.tactics || [];
   const techniques = m.techniques || [];
@@ -29,15 +38,16 @@ export function renderMitre(state) {
   </tr>`).join('') || '<tr><td colspan="5" class="empty">no ATT&CK-tagged detections</td></tr>';
 
   return `
+    ${pageHead()}
     <div class="kpis">
-      ${C.stat('Mapped alerts', mapped, { accent: true, sub: `of ${total}` })}
+      ${C.stat('Mapped alerts', mapped, { accent: true, href: '#/alerts', sub: `of ${total}` })}
       ${C.stat('Techniques', techniques.length)}
       ${C.stat('Tactics covered', covered, { sub: `of ${tactics.length}` })}
       ${C.stat('Unmapped', unmapped, { cls: unmapped ? 'crit' : '' })}
     </div>
-    <div class="panel"><h3>ATT&amp;CK coverage — Enterprise</h3>
+    <div class="panel"><div class="panel-head"><h3>ATT&amp;CK coverage — Enterprise</h3><div class="panel-action"><span class="table-hint">Technique click = explicit hunt</span></div></div>
       <div class="mmatrix">${cols}</div>
-      <div class="mnote">Alerts map to techniques from Sigma tags / Suricata metadata; signatures without ATT&amp;CK data use Ocelli's mapping table. Click a technique to hunt its signature.</div>
+      <div class="mnote">Alerts map to techniques from Sigma tags / Suricata metadata; signatures without ATT&amp;CK data use Ocelli's mapping table. Clicking a technique is an explicit pivot into hunting.</div>
     </div>
     <div class="panel" style="padding:0">
       <table><thead><tr><th>Technique</th><th>Name</th><th>Tactic</th><th>Alerts</th><th>Top signatures</th></tr></thead><tbody>${rows}</tbody></table>

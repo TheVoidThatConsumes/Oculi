@@ -17,16 +17,27 @@ function connectedSystems(items, total) {
   const max = Math.max(1, ...items.map((i) => i.count));
   return `<div class="sysgrid">${items.map((i) => {
     const share = total ? Math.round((i.count / total) * 100) : 0;
-    return `<div class="syscard">
-      <div class="syshead"><span class="sysdot"></span><b title="${C.esc(i.key)}">${C.esc(i.key)}</b><span class="syscount">${i.count}</span></div>
+    return `<a class="syscard syscard-link" href="#/events?host=${encodeURIComponent(i.key)}" title="Show events for ${C.esc(i.key)}">
+      <div class="syshead"><span class="sysdot"></span><b>${C.esc(i.key)}</b><span class="syscount">${i.count}</span></div>
       <div class="sysbar"><span style="width:${Math.max(2, Math.round((i.count / max) * 100))}%"></span></div>
-      <div class="sysmeta"><span>connected</span><span>${share}% of net</span></div>
-    </div>`;
+      <div class="sysmeta"><span>events for host</span><span>${share}% of net</span></div>
+    </a>`;
   }).join('')}</div>`;
 }
 
 export function renderNetwork(state) {
+  const pageHead = () => C.pagehead(
+    'Monitor',
+    'Network',
+    'Flow, DNS, HTTP, TLS, and SSH telemetry. Host cards open events; bar pivots are explicit.',
+    '<a class="btn" href="#/events">Open event explorer</a>',
+  );
   const res = state.network && state.network.data;
+  if (!res) {
+    return pageHead() + (state.network && state.network.error
+      ? C.callout('bad', 'Network telemetry could not be loaded', C.esc(state.network.error))
+      : C.loading('Loading network telemetry…'));
+  }
   const agg = (res && res.aggregations) || {};
   const total = (res && res.total) || 0;
   const types = B(agg.types);
@@ -36,14 +47,15 @@ export function renderNetwork(state) {
   const hostCard = V(agg.host_card);
 
   return `
+    ${pageHead()}
     <div class="kpis">
-      ${C.stat('Network events', total, { accent: true })}
-      ${C.stat('Connected systems', hostCard, { sub: 'host' })}
-      ${C.stat('Unique sources', srcCard, { sub: 'src_ip' })}
-      ${C.stat('Unique destinations', dstCard, { sub: 'dest_ip' })}
+      ${C.stat('Network events', total, { accent: true, href: '#/events' })}
+      ${C.stat('Connected systems', hostCard, { sub: 'hosts in window' })}
+      ${C.stat('Unique sources', srcCard, { sub: 'source IPs' })}
+      ${C.stat('Unique destinations', dstCard, { sub: 'destination IPs' })}
     </div>
     ${C.panel('Connected systems — hosts reporting in this window',
-      connectedSystems(hosts, total), 'style="margin-bottom:14px"')}
+      connectedSystems(hosts, total), 'style="margin-bottom:16px"', '<span class="table-hint">Click a host to open its event stream</span>')}
     <div class="grid">
       ${C.panel('Network events over time', C.histStacked(B(agg.over_time)))}
       ${C.panel('Event mix', C.donut(types))}

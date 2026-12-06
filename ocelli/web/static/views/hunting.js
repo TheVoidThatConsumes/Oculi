@@ -1,5 +1,6 @@
 // views/hunting.js — field/operator query builder over /api/search
 import * as C from '../components.js';
+import { summarizeEvent } from '../lib/format.js';
 
 const OPS = [
   ['contains', 'contains'], ['eq', 'equals'], ['startswith', 'starts with'],
@@ -7,30 +8,21 @@ const OPS = [
   ['lte', '<='], ['exists', 'exists'],
 ];
 
-function summ(e) {
-  const d = e.data || {};
-  switch (e.event_type) {
-    case 'alert': return (d.alert && d.alert.signature) || 'alert';
-    case 'dns': return (d.dns && (d.dns.query || d.dns.rrname)) || 'dns';
-    case 'http': return (d.http && (d.http.url || d.http.hostname)) || 'http';
-    case 'tls': return (d.tls && (d.tls.sni || d.tls.subject)) || 'tls';
-    case 'flow': return d.src_ip ? `${d.src_ip} → ${d.dest_ip ?? ''}` : 'flow';
-    case 'syslog': return d.message || 'syslog';
-    case 'journald': return d.MESSAGE || d.message || 'journald';
-    case 'fim': return `${d.change || ''} ${d.path || ''}`.trim();
-    case 'sca': return `${d.path || ''} ${d.issue || ''}`.trim();
-    case 'inventory': return `${d.system || ''} ${d.machine || ''}`.trim();
-    case 'health': return d.status || 'health';
-    default: return e.event_type;
-  }
-}
-
 function opts(values, sel) {
   return values.map((v) => `<option value="${C.esc(v)}"${v === sel ? ' selected' : ''}>${C.esc(v)}</option>`).join('');
 }
 
 export function renderHunting(state) {
   const h = state.hunt || {};
+  const pageHead = () => C.pagehead(
+    'Analyze',
+    'Threat hunting',
+    'Build a field-level query over retained events. Saving a hunt stores the query, not the results.',
+    '<a class="btn" href="#/events">Open event explorer</a>',
+  );
+  if (!h.data) {
+    return pageHead() + (h.error ? C.callout('bad', 'Hunt could not run', C.esc(h.error)) : C.loading('Loading hunt results…'));
+  }
   const data = h.data || {};
   const hits = data.hits || [];
   const total = data.total || 0;
@@ -54,18 +46,20 @@ export function renderHunting(state) {
 
   const rows = hits.map((ev, i) => {
     const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
-    return `<tr data-hidx="${i}"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti">${C.esc(summ(ev))}</td></tr>`;
+    const sm = summarizeEvent(ev);
+    return `<tr data-hidx="${i}" tabindex="0" title="Open event details"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
   }).join('') || '<tr><td colspan="5" class="empty">no matching events</td></tr>';
 
   return `
+    ${pageHead()}
     <div class="kpis">
-      ${C.stat('Matches', total, { accent: true })}
-      ${C.stat('Conditions', (h.filters || []).length)}
+      ${C.stat('Matches', total, { accent: true, sub: 'retained events' })}
+      ${C.stat('Conditions', (h.filters || []).length, { sub: 'field filters' })}
       ${C.stat('Event type', h.eventType || 'any')}
       ${C.stat('Page', total ? page + 1 : 0, { sub: total ? `of ${pages}` : '' })}
     </div>
     <div class="panel">
-      <h3>Hunt query</h3>
+      <div class="panel-head"><h3>Hunt query</h3><div class="panel-action"><span class="table-hint">Results open in place; this query is not a dashboard</span></div></div>
       <div class="huntbar">
         <input id="huntQ" class="search" placeholder="free-text search…" value="${C.esc(h.q || '')}">
         <select id="huntType" class="sel"><option value="">any event type</option>${opts(typeNames, h.eventType || '')}</select>
@@ -79,7 +73,7 @@ export function renderHunting(state) {
     </div>
     <div class="panel" style="padding:0">
       <div class="pills"><span class="pill on">${total} match${total === 1 ? '' : 'es'}</span></div>
-      <table><thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Host</th><th>Summary</th></tr></thead><tbody>${rows}</tbody></table>
+      <table><thead><tr><th>Time</th><th>Type</th><th>Collector</th><th>Host</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="count"><span class="pager"><button class="pg" data-hunt-pg="-1" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-hunt-pg="1" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
     </div>`;
 }

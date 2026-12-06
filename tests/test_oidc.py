@@ -336,3 +336,37 @@ def test_external_session_carries_tenant(tmp_path: Path):
     assert session["external"] is True
     assert auth.authorized(token, "read")
     assert not auth.authorized(token, "user_manage")
+
+
+def test_oidc_password_grant_is_opt_in_and_uses_keycloak_direct_grant():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nums = key.public_key().public_numbers()
+    jwk = {"kty": "RSA", "kid": "k1", "alg": "RS256",
+           "n": _int_b64(nums.n), "e": _int_b64(nums.e)}
+    now = time.time()
+    token = _signed(key, {
+        "iss": "https://idp.example", "aud": "ocelli",
+        "exp": now + 300, "iat": now,
+        "preferred_username": "alice", "email": "alice@example.com",
+    })
+    client = _client(jwk, token)
+    with pytest.raises(OIDCError):
+        client.password_grant("alice", "secret")
+    client.password_login = True
+    calls: list[tuple[str, dict]] = []
+
+    def fake(url, data=None):
+        calls.append((url, data or {}))
+        if url.endswith("/jwks"):
+            return {"keys": [jwk]}
+        if url.endswith("/token"):
+            return {"id_token": token}
+        raise AssertionError(url)
+
+    client._fetch_json = fake  # type: ignore[method-assign]
+    claims = client.password_grant("alice", "secret", "123456")
+    assert claims["preferred_username"] == "alice"
+    assert calls[-2][1]["grant_type"] == "password"
+    assert calls[-2][1]["username"] == "alice"
+    assert calls[-2][1]["otp"] == "123456"
+    assert calls[-1][0].endswith("/jwks")

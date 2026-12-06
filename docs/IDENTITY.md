@@ -19,10 +19,17 @@ back-channel logout.
     "role_map": {"ocelli-admin": "admin", "ocelli-analyst": "analyst"},
     "tenant_claim": "tenant",
     "admin_emails": ["soc-lead@example.com"],
-    "disable_local": true
+    "disable_local": true,
+    "password_login": true
   }
 }
 ```
+
+`password_login` is optional. When true, Ocelli accepts the username/password
+on its own sign-in form and uses the provider's Direct Access Grant token
+endpoint; Keycloak must allow Direct Access Grants for the client. The IdP
+remains authoritative for credentials, roles, and tenants. When false, the
+SIGN IN action uses the standard authorization-code redirect.
 
 If a user exists in `users.json` (for example, provisioned by SCIM), its role,
 tenant, and disabled state are authoritative at login. Deprovisioning therefore

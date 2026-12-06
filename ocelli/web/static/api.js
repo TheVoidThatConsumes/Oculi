@@ -2,9 +2,24 @@
 const base = location.origin;
 
 async function req(path, opts = {}) {
-  const r = await fetch(base + path, Object.assign({ credentials: 'same-origin' }, opts));
-  if (r.status === 401) window.dispatchEvent(new Event('ocelli:unauthorized'));
-  return r;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutMs = Number(opts.timeout) > 0 ? Number(opts.timeout) : 25000;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const init = Object.assign({ credentials: 'same-origin' }, opts);
+  delete init.timeout;
+  if (controller) init.signal = controller.signal;
+  try {
+    const r = await fetch(base + path, init);
+    if (r.status === 401) window.dispatchEvent(new Event('ocelli:unauthorized'));
+    return r;
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      throw new Error('Request timed out after ' + Math.round(timeoutMs / 1000) + 's');
+    }
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 // apiFetch is the control-plane path: it never throws and always distinguishes
@@ -383,8 +398,9 @@ export async function caseEvidence(id, payload) {
 }
 
 export async function reports() {
-  try { const r = await req('/api/reports'); return r.ok ? (await r.json()).reports : []; }
-  catch (_) { return []; }
+  const r = await req('/api/reports');
+  if (!r.ok) throw new Error('reports HTTP ' + r.status);
+  return (await r.json()).reports;
 }
 export async function report(id) {
   try { const r = await req('/api/reports/' + encodeURIComponent(id)); return r.ok ? await r.json() : null; }

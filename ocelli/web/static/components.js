@@ -4,7 +4,7 @@ export const SEV = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 export const SEVC = { CRITICAL: 'var(--crit)', HIGH: 'var(--high)', MEDIUM: 'var(--med)', LOW: 'var(--low)', INFO: 'var(--info)' };
 export const SEVERITY = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 
-const PAL = ['var(--v1)', 'var(--v0)', 'var(--v9)', 'var(--v5)', 'var(--v2)', 'var(--v3)'];
+const PAL = ['var(--v0)', 'var(--v1)', 'var(--v2)', 'var(--v3)', 'var(--v5)', 'var(--v9)'];
 
 export function stat(label, value, opts = {}) {
   const cls = opts.cls || '';
@@ -12,7 +12,9 @@ export function stat(label, value, opts = {}) {
   // (e.g. the hunting event type). Escape them like every other sink.
   const spark = Array.isArray(opts.spark) && opts.spark.length
     ? `<div class="spark">${sparkline(opts.spark, opts.sparkColor)}</div>` : '';
-  return `<div class="kpi ${cls}"><div class="l">${esc(label)}</div><div class="v ${opts.accent ? 'a' : ''}">${esc(value)}</div><div class="s">${esc(opts.sub || '')}</div>${spark}</div>`;
+  const tag = opts.href ? 'a' : 'div';
+  const href = opts.href ? ` href="${esc(opts.href)}"` : '';
+  return `<${tag} class="kpi ${cls}"${href}><div class="l">${esc(label)}</div><div class="v ${opts.accent ? 'a' : ''}">${esc(value)}</div><div class="s">${esc(opts.sub || '')}</div>${spark}</${tag}>`;
 }
 
 export function sparkline(values, color = 'var(--primary)') {
@@ -35,8 +37,8 @@ export function severityBar(items) {
   return `<div class="sevbar">${bar}</div><div class="sevlegend">${legend}</div>`;
 }
 
-export function panel(title, body, extra = '') {
-  return `<div class="panel" ${extra}><h3>${esc(title)}</h3>${body}</div>`;
+export function panel(title, body, extra = '', action = '') {
+  return `<section class="panel" ${extra}><div class="panel-head"><h3>${esc(title)}</h3>${action ? `<div class="panel-action">${action}</div>` : ''}</div>${body}</section>`;
 }
 
 export function pagehead(eyebrow, title, sub = '', actions = '') {
@@ -138,13 +140,13 @@ export function worldMap(geo, src, dst) {
   const maxS = Math.max(1, ...Object.values(src)), maxD = Math.max(1, ...Object.values(dst));
   const rings = (c) => (typeof c.g[0][0][0] === 'number') ? c.g : c.g.flat();
   let grid = '';
-  for (let x = 0; x <= W; x += 38) grid += `<line x1="${x}" y1="0" x2="${x}" y2="${H}" stroke="#111111" stroke-width="0.6"/>`;
-  for (let y = 0; y <= H; y += 38) grid += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#111111" stroke-width="0.6"/>`;
-  const frame = `<g fill="none" stroke="#3a3a3a" stroke-width="1.2"><path d="M10 28V10h18M${W - 28} 10h18v18M${W - 10} ${H - 28}v18h-18M28 ${H - 10}H10v-18"/></g>`;
-  const axes = `<g stroke="#1a1a1a" stroke-width="0.8" opacity="0.7"><line x1="${W / 2}" y1="12" x2="${W / 2}" y2="${H - 12}" stroke-dasharray="3 8"/><line x1="12" y1="${H / 2}" x2="${W - 12}" y2="${H / 2}" stroke-dasharray="3 8"/></g>`;
-  const hatch = `<defs><pattern id="destHatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#f990c0" stroke-width="1" opacity="0.55"/></pattern></defs>`;
+  for (let x = 0; x <= W; x += 38) grid += `<line x1="${x}" y1="0" x2="${x}" y2="${H}" stroke="var(--border-soft)" stroke-width="0.6"/>`;
+  for (let y = 0; y <= H; y += 38) grid += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="var(--border-soft)" stroke-width="0.6"/>`;
+  const frame = `<g fill="none" stroke="var(--border)" stroke-width="1.2"><path d="M10 28V10h18M${W - 28} 10h18v18M${W - 10} ${H - 28}v18h-18M28 ${H - 10}H10v-18"/></g>`;
+  const axes = `<g stroke="var(--border)" stroke-width="0.8" opacity="0.7"><line x1="${W / 2}" y1="12" x2="${W / 2}" y2="${H - 12}" stroke-dasharray="3 8"/><line x1="12" y1="${H / 2}" x2="${W - 12}" y2="${H / 2}" stroke-dasharray="3 8"/></g>`;
+  const hatch = `<defs><pattern id="destHatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="var(--accent)" stroke-width="1" opacity="0.55"/></pattern></defs>`;
   const conts = [['NORTH AMERICA', -100, 45], ['SOUTH AMERICA', -60, -15], ['EUROPE', 18, 52], ['AFRICA', 20, 3], ['ASIA', 95, 45], ['OCEANIA', 140, -25]];
-  const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="#6a6a6a" font-size="8" font-weight="800" letter-spacing="2" text-anchor="middle" pointer-events="none">${t}</text>`; }).join('');
+  const clabels = conts.map(([t, lon, lat]) => { const [x, y] = P(lon, lat); return `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" fill="var(--faint)" font-size="8" font-weight="700" letter-spacing="1.5" text-anchor="middle" pointer-events="none">${t}</text>`; }).join('');
   const byIso = Object.create(null);
   geo.forEach((c) => { if (c.iso) byIso[c.iso] = c; });
   let countries = '';
@@ -153,15 +155,16 @@ export function worldMap(geo, src, dst) {
     rings(c).forEach((ring) => { ring.forEach((pt, i) => { const [x, y] = P(pt[0], pt[1]); d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }); d += 'Z'; });
     const n = Number(src[c.iso] || 0), m = Number(dst[c.iso] || 0);
     if (!n && !m) {
-      countries += `<path d="${d}" fill="#050505" stroke="#1a1a1a" stroke-width="0.55"/>`;
+      countries += `<path d="${d}" fill="var(--surface-2)" stroke="var(--border-soft)" stroke-width="0.55"/>`;
       return;
     }
     const t = Math.max(n / maxS, m / maxD);
     const source = n > 0;
-    const fill = source ? `rgba(181,84,79,${(0.14 + t * 0.58).toFixed(2)})` : 'rgba(249,144,192,0.14)';
-    const stroke = source ? '#d98a82' : '#f990c0';
+    const fill = source ? 'var(--primary)' : 'var(--accent)';
+    const opacity = source ? (0.12 + t * 0.55).toFixed(2) : '0.14';
+    const stroke = source ? 'var(--primary)' : 'var(--accent)';
     const pivot = source ? 'src_ip' : 'dest_ip';
-    countries += `<path class="mapcountry" d="${d}" data-pivot-field="data.geoip.${pivot}.iso" data-pivot-value="${esc(c.iso)}" fill="${fill}" stroke="${stroke}" stroke-width="${(0.7 + t * 0.8).toFixed(1)}"><title>${esc(c.name)} — source ×${n} · destination ×${m} (click to hunt)</title></path>`;
+    countries += `<path class="mapcountry" d="${d}" data-pivot-field="data.geoip.${pivot}.iso" data-pivot-value="${esc(c.iso)}" fill="${fill}" fill-opacity="${opacity}" stroke="${stroke}" stroke-width="${(0.7 + t * 0.8).toFixed(1)}"><title>${esc(c.name)} — source ×${n} · destination ×${m} (click to hunt)</title></path>`;
     if (m) countries += `<path d="${d}" fill="url(#destHatch)" stroke="none" pointer-events="none"/>`;
   });
   let labels = '';
@@ -169,16 +172,16 @@ export function worldMap(geo, src, dst) {
   topSrc.forEach(([iso, n]) => {
     const c = byIso[iso]; if (!c) return;
     const [x, y] = P(c.c[0], c.c[1]);
-    labels += `<g class="maplabel"><path d="M${x.toFixed(1)} ${(y - 4).toFixed(1)}l-4 8h8z" fill="#b5544f"/><text x="${(x + 7).toFixed(1)}" y="${(y + 1).toFixed(1)}" fill="#d98a82" font-size="8" font-weight="800">${esc(iso)} ${n}</text></g>`;
+    labels += `<g class="maplabel"><path d="M${x.toFixed(1)} ${(y - 4).toFixed(1)}l-4 8h8z" fill="var(--primary)"/><text x="${(x + 7).toFixed(1)}" y="${(y + 1).toFixed(1)}" fill="var(--primary)" font-size="8" font-weight="700">${esc(iso)} ${n}</text></g>`;
   });
   const topDst = Object.entries(dst).sort((a, b) => b[1] - a[1]).slice(0, 6);
   topDst.forEach(([iso, n]) => {
     const c = byIso[iso]; if (!c) return;
     const [x, y] = P(c.c[0], c.c[1]);
-    labels += `<g class="maplabel"><rect x="${(x - 3).toFixed(1)}" y="${(y + 4).toFixed(1)}" width="6" height="6" fill="none" stroke="#f990c0" stroke-width="1.2" transform="rotate(45 ${x.toFixed(1)} ${(y + 7).toFixed(1)})"/><text x="${(x + 7).toFixed(1)}" y="${(y + 10).toFixed(1)}" fill="#ffb4d6" font-size="8" font-weight="800">${esc(iso)} ${n}</text></g>`;
+    labels += `<g class="maplabel"><rect x="${(x - 3).toFixed(1)}" y="${(y + 4).toFixed(1)}" width="6" height="6" fill="none" stroke="var(--accent)" stroke-width="1.2" transform="rotate(45 ${x.toFixed(1)} ${(y + 7).toFixed(1)})"/><text x="${(x + 7).toFixed(1)}" y="${(y + 10).toFixed(1)}" fill="var(--accent)" font-size="8" font-weight="700">${esc(iso)} ${n}</text></g>`;
   });
   const has = Object.keys(src).length || Object.keys(dst).length;
-  const legend = `<div class="maplegend"><div class="lg"><span class="sw" style="background:var(--primary)"></span>source</div><div class="lg"><span class="sw" style="background:repeating-linear-gradient(45deg,#f990c0 0 1px,transparent 1px 3px);border:1px solid #f990c0"></span>destination</div></div>`;
+  const legend = `<div class="maplegend"><div class="lg"><span class="sw" style="background:var(--primary)"></span>source</div><div class="lg"><span class="sw" style="background:repeating-linear-gradient(45deg,var(--accent) 0 1px,transparent 1px 3px);border:1px solid var(--accent)"></span>destination</div></div>`;
   const tools = `<div class="maptools"><button class="mz" data-z="1" title="Zoom in">+</button><button class="mz" data-z="-1" title="Zoom out">−</button><button class="mz" data-z="0" title="Reset">⌂</button></div>`;
   const overlay = has ? '' : '<div class="mapempty">No public geolocation data in this window</div>';
   return `<div class="mapbox">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="cursor:grab">${hatch}${grid}${axes}${frame}${countries}${clabels}${labels}</svg>${legend}${overlay}</div>`;

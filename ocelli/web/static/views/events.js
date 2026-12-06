@@ -1,28 +1,20 @@
 // views/events.js — focused event table (type filters, search, paging)
 import * as C from '../components.js';
+import { summarizeEvent } from '../lib/format.js';
 
 const B = (a) => (a && a.buckets) || [];
-
-function summ(e) {
-  const d = e.data || {};
-  switch (e.event_type) {
-    case 'alert': return (d.alert && d.alert.signature) || 'alert';
-    case 'dns': return (d.dns && (d.dns.query || d.dns.rrname)) || 'dns';
-    case 'http': return (d.http && (d.http.url || d.http.hostname)) || 'http';
-    case 'tls': return (d.tls && (d.tls.sni || d.tls.subject)) || 'tls';
-    case 'flow': return d.src_ip ? `${d.src_ip} → ${d.dest_ip ?? ''}` : 'flow';
-    case 'syslog': return d.message || 'syslog';
-    case 'journald': return d.MESSAGE || d.message || 'journald';
-    case 'fim': return `${d.change || ''} ${d.path || ''}`.trim();
-    case 'sca': return `${d.path || ''} ${d.issue || ''}`.trim();
-    case 'inventory': return `${d.system || ''} ${d.machine || ''}`.trim();
-    case 'health': return d.status || 'health';
-    default: return e.event_type;
-  }
-}
+const pageHead = () => C.pagehead(
+  'Monitor',
+  'Events',
+  'Every normalized event in the selected window. Open a row to inspect it in place.',
+  '<a class="btn" href="#/hunting">Open threat hunting</a>',
+);
 
 export function renderEvents(state) {
   const e = state.events || {};
+  if (!e.data) {
+    return pageHead() + (e.error ? C.callout('bad', 'Events could not be loaded', C.esc(e.error)) : C.loading('Loading events…'));
+  }
   const data = e.data || {};
   const hits = data.hits || [];
   const total = data.total || 0;
@@ -35,28 +27,34 @@ export function renderEvents(state) {
   const alertCount = (types.find((t) => t.key === 'alert') || {}).count || 0;
 
   const pills = types.map((t) => `<span class="pill${e.eventType === t.key ? ' on' : ''}" data-event-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
+  const activeFilters = [
+    e.eventType ? `type: ${e.eventType}` : '',
+    e.host ? `host: ${e.host}` : '',
+    e.source ? `source: ${e.source}` : '',
+    e.q ? `search: ${e.q}` : '',
+  ].filter(Boolean);
   const rows = hits.map((ev, i) => {
     const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
-    return `<tr data-eidx="${i}"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti">${C.esc(summ(ev))}</td></tr>`;
-  }).join('') || '<tr><td colspan="5" class="empty">no events</td></tr>';
+    const sm = summarizeEvent(ev);
+    return `<tr data-eidx="${i}" tabindex="0" title="Open event details"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
+  }).join('') || `<tr><td colspan="5" class="empty">${activeFilters.length ? 'No events match the current filters.' : 'No events in this window.'}</td></tr>`;
 
   return `
+    ${pageHead()}
     <div class="kpis">
-      ${C.stat('Events', total, { accent: true })}
+      ${C.stat('Events', total, { accent: true, sub: activeFilters.length ? activeFilters.join(' · ') : 'all event types' })}
       ${C.stat('Event types', types.length, { sub: 'in range' })}
-      ${C.stat('Alerts', alertCount)}
+      ${C.stat('Alerts', alertCount, { cls: 'crit', href: '#/alerts' })}
       ${C.stat('Page', total ? page + 1 : 0, { sub: total ? `of ${pages}` : '' })}
     </div>
     <div class="panel">
-      <div class="huntbar">
-        <input id="eventQ" class="search" placeholder="search events…" value="${C.esc(e.q || '')}">
-        <button class="btn pri" data-event-search="1">Search</button>
-        <button class="btn" data-event-clear="1">Clear</button>
-      </div>
+      <div class="panel-head"><h3>Filter by event type</h3><div class="panel-action"><button class="btn" type="button" data-event-clear="1">Clear filters</button></div></div>
       <div class="pills">${pills || '<span class="dim">no event types in range</span>'}</div>
+      ${activeFilters.length ? `<div class="activefilters"><span>Active:</span>${activeFilters.map((x) => `<span class="filter-tag">${C.esc(x)}</span>`).join('')}</div>` : '<div class="table-hint">Use the search box and time range above. Click a type to filter this list.</div>'}
     </div>
     <div class="panel" style="padding:0">
-      <table><thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Host</th><th>Summary</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="panel-head"><h3>Event stream</h3><div class="panel-action"><span class="table-hint">Click any row to inspect it in place</span></div></div>
+      <table><thead><tr><th>Time</th><th>Type</th><th>Collector</th><th>Host</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="count"><span class="pager"><button class="pg" data-event-pg="-1" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-event-pg="1" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
     </div>`;
 }

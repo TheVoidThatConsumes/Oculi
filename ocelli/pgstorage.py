@@ -819,6 +819,15 @@ class PostgresStorage(Storage):
                             continue
                         if use_daily and field in (
                                 "event_type", "source", "host"):
+                            if typ == "cardinality":
+                                cur.execute(
+                                    f"SELECT count(DISTINCT {field}) AS n "
+                                    "FROM dashboard_daily" + daily_where,
+                                    daily_params)
+                                out_aggs[name] = {
+                                    "value": int(cur.fetchone()["n"]),
+                                    "rollup": True}
+                                continue
                             lim = max(1, min(int(a.get("size", 10)), 1000))
                             cur.execute(
                                 f"SELECT {field} AS k, sum(hits) AS n "
@@ -946,8 +955,7 @@ class PostgresStorage(Storage):
                 cur.execute(
                     "SELECT source, host, NULL::text AS sensor_id, "
                     "sum(hits) AS n, "
-                    "COALESCE(max(last_ts), max(day)::timestamptz "
-                    "+ interval '1 day' - interval '1 second') AS last "
+                    "COALESCE(max(last_ts), max(day)::timestamptz) AS last "
                     "FROM dashboard_daily GROUP BY source,host "
                     "ORDER BY last DESC LIMIT %s",
                     (max(1, min(int(limit), 1000)),))
@@ -967,10 +975,15 @@ class PostgresStorage(Storage):
             age = int((now - last.astimezone(datetime.timezone.utc)).total_seconds())
             threshold = max(int(stale_after),
                             _SOURCE_STALE_AFTER.get(r["source"], 0))
+            # A source that has not reported for a week is historical, not a
+            # sensor that just missed its heartbeat. Keep both facts distinct
+            # so dashboards do not scream "stale" at old test/retired labels.
+            inactive = age > max(7 * 86400, threshold * 4)
             out.append({"source": r["source"], "host": r["host"],
                         "sensor_id": r["sensor_id"] or None,
                         "count": int(r["n"]), "last": _iso(last),
-                        "age_seconds": age, "stale": age > threshold})
+                        "age_seconds": age, "inactive": inactive,
+                        "stale": (not inactive) and age > threshold})
         with self._cache_lock:
             self._health_cache[key] = (now_ts, [dict(row) for row in out])
         return out
@@ -1108,36 +1121,67 @@ class PostgresStorage(Storage):
                  cur_state["assignee"], cur_state["note"]))
         return {"eid": int(eid), **cur_state}
 
-    def alert_summary(self, limit: int = 5000,
-                      tenant: str | None = None) -> dict:
-        events = self.alert_events(limit=limit, tenant=tenant)
-        sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
-        sigs, hosts = {}, {}
-        for ev in events:
-            a = (ev.get("data") or {}).get("alert") or {}
-            label = self._sev(a)
-            sev[label] = sev.get(label, 0) + 1
-            sig = a.get("signature") or "alert"
-            sigs[sig] = sigs.get(sig, 0) + 1
-            h = ev.get("host") or "?"
-            hosts[h] = hosts.get(h, 0) + 1
+    def alert_meta_events(self, limit: int = 50000,
+                          tenant: str | None = None) -> list[dict]:
+        """Fast alert projection from the clear payload_meta allowlist.
+
+        Dashboards, cases, and ATT&CK aggregation only need the signature,
+        severity, host and network tuple. Decrypting every alert payload on
+        each page load made those views take 10+ seconds; this path never
+        touches ``payload_enc``.
+        """
+        tenant_id = self._tenant(tenant)
         with self._cur(tenant) as cur:
-            cur.execute("SELECT status, count(*) AS n FROM alert_state "
-                        "GROUP BY status")
-            ack = {"open": 0, "ack": 0, "closed": 0}
-            for r in cur.fetchall():
-                ack[r["status"]] = int(r["n"])
-            cur.execute("SELECT count(*) AS n FROM events WHERE event_type='alert'")
-            total = int(cur.fetchone()["n"])
-        return {
-            "total": total, "sampled": len(events),
-            "sample_limit": max(1, min(int(limit), 20000)),
-            "severity": sev, "ack": ack,
-            "signatures": [{"signature": k, "count": v} for k, v in
-                           sorted(sigs.items(), key=lambda x: -x[1])[:50]],
-            "hosts": [{"host": k, "count": v} for k, v in
-                      sorted(hosts.items(), key=lambda x: -x[1])[:20]],
-        }
+            cur.execute(
+                "SELECT tenant_id, ts, host, source, payload_meta "
+                "FROM events WHERE event_type='alert' AND tenant_id=%s "
+                "ORDER BY ts DESC LIMIT %s",
+                (tenant_id, max(1, min(int(limit), 200000))))
+            rows = cur.fetchall()
+        out = []
+        for row in rows:
+            meta = row["payload_meta"]
+            if isinstance(meta, str):
+                try:
+                    meta = json.loads(meta)
+                except ValueError:
+                    meta = {}
+            meta = meta if isinstance(meta, dict) else {}
+            label = str(meta.get("severity_label") or "").strip().upper()
+            numeric = meta.get("alert_severity")
+            if numeric is None:
+                numeric = meta.get("severity")
+            try:
+                numeric = int(numeric)
+            except (TypeError, ValueError):
+                numeric = {"CRITICAL": 1, "HIGH": 2, "MAJOR": 2,
+                           "MEDIUM": 3, "MINOR": 3, "LOW": 4,
+                           "INFO": 5, "INFORMATIONAL": 5}.get(label, 3)
+            alert = {
+                "signature": meta.get("signature") or "alert",
+                "signature_id": meta.get("signature_id"),
+                "category": meta.get("category"),
+                "severity": numeric,
+                "severity_label": label or None,
+                "metadata": {},
+            }
+            out.append({
+                "timestamp": _iso(row["ts"]),
+                "host": meta.get("host") or row["host"],
+                "source": meta.get("source") or row["source"],
+                "tenant": row["tenant_id"],
+                "data": {
+                    "alert": alert,
+                    "src_ip": meta.get("src_ip"),
+                    "dest_ip": meta.get("dst_ip") or meta.get("dest_ip"),
+                    "src_port": meta.get("src_port"),
+                    "dest_port": meta.get("dst_port"),
+                    "proto": meta.get("proto"),
+                    "event_type": "alert",
+                    "message": meta.get("message"),
+                },
+            })
+        return out
 
     def alert_events(self, limit: int = 50000,
                      tenant: str | None = None) -> list[dict]:
@@ -1153,6 +1197,60 @@ class PostgresStorage(Storage):
             if ev is not None:
                 out.append(ev)
         return out
+
+    def alert_summary(self, limit: int = 5000,
+                      tenant: str | None = None) -> dict:
+        """Exact alert counts from indexed metadata, without decryption."""
+        tenant_id = self._tenant(tenant)
+        sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT count(*) AS n FROM events "
+                "WHERE event_type='alert' AND tenant_id=%s", (tenant_id,))
+            total = int(cur.fetchone()["n"])
+            cur.execute(
+                "SELECT payload_meta->>'severity_label' AS label, "
+                "payload_meta->>'alert_severity' AS numeric, "
+                "count(*) AS n FROM events "
+                "WHERE event_type='alert' AND tenant_id=%s "
+                "GROUP BY 1,2", (tenant_id,))
+            for r in cur.fetchall():
+                try:
+                    numeric = int(r["numeric"])
+                except (TypeError, ValueError):
+                    numeric = None
+                label = str(r["label"] or "").strip()
+                a = {"severity": numeric,
+                     "metadata": {"signature_severity": [label]} if label else {}}
+                sev[self._sev(a)] += int(r["n"])
+            cur.execute(
+                "SELECT COALESCE(NULLIF(payload_meta->>'signature',''),'alert') "
+                "AS signature, count(*) AS n FROM events "
+                "WHERE event_type='alert' AND tenant_id=%s "
+                "GROUP BY 1 ORDER BY n DESC LIMIT 50", (tenant_id,))
+            signatures = [{"signature": r["signature"], "count": int(r["n"])}
+                          for r in cur.fetchall()]
+            cur.execute(
+                "SELECT COALESCE(NULLIF(payload_meta->>'host',''),host) AS host, "
+                "count(*) AS n FROM events "
+                "WHERE event_type='alert' AND tenant_id=%s "
+                "GROUP BY 1 ORDER BY n DESC LIMIT 20", (tenant_id,))
+            hosts = [{"host": r["host"], "count": int(r["n"])}
+                     for r in cur.fetchall()]
+            cur.execute(
+                "SELECT status, count(*) AS n FROM alert_state "
+                "WHERE tenant_id=%s GROUP BY status", (tenant_id,))
+            ack = {"open": 0, "ack": 0, "closed": 0}
+            for r in cur.fetchall():
+                if r["status"] in ack:
+                    ack[r["status"]] = int(r["n"])
+        return {
+            "total": total, "sampled": total,
+            "sample_limit": max(1, min(int(limit), 20000)),
+            "severity": sev, "ack": ack,
+            "signatures": signatures,
+            "hosts": hosts,
+        }
 
     # ---- cases -------------------------------------------------------------
     def set_case_state(self, case_id: str, status: str | None = None,
@@ -1399,8 +1497,8 @@ class PostgresStorage(Storage):
         order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
         max_alerts = max(1, min(int(max_alerts), 200000))
         window_seconds = max(0, int(window_seconds))
-        events = list(reversed(self.alert_events(limit=max_alerts,
-                                                 tenant=tenant)))
+        events = list(reversed(self.alert_meta_events(limit=max_alerts,
+                                                      tenant=tenant)))
         groups: dict[tuple, dict] = {}
         for ev in events:
             d = ev.get("data") or {}
@@ -1483,7 +1581,7 @@ class PostgresStorage(Storage):
         if not host:
             return None
         grouped: dict[str, dict] = {}
-        for ev in self.alert_events(limit=max_alerts, tenant=tenant):
+        for ev in self.alert_meta_events(limit=max_alerts, tenant=tenant):
             data = ev.get("data") or {}
             alert = data.get("alert") or {}
             sig = alert.get("signature") or "alert"

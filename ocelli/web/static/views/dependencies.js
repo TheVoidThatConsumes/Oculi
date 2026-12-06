@@ -8,14 +8,24 @@ const keyOf = (f) => f.package || f.dependency || f.location || f.title || 'unkn
 
 export function renderDependencies(state) {
   const rep = state.report;
+  const pageHead = C.pagehead(
+    'Gossamer · Supply chain',
+    'Dependencies',
+    'Package inventory and risk from the loaded report, with SBOM comparison.',
+    rep
+      ? '<a class="btn" href="#/reports">Report library</a>'
+      : '<a class="btn" href="#/reports">Report library</a><button type="button" class="btn pri" data-act="load-report">Upload report</button>',
+  );
   if (!rep) {
-    return `<div class="kpis">
-        ${C.stat('Loaded report', 'none')}
-        ${C.stat('Stored reports', (state.reports || []).length, { accent: true })}
-      </div>
-      <div class="panel"><h3>No report loaded</h3>
-        <p class="dim">Dependencies are built from a supply-chain report (VSAC findings or an imported CycloneDX/SPDX SBOM). Open a stored report or upload one in Findings.</p>
-        <p><a class="btn pri" href="#/findings">Open Findings</a></p>
+    return `${pageHead}
+      <div class="empty-state sc-empty">
+        <div class="empty-mark" aria-hidden="true"></div>
+        <h3>No report is open</h3>
+        <p>Dependencies are built from a supply-chain report (VSAC findings or an imported CycloneDX/SPDX SBOM). Open a stored report or import one first.</p>
+        <div class="empty-action">
+          <a class="btn pri" href="#/reports">Open report library</a>
+          <button type="button" class="btn" data-act="load-report">Upload report</button>
+        </div>
       </div>`;
   }
 
@@ -55,10 +65,11 @@ export function renderDependencies(state) {
   const crit = pkgs.filter((p) => p.worst === 'CRITICAL').length;
   const high = pkgs.filter((p) => p.worst === 'HIGH').length;
   const max = Math.max(1, ...pkgs.map((p) => p.count));
+  const graphPkgs = pkgs.slice(0, 18);
 
   const W = 760, H = 340, cx = W / 2, cy = H / 2, R = 125;
-  const nodes = pkgs.map((p, i) => {
-    const a = (i / Math.max(1, pkgs.length)) * Math.PI * 2 - Math.PI / 2;
+  const nodes = graphPkgs.map((p, i) => {
+    const a = (i / Math.max(1, graphPkgs.length)) * Math.PI * 2 - Math.PI / 2;
     return { ...p, x: cx + Math.cos(a) * R, y: cy + Math.sin(a) * R, r: 7 + (p.count / max) * 11 };
   });
   const edges = nodes.map((n) => `<line x1="${cx}" y1="${cy}" x2="${n.x.toFixed(1)}" y2="${n.y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`).join('');
@@ -67,16 +78,16 @@ export function renderDependencies(state) {
     return `<g><circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" fill="${col}" fill-opacity=".85" stroke="${col}"><title>${C.esc(n.name)} — ${n.count} finding(s), ${C.esc(n.worst || "no finding")}</title></circle><text x="${n.x.toFixed(1)}" y="${(n.y + n.r + 10).toFixed(1)}" text-anchor="middle" fill="var(--muted)" font-size="9">${C.esc(n.name.length > 22 ? n.name.slice(0, 21) + '…' : n.name)}</text></g>`;
   }).join('');
   const graph = pkgs.length
-    ? `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto"><circle cx="${cx}" cy="${cy}" r="34" fill="var(--panel-2)" stroke="var(--primary-t)"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" fill="var(--text)" font-size="10" font-weight="700">${C.esc((rep.repo || 'repo').slice(0, 12))}</text>${edges}${balls}</svg>`
+    ? `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto"><circle cx="${cx}" cy="${cy}" r="34" fill="var(--panel-2)" stroke="var(--sc-accent)"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" fill="var(--text)" font-size="10" font-weight="700">${C.esc((rep.repo || 'repo').slice(0, 12))}</text>${edges}${balls}</svg>`
     : '<div class="empty">No dependency findings in this report.</div>';
 
   const rows = pkgs.map((p) => `<tr>
-    <td class="ti">${C.esc(p.name)}${p.purl ? `<div class="mono dim" style="font-size:10px">${C.esc(p.purl)}</div>` : ''}</td>
+    <td class="ti"><span class="cell-truncate mono" title="${C.esc(p.purl || p.name)}">${C.esc(p.name)}</span></td>
     <td class="dim">${C.esc(p.version || '—')}</td>
     <td class="dim">${C.esc(p.license || '—')}</td>
     <td>${p.worst ? C.severityBadge(p.worst) : '<span class="dim">—</span>'}</td>
-    <td>${p.count}</td><td class="dim">${p.critical}</td><td class="dim">${p.high}</td>
-    <td class="dim">${C.esc(p.list.slice(0, 3).map((f) => f.title).join(' · ')) || '—'}</td>
+    <td class="num">${p.count}</td><td class="num">${p.critical}</td><td class="num">${p.high}</td>
+    <td class="dim"><span class="cell-truncate" title="${C.esc(p.list.slice(0, 3).map((f) => f.title).join(' · '))}">${C.esc(p.list.slice(0, 3).map((f) => f.title).join(' · ')) || '—'}</span></td>
   </tr>`).join('') || '<tr><td colspan="8" class="empty">no dependencies or dependency findings</td></tr>';
 
   const others = (state.reports || []).filter((r) => r.id !== state.reportId);
@@ -99,17 +110,28 @@ export function renderDependencies(state) {
     </div>`;
   })() : '';
 
-  return `<div class="huntbar"><span class="dim">${C.esc(rep.repo || '')}${rep.timestamp ? ' · ' + C.esc(new Date(rep.timestamp).toLocaleString()) : ''}</span><span class="spacer"></span>${compare}<a class="btn" href="#/findings" style="margin-left:6px">All findings</a></div>
+  return `${pageHead}
+    <div class="reportbar">
+      <div class="reportbar-copy">
+        <span class="reportbar-kicker">Loaded report</span>
+        <b>${C.esc(rep.repo || rep.name || 'report')}</b>
+        <span>${rep.timestamp ? C.esc(new Date(rep.timestamp).toLocaleString()) : 'no report timestamp'}${rep.name ? ' · ' + C.esc(rep.name) : ''}</span>
+      </div>
+      <div class="reportbar-actions"><a class="btn" href="#/findings">All findings</a><button type="button" class="btn" data-report-close>Close</button></div>
+    </div>
     <div class="kpis">
-      ${C.stat('Packages', pkgs.length, { accent: true })}
-      ${C.stat('Critical', crit, { cls: 'crit' })}
-      ${C.stat('High', high, { cls: 'high' })}
+      ${C.stat('Packages', pkgs.length, { accent: true, sub: 'in this report' })}
+      ${C.stat('Critical', crit, { cls: 'crit', sub: 'packages at worst' })}
+      ${C.stat('High', high, { cls: 'high', sub: 'packages at worst' })}
       ${C.stat(rep.dependencies && rep.dependencies.length ? 'SBOM packages' : 'Dependency findings', rep.dependencies && rep.dependencies.length ? rep.dependencies.length : deps.length, { sub: `of ${all.length} findings` })}
     </div>
     ${diffHtml}
     <div class="grid">
-      ${C.panel('Dependency graph', graph)}
-      ${C.panel('Risk mix', C.bars(C.SEV.map((s) => ({ key: s, count: deps.filter((f) => f.severity === s).length })).filter((x) => x.count), (i) => C.SEVC[i.key]))}
+      ${C.panel('Dependency graph', `${graph}${pkgs.length > graphPkgs.length ? `<div class="mnote">Showing the top ${graphPkgs.length} of ${pkgs.length} packages by risk. The table below is complete.</div>` : ''}`, '', '<span class="table-hint">Node size = findings</span>')}
+      ${C.panel('Risk mix', C.bars(C.SEV.map((s) => ({ key: s, count: deps.filter((f) => f.severity === s).length })).filter((x) => x.count), (i) => C.SEVC[i.key]), '', '<a href="#/findings">Open findings</a>')}
     </div>
-    <div class="panel" style="padding:0"><table><thead><tr><th>Package</th><th>Version</th><th>License</th><th>Worst</th><th>Findings</th><th>Critical</th><th>High</th><th>Top findings</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    <div class="panel" style="padding:0">
+      <div class="panel-head"><h3>Packages and dependencies</h3><div class="panel-action comparebar">${compare}</div></div>
+      <table><thead><tr><th>Package</th><th>Version</th><th>License</th><th>Worst</th><th>Findings</th><th>Critical</th><th>High</th><th>Top findings</th></tr></thead><tbody>${rows}</tbody></table>
+    </div>`;
 }

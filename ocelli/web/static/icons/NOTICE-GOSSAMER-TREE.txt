@@ -1,0 +1,6 @@
+Gossamer tree/web identity artwork
+Source: operator-supplied image, Downloads/eerie-spider-web-silhouette-vector-59210990.jpg
+Used for the local Gossamer/Supply Chain identity. The supplied preview carries a
+VectorStock watermark outside the cropped area. Confirm redistribution rights
+before shipping this asset in a public release. The derived PNGs are local build
+assets and are not covered by the spider-face or spiderweb icon licenses.

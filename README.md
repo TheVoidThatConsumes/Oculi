@@ -126,7 +126,8 @@ checks, and verifies RS256/ES256 ID tokens against the provider JWKS:
     "role_claim": "role",
     "role_map": {"SecOps": "analyst", "SOC-Admin": "admin"},
     "tenant_claim": "tenant",
-    "default_tenant": "default"
+    "default_tenant": "default",
+    "password_login": true
   }
 }
 ```
@@ -137,6 +138,14 @@ claims; roles and tenants come only from the IdP. Discovery/JWKS are fetched
 lazily, so an IdP outage does not prevent the server from starting or local
 password login from working. Endpoints must be HTTPS; plain HTTP is allowed
 only for loopback providers with `allow_insecure_http`.
+
+`password_login` is opt-in and uses the OIDC Direct Access Grant: the Ocelli
+form collects the username/password/OTP and the server exchanges them with the
+IdP, so the browser never leaves the Ocelli origin. The IdP client must allow
+Direct Access Grants. This is still an IdP credential check; it does not enable
+local `users.json` password login when `disable_local` is true. OAuth 2.1
+deprecates the password grant, so leave it off when a browser redirect or
+another SSO flow is acceptable.
 
 SAML 2.0 SP-initiated login is available with `pip install ocelli[saml]`:
 

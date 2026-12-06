@@ -55,6 +55,7 @@ class OIDCClient:
         self.client_secret = str(self.cfg.get("client_secret", ""))
         self.redirect_uri = str(self.cfg.get("redirect_uri", ""))
         self.scopes = str(self.cfg.get("scopes", "openid profile email"))
+        self.password_login = bool(self.cfg.get("password_login", False))
         self.allow_insecure = bool(self.cfg.get("allow_insecure_http", False))
         self.timeout = float(self.cfg.get("timeout", 10))
         self.default_role = str(self.cfg.get("default_role", "viewer"))
@@ -81,7 +82,8 @@ class OIDCClient:
         return str(self.cfg.get("name", "SSO"))
 
     def public_config(self) -> dict:
-        return {"enabled": True, "name": self.name}
+        return {"enabled": True, "name": self.name,
+                "password_login": self.password_login}
 
     # ---- HTTP / discovery -------------------------------------------------
     def _check_url(self, url: str) -> str:
@@ -200,6 +202,39 @@ class OIDCClient:
         if not isinstance(id_token, str):
             raise OIDCError("provider did not return an id_token")
         return self.verify_id_token(id_token, nonce)
+
+    def password_grant(self, username: str, password: str,
+                       otp: str | None = None) -> dict:
+        """Exchange an operator-entered password with Keycloak.
+
+        This is the OIDC Direct Access Grant. It keeps Keycloak authoritative
+        for credentials while avoiding a second browser login page. It is
+        opt-in with ``auth.oidc.password_login`` because ROPC is deprecated
+        by OAuth 2.1 and should only be used on a trusted first-party login
+        surface.
+        """
+        username = str(username or "").strip()
+        password = str(password or "")
+        if not username or not password:
+            raise OIDCError("username and password are required")
+        if not self.password_login:
+            raise OIDCError("OIDC password login is disabled")
+        data = {
+            "grant_type": "password",
+            "client_id": self.client_id,
+            "username": username,
+            "password": password,
+            "scope": self.scopes,
+        }
+        if self.client_secret:
+            data["client_secret"] = self.client_secret
+        if otp:
+            data["otp"] = str(otp)
+        token = self._fetch_json(self.discovery()["token_endpoint"], data)
+        id_token = token.get("id_token")
+        if not isinstance(id_token, str):
+            raise OIDCError("provider did not return an id_token")
+        return self._verify_jwt(id_token, nonce=None, require_exp=True)
 
     def _verify_jwt(self, token: str, *, nonce: str | None = None,
                     require_exp: bool = True, _retry: bool = True) -> dict:
