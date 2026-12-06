@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import gzip
+import hashlib
 import hmac
 import http.client
 import ipaddress
@@ -207,6 +209,14 @@ def _client_is_loopback(address: str | None) -> bool:
         return False
 
 
+_COMPRESSIBLE = {".js", ".css", ".json", ".svg", ".html", ".map"}
+
+
+def _accepts_gzip(headers) -> bool:
+    value = str(headers.get("Accept-Encoding", "")).lower()
+    return "gzip" in value and "gzip;q=0" not in value
+
+
 def _query_timed_out(exc: BaseException) -> bool:
     name = exc.__class__.__name__.lower()
     text = str(exc).lower()
@@ -316,10 +326,16 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _json(self, code: int, obj: dict, headers: dict | None = None) -> None:
         body = json.dumps(obj).encode()
+        compressed = len(body) >= 1024 and _accepts_gzip(self.headers)
+        if compressed:
+            body = gzip.compress(body, compresslevel=6, mtime=0)
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self._security_headers()
         for k, v in (headers or {}).items():
             self.send_header(k, v)
@@ -749,13 +765,34 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if not target.is_file():
             self._json(404, {"error": "not found"}); return
         body = target.read_bytes()
+        suffix = target.suffix.lower()
+        etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
+            self._security_headers()
+            self.end_headers()
+            return
+        compress = suffix in _COMPRESSIBLE and len(body) >= 1024 \
+            and _accepts_gzip(self.headers)
+        if compress:
+            body = gzip.compress(body, compresslevel=6, mtime=0)
         self.send_response(200)
-        self.send_header("Content-Type", _MIME.get(target.suffix, "application/octet-stream"))
+        self.send_header("Content-Type", _MIME.get(suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache, must-revalidate")
+        self.send_header("ETag", etag)
+        if suffix in _COMPRESSIBLE:
+            self.send_header("Vary", "Accept-Encoding")
+        if compress:
+            self.send_header("Content-Encoding", "gzip")
         self._security_headers()
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _scim(self, method: str) -> None:
         """Dispatch a SCIM 2.0 request after bearer-token authentication."""

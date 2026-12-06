@@ -441,3 +441,21 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert status == 200
     assert any(r["title"] == "Related B" for r in related["related"])
     assert any(e["value"] == "10.1.2.3" for e in related["entities"])
+
+
+def test_static_assets_support_gzip_and_etag(http_server: str):
+    import gzip
+    base = http_server
+    req = urllib.request.Request(
+        base + "/static/main.js", headers={"Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        assert resp.headers.get("Content-Encoding") == "gzip"
+        assert "Accept-Encoding" in resp.headers.get("Vary", "")
+        etag = resp.headers.get("ETag")
+        assert etag
+        assert gzip.decompress(resp.read()).startswith(b"//")
+    req = urllib.request.Request(
+        base + "/static/main.js", headers={"If-None-Match": etag})
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(req, timeout=5)
+    assert exc.value.code == 304

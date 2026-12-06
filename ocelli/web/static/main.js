@@ -270,7 +270,7 @@ async function loadNetwork() {
     ...(s().network || {}), searching: true, error: null,
   } });
   const q = {
-    size: 500, offset: 0,
+    size: 200, offset: 0,
     event_types: ['flow', 'dns', 'http', 'tls', 'ssh'],
     interval: intervalFor(s().range),
     aggs: [
@@ -296,7 +296,7 @@ async function loadNetwork() {
   // makes the map look like a star and hides other protocols. Fetch a
   // protocol-balanced sample instead; the main hits remain the fallback.
   const sampleTypes = ['flow', 'dns', 'http', 'tls', 'ssh'];
-  const sampleBase = { size: 100, offset: 0, sort: 'ts', order: 'desc' };
+  const sampleBase = { size: 50, offset: 0, sort: 'ts', order: 'desc' };
   if (s().q) sampleBase.q = s().q;
   if (since) sampleBase.since = since;
   const sampleQueries = sampleTypes.map((t) =>
@@ -787,7 +787,7 @@ function scheduleReload() {
     reloadTimer = null;
     if (document.hidden) return;                       // no work for a hidden tab
     if (s().view === 'siem') load();
-  }, 2500);                                            // coalesce bursts of SSE events
+  }, 15000);                                           // coalesce bursts; avoid rebuilding the dashboard every few seconds
 }
 function scheduleAlertReload() {
   if (alertTimer) return;
@@ -797,7 +797,7 @@ function scheduleAlertReload() {
     const fly = document.getElementById('flyout');
     if (fly && !fly.hidden) return;                       // don't clobber an open triage form
     if (s().view === 'alerts' && (s().alerts.page || 0) === 0) loadAlerts(true);
-  }, 1500);
+  }, 5000);
 }
 
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
