@@ -70,12 +70,10 @@ correlation now requires **three failures followed by a success**, not one typo
 followed by a login.  Honeypot contact remains intentionally noisy because the
 deception surface is expected to be probed.
 
-## Auditd pilot
+## Auditd deployment
 
-See `docs/AUDITD-PILOT.md` for the one-host dry run, apply, volume measurement,
-and rollback procedure.  This host does not have `auditctl` and the current
-session lacks `CAP_AUDIT_CONTROL`, so the pilot requires root or an approved
-host-maintenance window.
+See `docs/AUDITD.md` for the one-host dry run, apply, volume measurement, and
+rollback procedure. The watches require root or an approved maintenance window.
 
 ## Deploying Linux audit watches
 

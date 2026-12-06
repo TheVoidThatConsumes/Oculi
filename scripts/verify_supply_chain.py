@@ -13,15 +13,14 @@ Checks (all stdlib-only, no network):
   sources and ``pyproject.toml`` core dependencies;
 * GitHub Actions in owned workflows are pinned to 40-hex commit SHAs.
 
-``release.yml`` is owned by the release lead, so its tag-pinned actions are
-reported as a known exception unless ``--strict-actions`` is used.
+All owned workflows, including ``release.yml``, must pin Actions to commit
+SHAs.
 """
 from __future__ import annotations
 
 import argparse
 import ast
 import re
-import sys
 import tomllib
 from pathlib import Path
 
@@ -59,7 +58,6 @@ OWNED_WORKFLOWS = {
     ".github/workflows/enterprise-postgres.yml",
     ".github/workflows/security.yml",
 }
-RELEASE_WORKFLOW = ".github/workflows/release.yml"
 
 COMPOSE_FILES = (
     "enterprise/docker-compose.yml",
@@ -311,17 +309,10 @@ def _workflow_uses(root: Path) -> list[tuple[str, int, str]]:
     return uses
 
 
-def check_actions(root: Path, *, strict_actions: bool = False) -> list[str]:
+def check_actions(root: Path) -> list[str]:
     problems: list[str] = []
     for rel, number, ref in _workflow_uses(root):
         if ref.startswith("./") or ref.startswith("docker://"):
-            continue
-        if rel == RELEASE_WORKFLOW and not strict_actions:
-            print(
-                f"warning: {rel}:{number}: release workflow is lead-owned; "
-                f"unpinned action reported but not failed: {ref}",
-                file=sys.stderr,
-            )
             continue
         if not re.search(r"@[0-9a-f]{40}$", ref):
             problems.append(
@@ -334,15 +325,14 @@ def gather(
     root: Path = ROOT,
     *,
     check_action_pins: bool = False,
-    strict_actions: bool = False,
 ) -> list[str]:
     problems: list[str] = []
     problems.extend(check_images(root))
     problems.extend(check_web_assets(root))
     problems.extend(check_python_runtime_urls(root))
     problems.extend(check_requirements(root))
-    if check_action_pins or strict_actions:
-        problems.extend(check_actions(root, strict_actions=strict_actions))
+    if check_action_pins:
+        problems.extend(check_actions(root))
     return problems
 
 
@@ -353,16 +343,10 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also verify GitHub Action commit-SHA pins in owned workflows",
     )
-    parser.add_argument(
-        "--strict-actions",
-        action="store_true",
-        help="also fail on unpinned actions in the lead-owned release.yml",
-    )
     args = parser.parse_args(argv)
     problems = gather(
         ROOT,
-        check_action_pins=args.actions or args.strict_actions,
-        strict_actions=args.strict_actions,
+        check_action_pins=args.actions,
     )
     if problems:
         for problem in problems:

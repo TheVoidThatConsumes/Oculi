@@ -15,21 +15,39 @@ endpoint**, so the OS already decrypts the traffic before the agent sees it.
 Ocelli does the same thing, without the pricing, the cloud, or the weight:
 
 - No Wazuh, no OpenSearch, no Elastic, no Splunk, no SaaS.
-- SQLite retention (WAL mode), TLS + mTLS, session RBAC, correlation->alerts, free-text search, SSE push, and a JSON event schema (SIEM event types only — no supply-chain `finding` type).
+- SQLite (WAL mode) or PostgreSQL retention, TLS + mTLS, session RBAC, correlation->alerts, free-text search, SSE push, and a JSON event schema (SIEM event types only — no supply-chain `finding` type).
 - Essential (albeit optional) addons: Suricata, Zeek, rsyslog, Sagan, Sigma, YARA, GeoIP
 - Bundled **Gossamer Web**: one dashboard skeleton with two tabs — **SIEM** (this server's `/events` + `/stream`) and **Supply Chain** (loads Gossamer-suite reports). Ocelli itself is SIEM-only and does not surface supply-chain findings; the Supply Chain tab consumes reports produced by gossamer-suite tools.
 
 
-## Install
-
-PyPI-installable, pure-Python, and cross-platform (Linux, macOS, Windows). Certificate generation uses `cryptography`, not the `openssl` CLI, so
-there is no platform-specific toolchain.
+## Quick start
 
 ```bash
-pip install ocelli            # includes the vendored Web dashboard snapshot
-ocelli init --role server      # CA + certs + first admin; imports user browser trust
-ocelli init --role agent       # scaffolds agent.json + agent cert (reuses the CA)
-ocelli doctor                  # verify schema + runtime
+pip install ocelli
+ocelli up
+```
+
+`ocelli up` initializes the server and agent, starts both, and prints the Web
+URL. In a second terminal:
+
+```bash
+ocelli backup
+```
+
+Backups go to `~/.local/state/ocelli/backups` by default; store a copy off-host.
+
+## Install
+
+PyPI-installable, pure-Python, and cross-platform (Linux, macOS, Windows).
+Certificate generation uses `cryptography`, not the `openssl` CLI, so there is
+no platform-specific toolchain.
+
+For a manual/advanced install:
+
+```bash
+ocelli init --role server      # CA + certs + first admin
+ocelli init --role agent       # agent config + cert
+ocelli doctor                  # schema, config, TLS, storage
 ```
 
 For reproducible, hash-locked, no-network installs (wheelhouse + digest-pinned
@@ -549,16 +567,11 @@ the WPA2/WPA3 coverage limits are covered in
 | gossamer-suite / gossamer-threat-feed | supply-chain intel | server |
 | Gossamer Web | bundled Web dashboard (SIEM tab) | server |
 
-Ocelli is deliberately single-node SQLite. Postgres, OpenSearch, S3, and
-cluster backends are **not implemented**; SOAR is a separate product, not an
-Ocelli module.
-
-
-
-## Audit notes
-
-The 2026-12-02 audit, the fixed findings, the 69-product comparison set, and
-the honest remaining gaps are in [`docs/AUDIT.md`](docs/AUDIT.md).
+SQLite is the default for a single host, edge sensor, or small deployment.
+PostgreSQL is available as an optional backend for larger deployments; object
+storage is used for off-host backups, not as a query backend. OpenSearch and
+multi-writer clustering are **not implemented**; SOAR is a separate product,
+not an Ocelli module.
 
 ## License
 

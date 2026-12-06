@@ -1,30 +1,30 @@
-# Auditd pilot
+# Auditd integration
 
 The Ocelli audit watches are opt-in because Linux audit policy is host-wide and
-the `execve` watch is high volume.  This pilot is for one approved host, not a
+the `execve` watch is high volume. Start with one approved host, not a
 fleet-wide rollout.
 
 ## 1. Dry run
 
 ```bash
-sudo enterprise/free/auditd/install-pilot.sh
+sudo enterprise/free/auditd/install.sh
 ```
 
 The dry run prints the target file, the exact rule count, and the currently
-loaded audit rules.  Missing watch directories are reported and skipped; a
+loaded audit rules. Missing watch directories are reported and skipped; a
 single missing `-F dir=` path would otherwise make `augenrules` reject the
-entire rule file.  The dry run does not write anything.
+entire rule file. The dry run does not write anything.
 
 ## 2. Apply the low-volume watches
 
 ```bash
-sudo enterprise/free/auditd/install-pilot.sh --apply --measure
+sudo enterprise/free/auditd/install.sh --apply --measure
 ```
 
 This starts auditd if it is not running, verifies `auditctl -s` reports
 `enabled 1`, installs `/etc/audit/rules.d/ocelli-detection.rules`, backs up any
 previous copy, runs `augenrules --load`, prints the loaded watches, and samples
-audit volume for 30 seconds.  If auditd cannot start, start it explicitly:
+audit volume for 30 seconds. If auditd cannot start, start it explicitly:
 
 ```bash
 sudo systemctl enable --now auditd
@@ -40,7 +40,7 @@ The watches cover:
 - shell profiles and rc/init scripts
 - shadow/gshadow/sudoers and root SSH access
 
-They do **not** enable `execve`.  The EXECVE Sigma rules therefore stay quiet
+They do **not** enable `execve`. The EXECVE Sigma rules therefore stay quiet
 until that watch is added.
 
 ## 3. Measure before enabling EXECVE
@@ -57,15 +57,15 @@ If the host can afford the volume and retention, enable the two commented
 `-S execve` lines in the installed rule file or run:
 
 ```bash
-sudo enterprise/free/auditd/install-pilot.sh --apply --enable-execve --measure
+sudo enterprise/free/auditd/install.sh --apply --enable-execve --measure
 ```
 
-Start with one host.  Do not enable EXECVE across a fleet before measuring.
+Start with one host. Do not enable EXECVE across a fleet before measuring.
 
 ## 4. Validate Ocelli telemetry
 
 The agent should tail `/var/log/audit/audit.log` and ship `event_type=auditd`
-events.  On the control plane, verify:
+events. On the control plane, verify:
 
 ```bash
 ocelli rules test --config server.json --limit 5000 --json
@@ -82,5 +82,4 @@ sudo mv /etc/audit/rules.d/ocelli-detection.rules.bak.* \
 sudo augenrules --load
 ```
 
-The current session has no `CAP_AUDIT_CONTROL`; the pilot cannot be applied
-from this sandbox.  It requires root or an approved host-maintenance window.
+Apply these changes from a root shell during an approved maintenance window.

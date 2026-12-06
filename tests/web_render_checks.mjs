@@ -70,8 +70,8 @@ const reportsHtml = renderReports({
 assert.ok(!reportsHtml.includes('<img'), 'renderReports emitted a raw <img> tag');
 assert.ok(reportsHtml.includes('&lt;img'), 'renderReports did not escape the report name');
 
-// Keep the known local prototype-map sinks visible to reviewers. These are
-// reported in docs/SECURITY-REVIEW-AGENT1.md; they are not global pollution.
+// Keep the known local prototype-map sinks visible to reviewers. They are
+// local key-confusion cases, not global prototype pollution.
 assert.ok(POLLUTED.every((name) => typeof name === 'string'));
 
 console.log('web render safety checks passed');

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the Ocelli auditd watches on one pilot host.
+# Install the Ocelli auditd watches on one approved host.
 #
 # Default is a read-only dry-run.  Use --apply on a host you own and have
 # approved for audit-policy changes.  The EXECVE watch is optional because it
@@ -24,7 +24,7 @@ MEASURE=0
 
 usage() {
     cat <<'TXT'
-Usage: install-pilot.sh [--apply] [--enable-execve] [--measure] [--rules PATH]
+Usage: install.sh [--apply] [--enable-execve] [--measure] [--rules PATH]
 
   --apply          install and reload the rules (requires root)
   --enable-execve  include the opt-in execve watch (high volume)

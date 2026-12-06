@@ -66,15 +66,13 @@ def test_security_workflow_actions_are_sha_pinned():
         assert re.search(r"@[0-9a-f]{40}$", ref), f"unpinned action: {ref}"
 
 
-def test_release_gate_compensates_for_fail_open_release():
+def test_release_gate_verifies_signed_artifacts():
     data = _workflow()
     text = json.dumps(data)
     assert "ocelli-dist-signed" in text
     assert "verify-release.sh dist" in text
     assert "workflow_run.conclusion == 'success'" in text
-    # The release workflow still contains its signing and verification steps;
-    # the gate above is what turns unsigned artifacts into a failure even when
-    # release.yml itself exits successfully without a key.
+    # The signed artifact is verified independently after the release workflow.
     release = (ROOT / ".github/workflows/release.yml").read_text()
     assert "gpg --batch --verify" in release
 

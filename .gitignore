@@ -19,11 +19,15 @@ htmlcov/
 venv/
 env/
 
-# Editors / OS
+# Editors / OS / local agent state
 .idea/
 .vscode/
+.claude/
 *.swp
 .DS_Store
+
+# Logs
+*.log
 
 # Runtime data (never commit a live event DB or keys)
 *.db

@@ -151,9 +151,8 @@ jobs:
           done
 
   release-gate:
-    # Runs after the lead-owned release workflow and fails closed on missing
-    # checksums or signatures. This compensates for release.yml's current
-    # "unsigned artifacts succeed" behavior without editing that file.
+    # Runs after the release workflow and independently fails closed on
+    # missing checksums or signatures.
     if: >
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'success'

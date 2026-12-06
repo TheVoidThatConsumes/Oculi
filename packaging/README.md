@@ -11,9 +11,9 @@ python -m build --outdir dist
 ```
 
 The `release` GitHub workflow builds the wheel/sdist and SHA-256 checksums on
-tags or manual dispatch. It signs with GPG when `GPG_PRIVATE_KEY` is configured;
-without that secret it publishes only unsigned artifacts. Windows Authenticode
-and Apple notarization remain separate release-operator steps.
+tags or manual dispatch. It signs with GPG and fails closed when
+`GPG_PRIVATE_KEY` is missing. Windows Authenticode and Apple notarization remain
+separate release-operator steps.
 
 Optional native binaries:
 

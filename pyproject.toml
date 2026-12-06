@@ -64,6 +64,22 @@ packages = ["ocelli"]
 # package inclusion picks it up; server.py serves it same-origin.
 force-include = { "schema" = "schema" }
 
+[tool.hatch.build.targets.sdist]
+# Keep local tooling and generated caches out of source releases. Product
+# docs, tests, and the enterprise reference stack stay in the sdist.
+exclude = [
+  "/.gitattributes",
+  "/.github",
+  "/.gitignore",
+  "/.gitleaks.toml",
+  "/.pytest_cache",
+  "/build",
+  "/dist",
+  "/security",
+  "**/__pycache__",
+  "**/*.pyc",
+]
+
 [build-system]
 # Exact pin for reproducible offline builds. Install requirements/build.txt
 # into the build environment and pass --no-build-isolation (see

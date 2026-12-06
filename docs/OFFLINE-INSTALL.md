@@ -113,10 +113,8 @@ python3 scripts/verify_supply_chain.py
 scripts/verify-release.sh /media/usb/ocelli-bundle/artifacts
 ```
 
-`scripts/verify_supply_chain.py --strict-actions` also fails on the
-lead-owned `release.yml`, whose actions are still tag-pinned. The default mode
-reports that file as a warning so ordinary CI is not blocked by a file this
-branch is not allowed to edit.
+`scripts/verify_supply_chain.py --actions` checks every owned workflow,
+including `release.yml`; unpinned Actions fail.
 
 ## Notes
 
