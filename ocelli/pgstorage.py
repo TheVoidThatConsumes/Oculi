@@ -523,6 +523,10 @@ class PostgresStorage(Storage):
     def backup(self, dest: str | Path) -> Path:
         target = Path(dest)
         target.parent.mkdir(parents=True, exist_ok=True)
+        # pg_dump creates its output with the process umask; pre-create it
+        # owner-only so event data is never briefly group/world readable.
+        target.touch(mode=0o600, exist_ok=True)
+        target.chmod(0o600)
         env, database = pg_connection_env(self.backup_dsn)
         result = subprocess.run(
             ["pg_dump", "--format=custom", "--no-owner", "--no-acl",
