@@ -62,7 +62,7 @@ export function renderAlerts(state) {
     <div class="panel" style="padding:0">
       <div class="panel-head"><h3>Alert queue</h3><div class="panel-action"><span class="table-hint">Click a row to acknowledge, assign, or close</span></div></div>
       <table><thead><tr><th>Time</th><th>Severity</th><th>Signature</th><th>Path</th><th>Host</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="count"><span class="pager"><button class="pg" data-alert-pg="-1" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-alert-pg="1" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
+      <div class="count"><span class="pager"><button class="pg" data-alert-pg="-1" aria-label="Previous alerts page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-alert-pg="1" aria-label="Next alerts page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
     </div>`;
 }
 

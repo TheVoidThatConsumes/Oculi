@@ -35,6 +35,7 @@ export const state = {
   standalone: false,
   audit: [],
   caseWindow: 86400,
+  casePage: 0,
   siemAvailable: true,
   live: null,
   error: null,

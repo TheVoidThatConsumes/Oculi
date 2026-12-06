@@ -76,6 +76,6 @@ export function renderHunting(state) {
     <div class="panel" style="padding:0">
       <div class="pills"><span class="pill on">${total} match${total === 1 ? '' : 'es'}</span></div>
       <table><thead><tr><th>Time</th><th>Type</th><th>Collector</th><th>Host</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="count"><span class="pager"><button class="pg" data-hunt-pg="-1" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-hunt-pg="1" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
+      <div class="count"><span class="pager"><button class="pg" data-hunt-pg="-1" aria-label="Previous hunt page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-hunt-pg="1" aria-label="Next hunt page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
     </div>`;
 }

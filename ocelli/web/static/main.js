@@ -103,7 +103,7 @@ async function load() {
 
 async function loadRoute() {
   if (s().view === 'cases') {
-    store.set({ cases: undefined, casesError: null });
+    store.set({ cases: undefined, casesError: null, casePage: 0 });
     try { store.set({ cases: await api.cases(s().caseWindow) }); }
     catch (e) { store.set({ cases: undefined, casesError: e.message || 'Cases could not be loaded' }); }
     return;
@@ -520,6 +520,21 @@ function syncHash() {
   const h = path + (qs ? ('?' + qs) : '');
   if (location.hash !== h) history.replaceState(null, '', h);
 }
+function wireChips(root) {
+  root.querySelectorAll('.pill[data-type],.pill[data-alert-sev],.pill[data-event-type]')
+    .forEach((chip) => {
+      chip.setAttribute('role', 'button');
+      chip.setAttribute('tabindex', '0');
+      chip.setAttribute('aria-pressed', chip.classList.contains('on') ? 'true' : 'false');
+      chip.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          chip.click();
+        }
+      });
+    });
+}
+
 function labelTables(root) {
   root.querySelectorAll('table:not(.flow-table)').forEach((table) => {
     const heads = [...table.querySelectorAll('thead th')]
@@ -611,6 +626,7 @@ function render() {
   document.body.classList.remove('topology-open');
   app.innerHTML = html;
   labelTables(app);
+  wireChips(app);
   wirePanels();
   applyMap(); wireMap(); wireFlowMap(); syncHash();
   if (s().view === 'hunting') wireHunting();
@@ -1580,6 +1596,12 @@ function onClick(e) {
     loadAlerts();
     return;
   }
+  const casePg = e.target.closest('[data-case-pg]');
+  if (casePg) {
+    store.set({ casePage: Math.max(0, (s().casePage || 0)
+      + parseInt(casePg.dataset.casePg, 10)) });
+    return;
+  }
   const alertPg = e.target.closest('[data-alert-pg]');
   if (alertPg) {
     const a = s().alerts || {}; a.page = Math.max(0, (a.page || 0) + parseInt(alertPg.dataset.alertPg, 10));
@@ -2014,7 +2036,7 @@ async function boot() {
   }
   document.addEventListener('change', (e) => {
     if (e.target && e.target.id === 'caseWindow') {
-      store.set({ caseWindow: parseInt(e.target.value, 10) || 0 });
+      store.set({ caseWindow: parseInt(e.target.value, 10) || 0, casePage: 0 });
       load();
     }
   });
