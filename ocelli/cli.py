@@ -2,9 +2,26 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+from pathlib import Path
 
 from . import __version__
+
+
+def _config_path(name: str = "server.json") -> str:
+    """Find the active config without forcing operators to pass --config."""
+    env = os.environ.get("OCELLI_CONFIG") if name == "server.json" else None
+    if env:
+        return env
+    configured = Path.home() / ".config" / "ocelli" / name
+    if configured.exists():
+        return str(configured)
+    local = Path.cwd() / name
+    if local.exists():
+        return str(local)
+    return str(configured)
+
 
 
 def _cmd_init(args) -> int:
@@ -56,8 +73,14 @@ def _cmd_up(args) -> int:
     except OSError:
         pass
 
-    server_cfg = Path(args.server_config) if args.server_config else Path.cwd() / "server.json"
-    agent_cfg = Path(args.agent_config) if args.agent_config else Path.cwd() / "agent.json"
+    cwd_server = Path.cwd() / "server.json"
+    cwd_agent = Path.cwd() / "agent.json"
+    server_cfg = Path(args.server_config) if args.server_config else (
+        cwd_server if cwd_server.exists() and not (cfg_dir / "server.json").exists()
+        else cfg_dir / "server.json")
+    agent_cfg = Path(args.agent_config) if args.agent_config else (
+        cwd_agent if cwd_agent.exists() and not (cfg_dir / "agent.json").exists()
+        else cfg_dir / "agent.json")
 
     try:
         if not server_cfg.exists():
@@ -101,6 +124,7 @@ def _cmd_up(args) -> int:
         print(f"  agents : https://127.0.0.1:6969/")
         print(f"  CA     : {cfg_dir / 'ca.crt'}  (auto-imported; restart browser if needed)")
     print(f"  config : {server_cfg}  ,  {agent_cfg}")
+    print("  backup : ocelli backup  (local backup; store a copy off-host)")
     print("  Ctrl-C to stop.\n")
 
     try:
@@ -142,6 +166,24 @@ def _cmd_user(args) -> int:
     from .auth import Auth
     from .init import default_config_dir
 
+    if args.action == "unlock" and not getattr(args, "sso", False):
+        print("unlock requires --sso", file=sys.stderr)
+        return 2
+    if args.action == "passwd" and not getattr(args, "sso", False):
+        cfg_path = Path(getattr(args, "config", None) or _config_path())
+        if cfg_path.exists():
+            try:
+                from . import config as config_mod
+                cfg = config_mod.load(cfg_path)
+                oidc = (cfg.get("auth") or {}).get("oidc") or {}
+                saml = (cfg.get("auth") or {}).get("saml") or {}
+                if (oidc.get("enabled") and oidc.get("disable_local")) or \
+                        (saml.get("enabled") and saml.get("disable_local")):
+                    print("local auth is disabled; use --sso", file=sys.stderr)
+                    return 2
+            except Exception:
+                pass
+
     users_file = Path(args.users_file) if args.users_file else default_config_dir() / "users.json"
     auth = Auth(users_file)
 
@@ -170,7 +212,7 @@ def _cmd_user(args) -> int:
         from .init import default_config_dir
         from .keycloak_admin import KeycloakAdmin, KeycloakAdminError
 
-        cfg_path = args.config or (default_config_dir() / "server.json")
+        cfg_path = getattr(args, "config", None) or (default_config_dir() / "server.json")
         try:
             cfg = config_mod.load(cfg_path)
             oidc = (cfg.get("auth") or {}).get("oidc") or {}
@@ -873,13 +915,23 @@ def _cmd_backup(args) -> int:
         print(f"storage database not found: {db}", file=sys.stderr)
         return 1
     suffix = "dump" if backend == "postgres" else "bak"
-    out = args.out or f"{db or 'ocelli-pg'}.{time.strftime('%Y%m%d-%H%M%S')}.{suffix}"
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    name = f"ocelli-{stamp}.{suffix}"
+    if args.out:
+        target = Path(args.out).expanduser()
+        out = target / name if target.is_dir() else target
+    else:
+        base = Path.home() / ".local" / "state" / "ocelli" / "backups"
+        out = base / name
+    out.parent.mkdir(parents=True, exist_ok=True)
     try:
-        path = open_storage(cfg).backup(out)
+        path = open_storage(cfg).backup(str(out))
+        os.chmod(path, 0o600)
     except Exception as exc:
         print(f"backup failed: {exc}", file=sys.stderr)
         return 1
     print(f"backup: {path}")
+    print(f"restore: ocelli restore --from {path} --yes  (stop the server first)")
     return 0
 
 
@@ -1316,11 +1368,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.set_defaults(func=_cmd_init)
 
     p_server = sub.add_parser("server", help="run the server role")
-    p_server.add_argument("--config", default="server.json")
+    p_server.add_argument("--config", default=_config_path())
     p_server.set_defaults(func=_cmd_server)
 
     p_agent = sub.add_parser("agent", help="run the agent role")
-    p_agent.add_argument("--config", default="agent.json")
+    p_agent.add_argument("--config", default=_config_path("agent.json"))
     p_agent.set_defaults(func=_cmd_agent)
 
     p_geo = sub.add_parser("geoip", help="GeoIP database tools (explicit fetch)")
@@ -1349,8 +1401,8 @@ def build_parser() -> argparse.ArgumentParser:
                               ("list", "list accounts")):
         p = usub.add_parser(action, help=help_text)
         p.add_argument("--users-file", default=None)
-        p.add_argument("--config", default=None,
-                       help="server config for --sso (default: ~/.config/ocelli/server.json)")
+        p.add_argument("--config", default=_config_path(),
+                       help="server config (default: discovered)")
         p.add_argument("--sso", action="store_true",
                        help="use Keycloak instead of local users")
         if action != "list":
@@ -1380,21 +1432,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp = rsub.add_parser("import", help="import a report/SBOM JSON file")
     p_imp.add_argument("--file", required=True)
     p_imp.add_argument("--name", default=None)
-    p_imp.add_argument("--config", default="server.json")
+    p_imp.add_argument("--config", default=_config_path())
     p_imp.set_defaults(func=_cmd_report)
     p_lst = rsub.add_parser("list", help="list stored reports")
-    p_lst.add_argument("--config", default="server.json")
+    p_lst.add_argument("--config", default=_config_path())
     p_lst.set_defaults(func=_cmd_report)
 
     p_doctor = sub.add_parser("doctor", help="check schema + runtime health")
-    p_doctor.add_argument("--config", default=None,
+    p_doctor.add_argument("--config", default=(_config_path() if Path(_config_path()).exists() else None),
                           help="also check config, TLS key mode, auth, Web, storage")
     p_doctor.set_defaults(func=_cmd_doctor)
 
     p_rules = sub.add_parser("rules", help="detection rule tools")
     rsub = p_rules.add_subparsers(dest="rules_action", required=True)
     p_rtest = rsub.add_parser("test", help="replay stored events (no writes)")
-    p_rtest.add_argument("--config", default="server.json")
+    p_rtest.add_argument("--config", default=_config_path())
     p_rtest.add_argument("--limit", type=int, default=20000,
                          help="maximum events; 0 means all retained events")
     p_rtest.add_argument("--since", default=None,
@@ -1408,7 +1460,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_tls = sub.add_parser("tls", help="CA fingerprint, pin, and browser trust")
     p_tls.add_argument("action", choices=["fingerprint", "trust", "pin", "rotate"])
-    p_tls.add_argument("--config", default="server.json")
+    p_tls.add_argument("--config", default=_config_path())
     p_tls.add_argument("--system", action="store_true",
                        help="install/refresh CA and browser policies for all users (root)")
     p_tls.add_argument("--yes", action="store_true",
@@ -1433,18 +1485,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rollup = sub.add_parser(
         "rollup", help="build/update dashboard entity aggregates")
-    p_rollup.add_argument("--config", default="server.json")
+    p_rollup.add_argument("--config", default=_config_path())
     p_rollup.add_argument("--full", action="store_true",
                           help="rebuild from the first retained event")
     p_rollup.set_defaults(func=_cmd_rollup)
 
     p_backup = sub.add_parser("backup", help="write a consistent database backup")
-    p_backup.add_argument("--config", default="server.json")
-    p_backup.add_argument("--out", default=None)
+    p_backup.add_argument("--config", default=_config_path())
+    p_backup.add_argument(
+        "--out", default=None,
+        help="file, or existing directory (default: ~/.local/state/ocelli/backups)")
     p_backup.set_defaults(func=_cmd_backup)
 
     p_restore = sub.add_parser("restore", help="restore a verified database backup")
-    p_restore.add_argument("--config", default="server.json")
+    p_restore.add_argument("--config", default=_config_path())
     p_restore.add_argument("--from", dest="from_path", required=True)
     p_restore.add_argument("--yes", action="store_true",
                            help="confirm replacement; stop ocelli-server first")
@@ -1453,10 +1507,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_keys = sub.add_parser("keys", help="inspect/rotate tenant DEKs")
     ksub = p_keys.add_subparsers(dest="action", required=True)
     p_kstatus = ksub.add_parser("status", help="list tenant key ids")
-    p_kstatus.add_argument("--config", default="server.json")
+    p_kstatus.add_argument("--config", default=_config_path())
     p_kstatus.set_defaults(func=_cmd_keys)
     p_krotate = ksub.add_parser("rotate", help="generate a new active tenant DEK")
-    p_krotate.add_argument("--config", default="server.json")
+    p_krotate.add_argument("--config", default=_config_path())
     p_krotate.add_argument("--tenant", default="default")
     p_krotate.set_defaults(func=_cmd_keys)
 
@@ -1473,7 +1527,7 @@ def build_parser() -> argparse.ArgumentParser:
         "migrate", help="copy SQLite data to enterprise PostgreSQL")
     msub = p_migrate.add_subparsers(dest="action", required=True)
     p_pg = msub.add_parser("postgres", help="migrate events/cases/audit to PostgreSQL")
-    p_pg.add_argument("--config", default="server.json")
+    p_pg.add_argument("--config", default=_config_path())
     p_pg.add_argument("--dsn", required=True,
                       help="PostgreSQL DSN (use the admin role for migration)")
     p_pg.add_argument("--sqlite", default=None,
@@ -1489,7 +1543,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_export = sub.add_parser(
         "export", help="stream events as JSONL or OpenSearch bulk NDJSON")
-    p_export.add_argument("--config", default="server.json")
+    p_export.add_argument("--config", default=_config_path())
     p_export.add_argument("--output", default=None, help="file path; default stdout")
     p_export.add_argument("--format", choices=["jsonl", "bulk", "parquet"],
                           default="jsonl")
@@ -1505,7 +1559,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_archive = sub.add_parser(
         "archive", help="move events older than a cutoff to cold storage")
-    p_archive.add_argument("--config", default="server.json")
+    p_archive.add_argument("--config", default=_config_path())
     p_archive.add_argument("--before", required=True,
                            help="ISO cutoff; older events are archived")
     p_archive.add_argument("--output-dir", required=True)
@@ -1518,7 +1572,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_replica = sub.add_parser(
         "replica", help="pull events into a read-only replica")
-    p_replica.add_argument("--config", default="server.json")
+    p_replica.add_argument("--config", default=_config_path())
     p_replica.add_argument("--peer", required=True,
                            help="primary base URL, e.g. https://primary:6969")
     p_replica.add_argument("--token", default=None,
