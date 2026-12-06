@@ -275,7 +275,10 @@ export function field(opts = {}) {
       ${error ? `<div class="field-error-text" id="${esc(id)}-error" role="alert">${esc(error)}</div>` : ''}
     </div>`;
   } else {
-    control = `<input class="search" ${attrs.join(' ')} value="${esc(value)}">`;
+    const input = `<input class="search" ${attrs.join(' ')} value="${esc(value)}">`;
+    control = type === 'password'
+      ? `<div class="field-secret">${input}<button type="button" class="field-reveal" data-reveal-password aria-label="Show password" title="Show password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>`
+      : input;
   }
   return `<div class="field${disabled ? ' is-disabled' : ''}${error ? ' field-error' : ''}">
     <label class="field-label" for="${esc(id)}">${esc(label)}${required ? ' <span class="req" aria-hidden="true">*</span>' : ''}${opts.optional ? ' <span class="field-optional">optional</span>' : ''}</label>

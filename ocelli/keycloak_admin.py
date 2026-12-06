@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import ssl
+import subprocess
 import time
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlparse
@@ -33,6 +34,8 @@ class KeycloakAdmin:
         self.issuer = str(cfg.get("issuer", "")).rstrip("/")
         self.client_id = str(admin.get("client_id", "")).strip()
         self.secret_file = str(admin.get("client_secret_file", "")).strip()
+        self.secret_credential = str(admin.get("client_secret_credential", "")).strip()
+        self.credential_file = str(admin.get("client_secret_credential_file", "")).strip()
         self.secret = str(admin.get("client_secret", "")).strip()
         self.timeout = float(admin.get("timeout", 10))
         self.cafile = str(admin.get("cafile") or cfg.get("cafile") or "").strip()
@@ -43,11 +46,24 @@ class KeycloakAdmin:
         if not self.secret and self.secret_file:
             try:
                 path = os.path.expandvars(os.path.expanduser(self.secret_file))
-                with open(path, encoding="utf-8") as fh:
-                    self.secret = fh.read().strip()
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as fh:
+                        self.secret = fh.read().strip()
             except OSError as exc:
                 raise KeycloakAdminError(
                     f"cannot read Keycloak admin client secret: {exc}") from exc
+        if not self.secret and self.secret_credential and self.credential_file:
+            try:
+                path = os.path.expandvars(os.path.expanduser(self.credential_file))
+                out = subprocess.run(
+                    ["systemd-creds", "--user", "decrypt",
+                     f"--name={self.secret_credential}", path, "-"],
+                    check=True, capture_output=True, text=True,
+                )
+                self.secret = out.stdout.strip()
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise KeycloakAdminError(
+                    f"cannot decrypt Keycloak admin credential: {exc}") from exc
         if not self.secret:
             raise KeycloakAdminError("Keycloak admin client secret is missing")
         root, realm = self.issuer.rsplit("/realms/", 1)
@@ -220,3 +236,8 @@ class KeycloakAdmin:
 
     def delete_user(self, user_id: str) -> None:
         self._request("DELETE", f"/users/{quote(str(user_id), safe='')}")
+
+    def clear_bruteforce(self, user_id: str) -> None:
+        self._request(
+            "DELETE",
+            f"/attack-detection/brute-force/users/{quote(str(user_id), safe='')}")

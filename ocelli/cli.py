@@ -165,6 +165,66 @@ def _cmd_user(args) -> int:
             print(f"warning: could not write user audit log: {exc}",
                   file=sys.stderr)
 
+    if getattr(args, "sso", False):
+        from . import config as config_mod
+        from .init import default_config_dir
+        from .keycloak_admin import KeycloakAdmin, KeycloakAdminError
+
+        cfg_path = args.config or (default_config_dir() / "server.json")
+        try:
+            cfg = config_mod.load(cfg_path)
+            oidc = (cfg.get("auth") or {}).get("oidc") or {}
+            if not (oidc.get("admin") or {}).get("enabled"):
+                print("SSO admin access is not enabled in the server config",
+                      file=sys.stderr)
+                return 2
+            kc = KeycloakAdmin(oidc)
+        except (OSError, ValueError, KeycloakAdminError) as exc:
+            print(f"SSO: {exc}", file=sys.stderr)
+            return 2
+        try:
+            if args.action == "list":
+                rows = kc.list_users(200)
+                for u in rows:
+                    state = "enabled" if u.get("enabled") else "disabled"
+                    print(f"{u.get('username','')}\t{state}\t{u.get('email','') or ''}")
+                return 0
+            user = kc.find_user(args.username)
+            if not user:
+                print(f"SSO user {args.username!r} not found", file=sys.stderr)
+                return 1
+            if args.action == "passwd":
+                password = args.password or getpass.getpass("New password: ")
+                if len(password) < 12:
+                    print("password must be at least 12 characters", file=sys.stderr)
+                    return 2
+                if not args.password:
+                    again = getpass.getpass("Confirm password: ")
+                    if password != again:
+                        print("passwords do not match", file=sys.stderr)
+                        return 2
+                kc.reset_password(user["id"], password)
+                audit("user_passwd_sso", args.username)
+                print(f"password updated for {args.username!r}")
+                return 0
+            if args.action in ("disable", "enable"):
+                enabled = args.action == "enable"
+                kc.set_enabled(user["id"], enabled)
+                audit("user_enable_sso" if enabled else "user_disable_sso",
+                      args.username)
+                print(f"{args.username!r} {'enabled' if enabled else 'disabled'}")
+                return 0
+            if args.action == "unlock":
+                kc.clear_bruteforce(user["id"])
+                audit("user_unlock_sso", args.username)
+                print(f"login lock cleared for {args.username!r}")
+                return 0
+        except KeycloakAdminError as exc:
+            print(f"SSO: {exc}", file=sys.stderr)
+            return 2
+        print("unsupported SSO action", file=sys.stderr)
+        return 2
+
     if args.action == "add":
         password = args.password or getpass.getpass("Password: ")
         if not password:
@@ -1278,16 +1338,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_user = sub.add_parser("user", help="manage users and API tokens")
     usub = p_user.add_subparsers(dest="action", required=True)
-    for action, help_text in (("add", "create a user"),
+    for action, help_text in (("add", "create a local breakglass user"),
                               ("passwd", "change a password"),
                               ("token", "issue a persistent API token"),
                               ("revoke-token", "revoke persistent API tokens"),
-                              ("mfa", "enroll or manage TOTP MFA"),
-                              ("disable", "disable a user and revoke its tokens"),
-                              ("enable", "re-enable a disabled user"),
-                              ("list", "list users")):
+                              ("mfa", "enroll or manage local TOTP MFA"),
+                              ("disable", "disable an account"),
+                              ("enable", "re-enable an account"),
+                              ("unlock", "clear an SSO login lock"),
+                              ("list", "list accounts")):
         p = usub.add_parser(action, help=help_text)
         p.add_argument("--users-file", default=None)
+        p.add_argument("--config", default=None,
+                       help="server config for --sso (default: ~/.config/ocelli/server.json)")
+        p.add_argument("--sso", action="store_true",
+                       help="use Keycloak instead of local users")
         if action != "list":
             p.add_argument("--username", required=True)
         if action == "add":

@@ -516,8 +516,8 @@ export async function login(username, password, otp) {
       body: JSON.stringify({ username, password, otp: otp || undefined }),
     });
     const data = await r.json().catch(() => ({}));
-    return { ok: r.ok, error: data.error || '', ...data };
-  } catch (_) { return { ok: false, error: 'network' }; }
+    return { ok: r.ok, status: r.status, error: data.error || '', ...data };
+  } catch (_) { return { ok: false, status: 0, error: 'network' }; }
 }
 
 export async function changePassword(currentPassword, newPassword, confirmPassword, otp) {

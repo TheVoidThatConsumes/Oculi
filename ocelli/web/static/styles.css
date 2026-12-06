@@ -298,6 +298,12 @@ body[data-product="sc"] .panel-action a{color:var(--sc-accent);}
 .searchwrap svg{width:16px;height:16px;color:var(--muted);flex:none;}
 .searchwrap .search{height:32px;border:0;background:transparent;padding:0;width:100%;box-shadow:none;}
 .searchwrap .search:focus{outline:0;box-shadow:none;}
+.field-secret{position:relative;display:flex;align-items:center;width:100%;}
+.field-secret .search{width:100%;padding-right:36px;}
+.field-reveal{position:absolute;right:3px;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border:0;border-radius:5px;background:transparent;color:var(--faint);cursor:pointer;}
+.field-reveal:hover{background:var(--surface-2);color:var(--text);}
+.field-reveal svg{width:16px;height:16px;}
+.logincard .field-secret{width:100%;}
 .search,.sel{
   height:36px;padding:0 10px;
   background:var(--surface);color:var(--text);

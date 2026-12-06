@@ -261,12 +261,12 @@ function identityPage(state) {
       ? `<div class="panel">
           <div class="huntbar"><h3 style="margin:0">SSO sign-in accounts</h3><span class="spacer"></span><span class="table-hint">Managed by Keycloak</span></div>
           ${ssoRows ? `<table><thead><tr><th>User</th><th>Status</th><th></th></tr></thead><tbody>${ssoRows}</tbody></table>` : '<div class="empty">No Keycloak accounts returned.</div>'}
-          <div class="mnote">These are the identities that can use the SIGN IN form. Resetting a password applies in Keycloak immediately; existing sessions may remain valid until they expire.</div>
+          <div class="mnote">These accounts use the SIGN IN form. Password resets apply immediately; existing sessions may remain until expiry.</div>
         </div>`
       : (sso.status === 'unavailable' ? C.callout('warn', 'SSO account directory unavailable',
         'The Keycloak admin client is not configured or the directory could not be read. Password changes from this page are disabled.') : '');
-    body = `${C.callout('info', 'SIGN IN is handled by Keycloak',
-      'Use <b>Change my password</b> for your SSO credentials. The local accounts below are breakglass, agent, and service identities; editing them does not change the Keycloak password while local auth is disabled.')}
+    body = `${C.callout('info', 'SIGN IN uses Keycloak',
+      'Use <b>Change my password</b> for SSO. Local accounts below are breakglass/service only.')}
       ${ssoPanel}
       <div class="kpis">
         ${C.stat('Identities', users.length, { accent: true })}
@@ -276,7 +276,7 @@ function identityPage(state) {
       <div class="panel">
         <div class="huntbar"><h3 style="margin:0">Local breakglass &amp; service accounts</h3><span class="spacer"></span><button type="button" class="btn pri" data-identity-new>Add local user</button></div>
         ${users.length ? `<table><thead><tr><th>User</th><th>Role</th><th>MFA</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No identities returned by the control plane.</div>'}
-        <div class="mnote">These are local breakglass and agent identities. They do not control the Keycloak SIGN IN form while local auth is disabled. Role, password, MFA, and status changes are applied by Ocelli; one-time MFA secrets and recovery codes are shown once and removed after acknowledgement.</div>
+        <div class="mnote">Local breakglass/service accounts. These do not control Keycloak SIGN IN while local auth is disabled.</div>
       </div>`;
   }
   return `${pageHead(meta.title, meta.sub, `${refreshAction()}<button type="button" class="btn pri" data-settings-password>Change my password</button>`)}

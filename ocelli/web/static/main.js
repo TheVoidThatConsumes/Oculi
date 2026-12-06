@@ -766,7 +766,7 @@ function openPasswordDialog() {
     title: 'Change password',
     eyebrow: 'Account',
     body: `<form id="passwordForm" class="dialog-form" novalidate>
-      <p class="dim" style="margin-top:0">Password changes are applied to your Keycloak account. Your current password is verified first.</p>
+      <p class="dim" style="margin-top:0">Changes apply to your Keycloak account.</p>
       <div class="form-grid">
         ${C.field({ id: 'pwCurrent', label: 'Current password', type: 'password', required: true, autocomplete: 'current-password' })}
         ${C.field({ id: 'pwNew', label: 'New password', type: 'password', required: true, autocomplete: 'new-password', help: 'At least 12 characters.' })}
@@ -1862,15 +1862,18 @@ async function boot() {
   if (loginForm) loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const err = document.getElementById('loginErr');
+    const submit = loginForm.querySelector('.login-submit');
     if (err) err.textContent = '';
     const otpEl = document.getElementById('loginOtp');
     const otpValue = otpEl ? (otpEl.dataset.raw ?? otpEl.value ?? '') : '';
+    if (submit) { submit.disabled = true; submit.textContent = 'SIGNING IN…'; }
     const res = await api.login(
       document.getElementById('loginUser').value.trim(),
       document.getElementById('loginPass').value,
       String(otpValue).trim(),
     );
     if (res.ok) { location.reload(); return; }
+    if (submit) { submit.disabled = false; submit.textContent = 'SIGN IN'; }
     if (res.error === 'mfa_required') {
       if (err) err.textContent = 'Enter your authenticator or recovery code';
       if (otpField && otpToggle) {
@@ -1880,6 +1883,21 @@ async function boot() {
       if (otpInput) otpInput.focus();
       return;
     }
+    if (res.status === 429) {
+      const wait = Math.max(1, parseInt(res.retry_after, 10) || 60);
+      const until = Date.now() + wait * 1000;
+      if (submit) submit.disabled = true;
+      const tick = () => {
+        const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+        if (err) err.textContent = left ? `Too many attempts. Try again in ${left}s.` : 'You can try signing in again.';
+        if (left) { setTimeout(tick, 1000); if (submit) submit.disabled = true; }
+        else if (submit) { submit.disabled = false; submit.textContent = 'SIGN IN'; }
+      };
+      tick();
+      return;
+    }
+    if (res.status === 0) { if (err) err.textContent = 'Cannot reach the server. Try again.'; return; }
+    if (res.status === 403) { if (err) err.textContent = 'Sign-in is handled by your identity provider.'; return; }
     if (err) err.textContent = 'Invalid username, password, or code';
   });
   // Show the login form only after its submit handler is wired. This avoids a
@@ -1962,6 +1980,14 @@ async function boot() {
     }
   }).observe(flyout, { attributes: true, attributeFilter: ['hidden'] });
   document.addEventListener('keydown', (e) => {
+    const login = document.getElementById('login');
+    const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+    if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey
+        && (!login || login.hidden)) {
+      const search = document.getElementById('search');
+      if (search && search.offsetParent !== null) { e.preventDefault(); search.focus(); }
+      return;
+    }
     if (e.key === 'Escape' && !flyout.hidden) flyout.hidden = true;
     if (e.key === 'Escape') {
       const expanded = document.querySelector('.topo-panel.expanded');
