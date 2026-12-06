@@ -524,10 +524,14 @@ class PostgresStorage(Storage):
         target = Path(dest)
         target.parent.mkdir(parents=True, exist_ok=True)
         env, database = pg_connection_env(self.backup_dsn)
-        subprocess.run(
+        result = subprocess.run(
             ["pg_dump", "--format=custom", "--no-owner", "--no-acl",
              "--file", str(target), database],
-            check=True, capture_output=True, env=env)
+            capture_output=True, env=env)
+        if result.returncode != 0:
+            target.unlink(missing_ok=True)
+            detail = result.stderr.decode("utf-8", "replace")[-500:].strip()
+            raise RuntimeError(f"pg_dump failed: {detail or 'unknown error'}")
         try:
             target.chmod(0o600)
         except OSError:
