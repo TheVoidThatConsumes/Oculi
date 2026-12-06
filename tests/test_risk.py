@@ -66,3 +66,18 @@ def test_non_alert_events_are_ignored():
                    now=1000.0)
     assert engine.top(10, now=1000.0) == []
     assert engine.total_alerts == 0
+
+
+def test_risk_state_is_durable(tmp_path):
+    path = tmp_path / "risk.json"
+    first = RiskEngine(path=path)
+    first.observe(_alert(), now=1000.0)
+    # Force the debounce flush immediately.
+    first._save_locked()
+    assert path.exists()
+    reopened = RiskEngine(path=path)
+    rows = reopened.top(10, now=1000.0)
+    ip = next(r for r in rows if r["kind"] == "ip")
+    assert ip["entity"] == "203.0.113.5"
+    assert ip["alerts"] == 1
+    assert ip["techniques"] == ["T1110"]

@@ -395,12 +395,41 @@ class PostgresStorage(Storage):
                 out.append(ev)
         return out
 
+    def iter_event_batches(self, since: str | None = None,
+                           until: str | None = None,
+                           tenant: str | None = None,
+                           batch_size: int = 1000):
+        """Yield decoded events in bounded keyset-paginated batches."""
+        batch_size = max(1, min(int(batch_size), 10_000))
+        last_id = 0
+        while True:
+            clauses = ["id > %s"]
+            params: list[Any] = [last_id]
+            if since:
+                clauses.append("ts >= %s"); params.append(_dt(since))
+            if until:
+                clauses.append("ts <= %s"); params.append(_dt(until))
+            params.append(batch_size)
+            with self._cur(tenant) as cur:
+                cur.execute(
+                    "SELECT id, tenant_id, payload_enc FROM events WHERE "
+                    + " AND ".join(clauses)
+                    + " ORDER BY id ASC LIMIT %s", params)
+                rows = cur.fetchall()
+            if not rows:
+                break
+            for row in rows:
+                last_id = int(row["id"])
+                event = self._decode(row["payload_enc"], row["tenant_id"])
+                if event is not None:
+                    yield event
+
     def iter_events_filtered(self, since: str | None = None,
                              until: str | None = None,
                              batch_size: int = 1000,
                              tenant: str | None = None):
-        for event in self._iter_events(since, until, tenant):
-            yield event
+        yield from self.iter_event_batches(
+            since=since, until=until, tenant=tenant, batch_size=batch_size)
 
     def count_tenant_events(self, tenant: str) -> int:
         with self._cur(tenant) as cur:
@@ -465,6 +494,67 @@ class PostgresStorage(Storage):
             raise ValueError("backup is not a valid PostgreSQL archive")
 
     # ---- search -----------------------------------------------------------
+    _ROLLUP_KIND = {
+        "data.src_ip": "src_ip",
+        "data.dest_ip": "dst_ip",
+        "host": "host",
+    }
+
+    def _rollup_available(self) -> bool:
+        if getattr(self, "_rollup_checked", False):
+            return bool(getattr(self, "_rollup_ok", False))
+        try:
+            with self._cur() as cur:
+                cur.execute("SELECT to_regclass('dashboard_entities') AS t")
+                self._rollup_ok = bool(cur.fetchone()["t"])
+        except Exception:
+            self._rollup_ok = False
+        self._rollup_checked = True
+        return bool(self._rollup_ok)
+
+    def rollup_entities(self, full: bool = False, batch_size: int = 100000) -> dict:
+        """Build/update the dashboard entity rollup from event metadata.
+
+        The rollup stores one row per (tenant, day, kind, value, hits).  It is
+        derived from non-secret payload_meta columns and never decrypts events.
+        """
+        if not self._rollup_available():
+            raise RuntimeError(
+                "dashboard_entities is missing; apply the PostgreSQL dashboard "
+                "rollup migration first")
+        last = 0
+        if not full:
+            try:
+                last = int(self._meta_get("dashboard.entities_last_id") or 0)
+            except (TypeError, ValueError):
+                last = 0
+        if full:
+            with self._cur() as cur:
+                cur.execute("DELETE FROM dashboard_entities")
+        statements = [
+            ("src_ip", "payload_meta->>'src_ip'"),
+            ("dst_ip", "payload_meta->>'dst_ip'"),
+            ("host", "host"),
+        ]
+        total = 0
+        for kind, expr in statements:
+            with self._cur() as cur:
+                cur.execute(
+                    "INSERT INTO dashboard_entities"
+                    "(tenant_id,day,kind,value,hits) "
+                    "SELECT tenant_id, ts::date, %s, " + expr + ", count(*) "
+                    "FROM events WHERE id > %s AND " + expr + " IS NOT NULL "
+                    "GROUP BY tenant_id, ts::date, " + expr + " "
+                    "ON CONFLICT (tenant_id,day,kind,value) DO UPDATE "
+                    "SET hits = dashboard_entities.hits + EXCLUDED.hits",
+                    (kind, last))
+                total += max(0, int(cur.rowcount))
+        with self._cur() as cur:
+            cur.execute("SELECT COALESCE(max(id),0) AS n FROM events")
+            watermark = int(cur.fetchone()["n"])
+        self._meta_set("dashboard.entities_last_id", watermark)
+        return {"watermark": watermark, "rows": total, "full": bool(full)}
+
     @staticmethod
     def _field_sql(field: str) -> str:
         if field in ("event_type", "source", "host", "event_id"):
@@ -604,24 +694,70 @@ class PostgresStorage(Storage):
                                         "%Y-%m-%dT%H:%M:%SZ"),
                                  "count": int(r["n"])}
                                 for r in cur.fetchall()]}
-                    elif typ == "terms":
-                        expr = self._field_sql(str(a.get("field") or ""))
+                    elif typ in ("terms", "cardinality"):
+                        field = str(a.get("field") or "")
+                        kind = self._ROLLUP_KIND.get(field)
+                        rollup_ok = bool(kind) and not q and not filters \
+                            and (not since or str(since)[:10] <=
+                                 time.strftime("%Y-%m-%d", time.gmtime(
+                                     time.time() - 86400)))
+                        if rollup_ok and self._rollup_available():
+                            day_sql, day_params = [], []
+                            if since:
+                                day_sql.append("day >= %s::date")
+                                day_params.append(str(since)[:10])
+                            if until:
+                                day_sql.append("day <= %s::date")
+                                day_params.append(str(until)[:10])
+                            if event_type:
+                                # The entity rollup is intentionally not
+                                # event-type scoped; fall back for typed views.
+                                rollup_ok = False
+                            if rollup_ok:
+                                where_day = (" AND " + " AND ".join(day_sql)) \
+                                    if day_sql else ""
+                                if typ == "cardinality":
+                                    cur.execute(
+                                        "SELECT count(DISTINCT value) AS n "
+                                        "FROM dashboard_entities WHERE kind=%s"
+                                        + where_day, [kind, *day_params])
+                                    value = int(cur.fetchone()["n"])
+                                    if value > 0:
+                                        out_aggs[name] = {
+                                            "value": value, "rollup": True}
+                                        continue
+                                else:
+                                    lim = max(1, min(int(a.get("size", 10)), 1000))
+                                    cur.execute(
+                                        "SELECT value AS k, sum(hits) AS n "
+                                        "FROM dashboard_entities WHERE kind=%s"
+                                        + where_day +
+                                        " GROUP BY value ORDER BY n DESC LIMIT %s",
+                                        [kind, *day_params, lim])
+                                    buckets = [
+                                        {"key": r["k"], "count": int(r["n"])}
+                                        for r in cur.fetchall()]
+                                    if buckets:
+                                        out_aggs[name] = {
+                                            "buckets": buckets, "rollup": True}
+                                        continue
+                        expr = self._field_sql(field)
                         lim = max(1, min(int(a.get("size", 10)), 1000))
-                        extra_where = (where + " AND " if where else " WHERE ")
-                        cur.execute(
-                            f"SELECT {expr} AS k, count(*) AS n FROM events"
-                            f"{extra_where}{expr} IS NOT NULL "
-                            "GROUP BY k ORDER BY n DESC LIMIT %s",
-                            [*params, lim])
-                        out_aggs[name] = {"buckets": [
-                            {"key": r["k"], "count": int(r["n"])}
-                            for r in cur.fetchall()]}
-                    elif typ == "cardinality":
-                        expr = self._field_sql(str(a.get("field") or ""))
-                        cur.execute(
-                            f"SELECT count(DISTINCT {expr}) AS n FROM events{where}",
-                            params)
-                        out_aggs[name] = {"value": int(cur.fetchone()["n"])}
+                        if typ == "terms":
+                            extra_where = (where + " AND " if where else " WHERE ")
+                            cur.execute(
+                                f"SELECT {expr} AS k, count(*) AS n FROM events"
+                                f"{extra_where}{expr} IS NOT NULL "
+                                "GROUP BY k ORDER BY n DESC LIMIT %s",
+                                [*params, lim])
+                            out_aggs[name] = {"buckets": [
+                                {"key": r["k"], "count": int(r["n"])}
+                                for r in cur.fetchall()]}
+                        else:
+                            cur.execute(
+                                f"SELECT count(DISTINCT {expr}) AS n FROM events{where}",
+                                params)
+                            out_aggs[name] = {"value": int(cur.fetchone()["n"])}
                 except Exception as exc:  # noqa: BLE001
                     out_aggs[name] = {"error": str(exc)}
             eids = [h["_eid"] for h in hits if h.get("event_type") == "alert"]

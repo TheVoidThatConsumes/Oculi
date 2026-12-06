@@ -48,6 +48,7 @@ from . import maintenance
 from . import protectionsecrets
 from . import recoverykit
 from . import setupdraft
+from . import suppressions
 from . import mitre
 from . import risk
 from . import sanitize
@@ -1637,7 +1638,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
 
         events = payload if isinstance(payload, list) else [payload]
-        accepted, rejected, generated, duplicates = 0, [], 0, 0
+        accepted, rejected, generated, duplicates, suppressed = 0, [], 0, 0, 0
         reject_records = []
         session = self._session()
         tenant = (session.get("tenant", "default")
@@ -1735,6 +1736,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             # correlation -> generated alerts
             for alert in self.correlator.evaluate(ev):
                 try:
+                    if suppressions.match(alert):
+                        suppressed += 1
+                        continue
                     if ev.get("tenant"):
                         alert["tenant"] = ev["tenant"]
                     validate_event(alert)
@@ -1751,6 +1755,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 try:
                     if self.sigma_agg.matches(rule, ev):
                         sa = sigma_engine.to_alert(rule, ev)
+                        if suppressions.match(sa):
+                            suppressed += 1
+                            continue
                         if ev.get("tenant"):
                             sa["tenant"] = ev["tenant"]
                         validate_event(sa)
@@ -1801,7 +1808,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             (last or {}).get("error"), (last or {}).get("time"),
         )
         self._json(200, {"accepted": accepted, "rejected": rejected,
-                         "duplicates": duplicates, "alerts_generated": generated})
+                         "duplicates": duplicates, "alerts_generated": generated,
+                         "suppressed": suppressed})
 
     def _status(self) -> dict:
         from . import __version__
@@ -1871,6 +1879,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, control.protection()); return
         if path == "/api/v1/admin/identity/users":
             self._json(200, {"users": self.auth.list_users()}); return
+        if path == "/api/v1/admin/detections/suppressions":
+            try:
+                self._json(200, {"suppressions": suppressions.list_all()})
+            except (OSError, ValueError) as exc:
+                self._json(500, {"error": str(exc)})
+            return
         if path == "/api/v1/admin/protection/snapshots":
             self._json(200, {"snapshots": control.protection()["snapshots"]})
             return
@@ -1952,6 +1966,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                      or path == "/api/v1/admin/protection/restore"
                      or path == "/api/v1/admin/protection/recovery-kit"
                      or path == "/api/v1/admin/protection/credentials"
+                     or path == "/api/v1/admin/detections/suppressions"
                      or live_cutover
                      or "/identity/users/" in path)
         if sensitive and not self._step_up_ok(
@@ -1985,6 +2000,15 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                             critical=True)
                 self._json(202, result)
             except (OSError, RuntimeError, ValueError) as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
+            return
+        if path == "/api/v1/admin/detections/suppressions":
+            try:
+                entry = suppressions.add(body, actor=self._actor())
+                self._audit("detection_suppression_add", target=entry["id"],
+                            detail={"rule_id": entry["rule_id"]}, critical=True)
+                self._json(200, {"ok": True, "suppression": entry})
+            except (OSError, ValueError) as exc:
                 self._json(400, {"ok": False, "error": str(exc)})
             return
         if path == "/api/v1/admin/protection/credentials":
@@ -2118,6 +2142,21 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             if self.auth.enforced and not self._ok("admin"):
                 self._json(401, {"error": "unauthorized"}); return
             self._json(200, {"removed": setupdraft.clear()}); return
+        if path.startswith("/api/v1/admin/detections/suppressions/"):
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            if not self._step_up_ok(body):
+                self._json(403, {"error": "step-up authentication required",
+                                 "step_up": True}); return
+            entry_id = path.rsplit("/", 1)[-1][:40]
+            try:
+                removed = suppressions.remove(entry_id)
+                self._audit("detection_suppression_remove", target=entry_id,
+                            critical=True)
+                self._json(200, {"ok": True, "removed": removed})
+            except (OSError, ValueError) as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
+            return
         if path.startswith("/api/v1/admin/identity/users/"):
             if not self._ok("admin"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -2304,7 +2343,8 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    oidc: OIDCClient | None = None,
                    saml: SAMLClient | None = None,
                    tenancy_enabled: bool = False,
-                   scim: SCIM | None = None):
+                   scim: SCIM | None = None,
+                   risk_path=None):
     class Handler(_Handler):
         pass
     Handler.storage = storage
@@ -2316,7 +2356,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.alerting_dir = alerting_dir
     Handler.sigma_rules = sigma_rules or []
     Handler.sigma_agg = sigma_engine.AggregationEngine()
-    Handler.risk_engine = risk.RiskEngine()
+    Handler.risk_engine = risk.RiskEngine(risk_path)
     Handler.case_window_seconds = max(0, min(int(case_window_seconds), 30 * 86400))
     Handler.oidc = oidc
     Handler.saml = saml
@@ -2375,6 +2415,19 @@ def _case_sla_loop(storage: Storage, alerting_cfg: dict | None,
         stop.wait(60)
 
 
+def _rollup_loop(storage, stop: threading.Event) -> None:
+    """Keep the dashboard entity rollup current without blocking ingest."""
+    rollup = getattr(storage, "rollup_entities", None)
+    if not callable(rollup):
+        return
+    while not stop.is_set():
+        try:
+            rollup()
+        except Exception:
+            pass
+        stop.wait(60)
+
+
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
     data_dir = str(cfg.get("data_dir") or "").strip()
@@ -2388,6 +2441,9 @@ def run(config_path: str) -> None:
         setupdraft.STATE = state
         setupdraft.CONTROL = ctl
         setupdraft.DRAFT_FILE = ctl / "setup-draft.json"
+        suppressions.STATE = state
+        suppressions.CONTROL = ctl
+        suppressions.FILE = ctl / "suppressions.json"
         protectionsecrets.STATE = state
         protectionsecrets.CONTROL = ctl
         protectionsecrets.SECRETS_FILE = ctl / "protection-credentials.json"
@@ -2590,7 +2646,8 @@ def run(config_path: str) -> None:
                              case_window_seconds=case_window,
                              oidc=oidc_client, saml=saml_client,
                              tenancy_enabled=tenancy_enabled,
-                             scim=scim_client)
+                             scim=scim_client,
+                             risk_path=control.STATE / "risk.json")
     handler.tenant_max_events = tenant_max_events
     handler.tenant_quotas = tenant_quotas
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}
@@ -2704,6 +2761,10 @@ def run(config_path: str) -> None:
     stop = threading.Event()
     t = threading.Thread(target=_retention_loop, args=(storage, stop), daemon=True)
     t.start()
+    threading.Thread(
+        target=_rollup_loop, args=(storage, stop),
+        name="ocelli-dashboard-rollup", daemon=True,
+    ).start()
     threading.Thread(
         target=_case_sla_loop,
         args=(storage, alerting_cfg, alerting_dir, stop),

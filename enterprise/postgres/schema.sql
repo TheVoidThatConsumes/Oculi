@@ -57,6 +57,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS events_tenant_event_id_ts
     WHERE event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS events_tenant_ts
     ON events (tenant_id, ts DESC);
+CREATE INDEX IF NOT EXISTS events_ts
+    ON events (ts DESC);
 CREATE INDEX IF NOT EXISTS events_type_ts
     ON events (event_type, ts DESC);
 CREATE INDEX IF NOT EXISTS events_source_host_ts
@@ -74,6 +76,23 @@ CREATE INDEX IF NOT EXISTS events_meta_sensor_id
 CREATE INDEX IF NOT EXISTS events_meta_user
     ON events ((payload_meta->>'user'));
 
+-- Dashboard rollup: exact daily entity cardinality.  Raw events remain the
+-- source of truth; this table keeps dashboard source/host cards fast.
+CREATE TABLE IF NOT EXISTS dashboard_entities (
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    day       DATE NOT NULL,
+    kind      TEXT NOT NULL,
+    value     TEXT NOT NULL,
+    hits      BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (tenant_id, day, kind, value)
+);
+CREATE INDEX IF NOT EXISTS dashboard_entities_kind_day
+    ON dashboard_entities (tenant_id, kind, day, value);
+ALTER TABLE dashboard_entities ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON dashboard_entities;
+CREATE POLICY tenant_isolation ON dashboard_entities
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
 CREATE TABLE IF NOT EXISTS audit_log (
     id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
@@ -291,7 +310,7 @@ GRANT USAGE ON SCHEMA public TO ocelli_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON events, audit_log, case_state, case_comments, ingest_rejects,
        case_evidence, case_attachments, saved_objects, saved_searches,
-       reports, meta, alert_state, tenant_keys
+       reports, meta, alert_state, tenant_keys, dashboard_entities
     TO ocelli_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ocelli_app;
 GRANT SELECT, INSERT ON tenants TO ocelli_app;

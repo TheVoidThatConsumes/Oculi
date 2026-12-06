@@ -39,7 +39,13 @@ Run the headless replay to see what the pack does against stored data:
 ```bash
 ocelli rules test --config server.json --limit 20000
 ocelli rules test --config server.json --limit 20000 --json
+# Streaming backtest over all retained events, with bounded memory:
+ocelli rules test --config server.json --limit 0 --batch-size 2000 --json
 ```
+
+`--limit 0` streams until the retained dataset is exhausted.  Run it against
+a read replica or exported copy for a multi-million-event backtest; the live
+server also uses bounded batches but the replay is CPU-heavy.
 
 ## Tuning baseline
 
@@ -63,6 +69,13 @@ context signals rather than automatic incidents.  The SSH success-after-failure
 correlation now requires **three failures followed by a success**, not one typo
 followed by a login.  Honeypot contact remains intentionally noisy because the
 deception surface is expected to be probed.
+
+## Auditd pilot
+
+See `docs/AUDITD-PILOT.md` for the one-host dry run, apply, volume measurement,
+and rollback procedure.  This host does not have `auditctl` and the current
+session lacks `CAP_AUDIT_CONTROL`, so the pilot requires root or an approved
+host-maintenance window.
 
 ## Deploying Linux audit watches
 
@@ -98,6 +111,29 @@ Every shipped rule should carry:
 propagated into alert metadata and used by risk scoring.  A high-severity rule
 with low confidence should not outrank a high-confidence critical rule.
 
+## Scoped suppressions
+
+Allowlists are durable and narrow: one rule id plus one alert field.  They are
+stored 0600 under the state directory and expire unless explicitly left open.
+
+```http
+GET  /api/v1/admin/detections/suppressions
+POST /api/v1/admin/detections/suppressions
+DELETE /api/v1/admin/detections/suppressions/{id}
+```
+
+Example:
+
+```json
+{"rule_id": "SIGMA-HTTP-PATH-TRAVERSAL", "field": "data.src_ip",
+ "op": "cidr", "value": "203.0.113.0/24",
+ "reason": "authorized scanner", "expires": 1798761600}
+```
+
+Operators are `equals`, `contains`, `regex`, and `cidr`.  Mutations require
+admin access and step-up; each mutation is audited.  Suppressed generated
+alerts are counted in the ingest response but are not stored or scored.
+
 ## Entity risk scoring
 
 The server scores alert entities with an explainable, time-decayed model:
@@ -110,8 +146,10 @@ risk contribution = severity weight × confidence × exp(-age / half-life)
 - Half-life: 12 hours.
 - Entities: source/destination IP, user, host, MAC/BSSID, session, VPN peer,
   honeypot peer, and DNS query where present.
-- Scope: process-local for v1. Restarting the server resets the ranking, and
-  the UI says so.
+- Scope: persisted to the Ocelli state directory for v1, with a short write
+  debounce and 0600 permissions.  Restarting the server retains the ranking;
+  the UI still labels the score as process-scoped because it is not a
+  cluster-wide calculation.
 
 The ranking is exposed at `GET /api/risk` and in the System/Operations health
 panel.

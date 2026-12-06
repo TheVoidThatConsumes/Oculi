@@ -679,6 +679,7 @@ def _cmd_rules(args) -> int:
     """Replay stored events through the detection rules without writing."""
     import json
     import time
+    from itertools import islice
     from datetime import datetime, timezone
     from pathlib import Path
     from . import config as config_mod
@@ -712,10 +713,15 @@ def _cmd_rules(args) -> int:
             seen.add(key)
 
     storage = open_storage(cfg)
-    try:
-        events = storage.iter_events(args.limit)
-    finally:
-        storage.close()
+    limit = max(0, int(getattr(args, "limit", 20000) or 0))
+    batch_size = max(1, min(int(getattr(args, "batch_size", 2000) or 2000),
+                           10_000))
+    since = getattr(args, "since", None)
+    until = getattr(args, "until", None)
+    event_iter = storage.iter_events_filtered(
+        since=since, until=until, batch_size=batch_size)
+    if limit:
+        event_iter = islice(event_iter, limit)
 
     def epoch(ev):
         try:
@@ -732,28 +738,60 @@ def _cmd_rules(args) -> int:
                                         "kind": kind, "hits": 0})
         row["hits"] += 1
 
-    for ev in events:
-        for rule in sigma_rules:
-            if sigma_engine_agg.matches(rule, ev):
-                rid = rule.get("id") or rule.get("title") or "sigma"
-                note(str(rid), str(rule.get("title", rid)), "sigma")
-        for alert in correlator.evaluate(ev, now=epoch(ev)):
-            meta = (alert.get("data") or {}).get("ocelli") or {}
-            rid = meta.get("rule_id") or "correlation"
-            note(str(rid), str((alert.get("data") or {}).get(
-                "alert", {}).get("signature", rid)), "correlation")
-
+    replayed = 0
+    try:
+        for ev in event_iter:
+            replayed += 1
+            for rule in sigma_rules:
+                if sigma_engine_agg.matches(rule, ev):
+                    rid = rule.get("id") or rule.get("title") or "sigma"
+                    note(str(rid), str(rule.get("title", rid)), "sigma")
+            for alert in correlator.evaluate(ev, now=epoch(ev)):
+                meta = (alert.get("data") or {}).get("ocelli") or {}
+                rid = meta.get("rule_id") or "correlation"
+                note(str(rid), str((alert.get("data") or {}).get(
+                    "alert", {}).get("signature", rid)), "correlation")
+    finally:
+        storage.close()
     rows = sorted(hits.values(), key=lambda r: (-r["hits"], r["rule"]))
     if args.json:
-        print(json.dumps({"events": len(events), "rules": rows}, indent=2))
+        print(json.dumps({"events": replayed, "rules": rows}, indent=2))
         return 0
-    print(f"replayed {len(events)} event(s)")
+    print(f"replayed {replayed} event(s)")
     if not rows:
         print("no rule matches")
         return 0
     for row in rows:
         print(f"{row['hits']:6d}  {row['kind']:<12} {row['rule']}  {row['title']}")
     return 0
+
+
+def _cmd_rollup(args) -> int:
+    import json
+    import os
+    from . import config as config_mod
+    from .pgstorage import open_storage
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    storage = open_storage(cfg)
+    try:
+        rollup = getattr(storage, "rollup_entities", None)
+        if not callable(rollup):
+            print("rollup: storage backend has no dashboard rollup", file=sys.stderr)
+            return 1
+        result = rollup(full=bool(args.full))
+        storage.audit(os.environ.get("USER") or "cli", "dashboard_rollup",
+                      detail=result)
+        print(json.dumps(result, indent=2))
+        return 0
+    except Exception as exc:
+        print(f"rollup failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        storage.close()
 
 
 def _cmd_backup(args) -> int:
@@ -1291,7 +1329,14 @@ def build_parser() -> argparse.ArgumentParser:
     rsub = p_rules.add_subparsers(dest="rules_action", required=True)
     p_rtest = rsub.add_parser("test", help="replay stored events (no writes)")
     p_rtest.add_argument("--config", default="server.json")
-    p_rtest.add_argument("--limit", type=int, default=20000)
+    p_rtest.add_argument("--limit", type=int, default=20000,
+                         help="maximum events; 0 means all retained events")
+    p_rtest.add_argument("--since", default=None,
+                         help="inclusive RFC3339 lower bound")
+    p_rtest.add_argument("--until", default=None,
+                         help="inclusive RFC3339 upper bound")
+    p_rtest.add_argument("--batch-size", type=int, default=2000,
+                         help="streaming batch size (max 10000)")
     p_rtest.add_argument("--json", action="store_true")
     p_rtest.set_defaults(func=_cmd_rules)
 
@@ -1319,6 +1364,13 @@ def build_parser() -> argparse.ArgumentParser:
     m_off.set_defaults(func=_cmd_maintenance)
     m_status = msub.add_parser("status")
     m_status.set_defaults(func=_cmd_maintenance)
+
+    p_rollup = sub.add_parser(
+        "rollup", help="build/update dashboard entity aggregates")
+    p_rollup.add_argument("--config", default="server.json")
+    p_rollup.add_argument("--full", action="store_true",
+                          help="rebuild from the first retained event")
+    p_rollup.set_defaults(func=_cmd_rollup)
 
     p_backup = sub.add_parser("backup", help="write a consistent database backup")
     p_backup.add_argument("--config", default="server.json")

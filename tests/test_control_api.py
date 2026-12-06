@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import control, maintenance, protectionsecrets, setupdraft, sigma
+from ocelli import control, maintenance, protectionsecrets, setupdraft, sigma, suppressions
 from ocelli.auth import Auth
 from ocelli.correlate import Correlator
 from ocelli.server import _build_handler
@@ -64,6 +64,7 @@ def api(tmp_path: Path, monkeypatch):
                         tmp_path / "live-restore-result.json")
     monkeypatch.setattr(control, "LIVE_RESTORE_HELPER", tmp_path / "missing-helper")
     monkeypatch.setattr(maintenance, "FILE", tmp_path / "maintenance.json")
+    monkeypatch.setattr(suppressions, "FILE", tmp_path / "suppressions.json")
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -240,3 +241,35 @@ def test_ingest_sanitizes_control_bytes(api):
     status, body = _request(base, "POST", "/ingest", event, token)
     assert status == 200, body
     assert body["accepted"] == 1
+
+
+def test_suppression_api_and_ingest_suppression(api):
+    base, token, _, _ = api
+    status, body = _request(
+        base, "POST", "/api/v1/admin/detections/suppressions",
+        {"rule_id": "SIGMA-HTTP-PATH-TRAVERSAL", "field": "data.src_ip",
+         "op": "cidr", "value": "203.0.113.0/24", "reason": "scanner"},
+        token)
+    assert status == 200, body
+    entry = body["suppression"]
+    status, body = _request(base, "GET",
+                            "/api/v1/admin/detections/suppressions",
+                            token=token)
+    assert status == 200 and len(body["suppressions"]) == 1
+
+    event = {
+        "id": "suppressed-http-1", "event_type": "http",
+        "timestamp": "2026-12-06T00:00:00Z", "source": "test",
+        "host": "host-1",
+        "data": {"src_ip": "203.0.113.5", "http": {"url": "/../../etc/passwd"}},
+    }
+    status, body = _request(base, "POST", "/ingest", event, token)
+    assert status == 200, body
+    assert body["suppressed"] == 1
+    assert body["alerts_generated"] == 0
+
+    status, body = _request(
+        base, "DELETE",
+        f"/api/v1/admin/detections/suppressions/{entry['id']}",
+        {"reauth": {"password": "correct-horse-battery"}}, token)
+    assert status == 200 and body["removed"] is True

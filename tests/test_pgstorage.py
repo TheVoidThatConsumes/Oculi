@@ -169,6 +169,43 @@ def test_postgres_concurrent_queries_use_bounded_pool(pg, tmp_path: Path):
     assert len(s._connections) <= s._pool_size
 
 
+def test_postgres_streams_backtest_batches(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path), tenant="tenant-a")
+    for i in range(3):
+        s.insert({
+            "id": f"batch-{i}", "event_type": "flow", "source": "test",
+            "host": "sensor", "timestamp": f"2026-12-06T00:00:0{i}Z",
+            "tenant": "tenant-a", "data": {"src_ip": "192.0.2.1"},
+        })
+    rows = list(s.iter_event_batches(batch_size=1))
+    assert [r["id"] for r in rows] == ["batch-0", "batch-1", "batch-2"]
+
+
+def test_postgres_dashboard_entity_rollup(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path), tenant="tenant-a")
+    s.insert({
+        "id": "rollup-1", "event_type": "flow", "source": "test",
+        "host": "rollup-host", "timestamp": "2026-12-06T00:00:00Z",
+        "tenant": "tenant-a",
+        "data": {"src_ip": "198.51.100.8", "dest_ip": "192.0.2.9"},
+    })
+    result = s.rollup_entities()
+    assert result["watermark"] >= 1
+    out = s.search(size=1, aggs=[
+        {"name": "src", "type": "terms", "field": "data.src_ip"},
+        {"name": "src_card", "type": "cardinality", "field": "data.src_ip"},
+        {"name": "host", "type": "terms", "field": "host"},
+    ])
+    assert "198.51.100.8" in {
+        b["key"] for b in out["aggregations"]["src"]["buckets"]}
+    assert out["aggregations"]["src_card"]["value"] >= 1
+    assert "rollup-host" in {
+        b["key"] for b in out["aggregations"]["host"]["buckets"]}
+    assert out["aggregations"]["src"].get("rollup") is True
+
+
 def test_postgres_key_store(pg, tmp_path: Path):
     admin_dsn, app_dsn = pg
     store = PostgresKeyStore(app_dsn)

@@ -14,9 +14,13 @@ API says so, and restarting the server resets the ranking.
 """
 from __future__ import annotations
 
+import json
+import os
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from . import mitre
@@ -120,10 +124,81 @@ class RiskEngine:
     MAX_ENTITIES = 5000
     HALF_LIFE_SECONDS = 12 * 3600
 
-    def __init__(self):
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(path) if path else None
         self._scores: dict[tuple[str, str], dict[str, Any]] = {}
         self._lock = threading.Lock()
         self.total_alerts = 0
+        self._last_save = 0.0
+        self._load()
+
+    def _load(self) -> None:
+        if not self.path:
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, dict) or raw.get("version") != 1:
+            return
+        try:
+            self.total_alerts = int(raw.get("total_alerts") or 0)
+        except (TypeError, ValueError):
+            self.total_alerts = 0
+        for row in raw.get("entries") or []:
+            if not isinstance(row, dict):
+                continue
+            kind = str(row.get("kind") or "")
+            entity = str(row.get("entity") or "")
+            if not kind or not entity:
+                continue
+            self._scores[(kind, entity)] = {
+                "kind": kind, "entity": entity,
+                "score": float(row.get("score") or 0.0),
+                "alerts": int(row.get("alerts") or 0),
+                "first": float(row.get("first") or time.time()),
+                "last": float(row.get("last") or time.time()),
+                "techniques": set(str(t) for t in (row.get("techniques") or [])),
+            }
+        self._last_save = time.time()
+
+    def _save_locked(self) -> None:
+        if not self.path:
+            return
+        entries = []
+        for row in self._scores.values():
+            entries.append({
+                "kind": row["kind"], "entity": row["entity"],
+                "score": float(row["score"]), "alerts": int(row["alerts"]),
+                "first": float(row["first"]), "last": float(row["last"]),
+                "techniques": sorted(row.get("techniques") or []),
+            })
+        document = {"version": 1, "total_alerts": self.total_alerts,
+                    "entries": entries}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.parent / f".{self.path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(document, handle, separators=(",", ":"))
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path)
+            os.chmod(self.path, 0o600)
+        finally:
+            try:
+                tmp.unlink()
+            except FileNotFoundError:
+                pass
+        self._last_save = time.time()
+
+    def _maybe_save_locked(self, now: float) -> None:
+        if self.path and now - self._last_save >= 2.0:
+            try:
+                self._save_locked()
+            except OSError:
+                pass
 
     def _decay(self, entry: dict[str, Any], now: float) -> None:
         elapsed = max(0.0, now - float(entry.get("last", now)))
@@ -166,6 +241,7 @@ class RiskEngine:
                 )
                 for key, _ in ranked[:len(self._scores) - self.MAX_ENTITIES]:
                     self._scores.pop(key, None)
+            self._maybe_save_locked(current)
 
     def top(self, limit: int = 10, now: float | None = None) -> list[dict]:
         current = time.time() if now is None else float(now)
