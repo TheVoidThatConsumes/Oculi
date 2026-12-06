@@ -520,6 +520,27 @@ function syncHash() {
   const h = path + (qs ? ('?' + qs) : '');
   if (location.hash !== h) history.replaceState(null, '', h);
 }
+function labelTables(root) {
+  root.querySelectorAll('table:not(.flow-table)').forEach((table) => {
+    const heads = [...table.querySelectorAll('thead th')]
+      .map((th) => th.textContent.trim());
+    table.querySelectorAll('tbody tr').forEach((row) => {
+      [...row.children].forEach((cell, i) => {
+        if (!cell.dataset.label) cell.dataset.label = heads[i] || '';
+      });
+    });
+  });
+}
+
+function setNavOpen(open) {
+  const button = document.getElementById('navToggle');
+  document.body.dataset.navOpen = open ? 'true' : 'false';
+  if (button) {
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    button.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+  }
+}
+
 function render() {
   const scMode = ['sc', 'dependencies', 'reports', 'sc-overview'].includes(s().view);
   const logoMark = document.getElementById('logoMark');
@@ -546,7 +567,12 @@ function render() {
     if (siemNav) siemNav.hidden = true;
     if (scNav) scNav.hidden = true;
   }
-  document.querySelectorAll('.nav[data-sec]').forEach((n) => n.classList.toggle('on', n.dataset.sec === s().sec));
+  document.querySelectorAll('.nav[data-sec]').forEach((n) => {
+    const active = n.dataset.sec === s().sec;
+    n.classList.toggle('on', active);
+    if (active) n.setAttribute('aria-current', 'page');
+    else n.removeAttribute('aria-current');
+  });
   document.querySelectorAll('.tab').forEach((t) => {
     if (t.dataset.view === 'siem') t.hidden = s().siemAvailable === false;
     t.classList.toggle('on', t.dataset.view === (scMode ? 'sc' : 'siem'));
@@ -584,6 +610,7 @@ function render() {
   }
   document.body.classList.remove('topology-open');
   app.innerHTML = html;
+  labelTables(app);
   wirePanels();
   applyMap(); wireMap(); wireFlowMap(); syncHash();
   if (s().view === 'hunting') wireHunting();
@@ -1474,6 +1501,14 @@ function openCase(g) {
 }
 
 function onClick(e) {
+  if (e.target.closest('#navToggle')) {
+    setNavOpen(document.body.dataset.navOpen !== 'true');
+    return;
+  }
+  if (document.body.dataset.navOpen === 'true'
+      && !e.target.closest('.sidenav')) {
+    setNavOpen(false);
+  }
   const pivot = e.target.closest('[data-pivot-field]');
   if (pivot) {
     const filters = [{ field: pivot.dataset.pivotField, op: 'eq', value: pivot.dataset.pivotValue }];
@@ -1690,8 +1725,10 @@ function onClick(e) {
   const row = e.target.closest('#app tbody tr[data-idx]'); if (row) { const i = parseInt(row.dataset.idx, 10); const ev = s().data && s().data.hits && s().data.hits[i]; if (ev) openEvent(ev); return; }
   const hrow = e.target.closest('#app tbody tr[data-hidx]'); if (hrow) { const i = parseInt(hrow.dataset.hidx, 10); const ev = s().hunt && s().hunt.data && s().hunt.data.hits && s().hunt.data.hits[i]; if (ev) openEvent(ev); return; }
   const loadReport = e.target.closest('[data-act="load-report"]'); if (loadReport) { const f = document.getElementById('file'); if (f) f.click(); return; }
-  const nav = e.target.closest('.nav[data-sec]'); if (nav) { router.go(nav.dataset.sec); return; }
-  const tab = e.target.closest('.tab[data-view]'); if (tab) { router.go(tab.dataset.view === 'sc' ? 'sc-overview' : 'overview'); return; }
+  const nav = e.target.closest('.nav[data-sec]');
+  if (nav) { setNavOpen(false); router.go(nav.dataset.sec); return; }
+  const tab = e.target.closest('.tab[data-view]');
+  if (tab) { setNavOpen(false); router.go(tab.dataset.view === 'sc' ? 'sc-overview' : 'overview'); return; }
   const pill = e.target.closest('.pill[data-type]'); if (pill) { store.set({ eventType: s().eventType === pill.dataset.type ? '' : pill.dataset.type, page: 0 }); load(); return; }
   const pg = e.target.closest('.pg[data-pg]'); if (pg) { store.set({ page: Math.max(0, s().page + parseInt(pg.dataset.pg)) }); load(); return; }
   const th = e.target.closest('th[data-k]'); if (th) { const k = th.dataset.k; store.set({ sort: s().sort.key === k ? { key: k, dir: -s().sort.dir } : { key: k, dir: 1 }, page: 0 }); load(); return; }
@@ -2015,6 +2052,10 @@ async function boot() {
         && (!login || login.hidden)) {
       const search = document.getElementById('search');
       if (search && search.offsetParent !== null) { e.preventDefault(); search.focus(); }
+      return;
+    }
+    if (e.key === 'Escape' && document.body.dataset.navOpen === 'true') {
+      setNavOpen(false);
       return;
     }
     if (e.key === 'Escape' && !flyout.hidden) flyout.hidden = true;

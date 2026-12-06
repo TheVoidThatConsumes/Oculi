@@ -114,7 +114,7 @@ function stepState(data, id) {
 
 function stepBadge(state) {
   if (state === 'complete' || state === 'configured') return 'yes';
-  if (state === 'pending') return 'warn';
+  if (state === 'pending' || state === 'draft') return 'warn';
   if (state === 'optional') return 'unknown';
   return 'unknown';
 }
@@ -123,6 +123,7 @@ function stepText(state) {
   if (state === 'complete') return 'complete';
   if (state === 'configured') return 'configured';
   if (state === 'pending') return 'pending';
+  if (state === 'draft') return 'draft saved';
   if (state === 'optional') return 'optional';
   return 'not reported';
 }
@@ -678,14 +679,18 @@ function dataStage(state, data) {
 function summaryRows(state, data) {
   const draft = readDraft() || {};
   const skipped = draft.skipped || {};
+  const tlsDraft = draftSectionPresent(state, 'tls');
+  const dataDraft = draftSectionPresent(state, 'data');
+  const tlsState = stepState(data, 'tls');
+  const protectionState = stepState(data, 'protection');
   const rows = [
     ['System check', 'complete', 'Capabilities and setup API checked'],
     ['Admin identity', adminComplete(data) ? 'complete' : skipped.admin ? 'skipped' : 'pending',
       adminComplete(data) ? 'Administrator recorded by Ocelli' : 'Bootstrap administrator is not recorded'],
-    ['Network & TLS', stepState(data, 'tls') === 'complete' ? 'complete' : skipped.tls ? 'skipped' : stepText(stepState(data, 'tls')),
-      stepState(data, 'tls') === 'complete' ? 'TLS reported complete' : 'Listener/certificate work remains installer-managed'],
-    ['Data & protection', stepState(data, 'protection') === 'configured' || stepState(data, 'protection') === 'complete' ? 'complete' : skipped.data ? 'skipped' : 'optional',
-      'Configure retention, off-site protection, and a recovery kit from Settings'],
+    ['Network & TLS', tlsDraft ? 'draft' : tlsState === 'complete' ? 'complete' : skipped.tls ? 'skipped' : stepText(tlsState),
+      tlsDraft ? 'Draft saved; live TLS is unchanged until applied' : tlsState === 'complete' ? 'TLS reported complete' : 'Listener/certificate work remains installer-managed'],
+    ['Data & protection', dataDraft ? 'draft' : protectionState === 'configured' || protectionState === 'complete' ? 'complete' : skipped.data ? 'skipped' : 'optional',
+      dataDraft ? 'Draft saved; retention and protection are unchanged until applied' : 'Configure retention, off-site protection, and a recovery kit from Settings'],
   ];
   return rows.map(([label, st, detail]) => `<div class="setup-summary-row"><span>${C.esc(label)}</span>${C.capabilityBadge(stepBadge(st === 'skipped' ? 'optional' : st === 'pending' ? 'pending' : st), st)}<span class="dim">${C.esc(detail)}</span></div>`).join('');
 }
@@ -715,11 +720,15 @@ function reviewStage(state, data) {
 }
 
 function completionScreen(state, data) {
+  const drafts = draftSectionPresent(state, 'tls')
+    || draftSectionPresent(state, 'data');
   return `<div class="setup-complete">
     <div class="setup-checkmark" aria-hidden="true">✓</div>
     <div class="eyebrow">Setup</div>
     <h2>Setup complete</h2>
     <p>An administrator is recorded by the control plane. Optional stages can be finished from Settings at any time.</p>
+    ${drafts ? C.callout('warn', 'Saved drafts are not applied',
+      'The Network/TLS and Data & protection drafts are stored on the server but have not changed the live configuration. Apply them from the installer or Settings › Protection, then refresh this page.') : ''}
     <div class="setup-complete-actions">
       <a class="btn pri" href="${state.siemAvailable ? '#/overview' : '#/sc-overview'}">${state.siemAvailable ? 'Open SIEM' : 'Open Supply Chain'}</a>
       <a class="btn" href="#/settings">Open Settings</a>

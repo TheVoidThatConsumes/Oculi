@@ -218,6 +218,7 @@ body[data-product="sc"] .panel-action a{color:var(--sc-accent);}
 }
 .iconbtn:hover{background:var(--surface-2);color:var(--text);}
 .iconbtn svg{width:17px;height:17px;display:block;}
+.navtoggle{display:none;flex:none;}
 #themeToggle .icon-moon{display:none;}
 [data-mode="dark"] #themeToggle .icon-sun{display:none;}
 [data-mode="dark"] #themeToggle .icon-moon{display:block;}
@@ -1165,14 +1166,19 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
   .logo-tag{display:none;}
   .logo-name{font-size:17px;}
   .app-shell{flex-direction:column;}
+  .navtoggle{display:inline-flex;}
   .sidenav{
-    position:static;top:auto;width:100%;height:auto;flex:none;
-    flex-direction:row;align-items:center;gap:2px;
-    padding:7px 12px;border-right:0;border-bottom:1px solid var(--sidebar-border);
-    overflow-x:auto;overflow-y:hidden;
+    display:none;position:fixed;top:64px;left:0;right:0;width:100%;
+    height:auto;max-height:calc(100vh - 64px);flex:none;z-index:90;
+    flex-direction:column;align-items:stretch;gap:2px;
+    padding:8px 12px 12px;border-right:0;
+    border-bottom:1px solid var(--sidebar-border);
+    background:var(--sidebar);box-shadow:var(--shadow-md);
+    overflow-y:auto;overflow-x:hidden;
   }
-  .nav-group,.nav-footer{display:none;}
-  .nav{min-height:34px;padding:7px 10px;margin:0;font-size:12.5px;flex:none;}
+  body[data-nav-open="true"] .sidenav:not([hidden]){display:flex;}
+  .nav-group,.nav-footer{display:block;}
+  .nav{min-height:42px;padding:9px 12px;margin:0;font-size:13px;flex:none;width:100%;}
   .nav-label{display:inline;}
   .nav .ic{width:16px;height:16px;}
   .nav .ic svg{width:16px;height:16px;}
@@ -1188,7 +1194,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
   .logo-mark{width:32px;height:32px;}
   .live{display:none;}
   .app-shell{min-height:100vh;}
-  .sidenav{top:0;}
+  .sidenav{top:58px;max-height:calc(100vh - 58px);}
   .toolbar{position:static;padding:10px 12px;}
   .searchwrap{flex-basis:100%;order:-2;}
   .toolbar-sep{display:none;}
@@ -1246,4 +1252,24 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
   .shell{padding:0;}
   .panel{break-inside:avoid;box-shadow:none;}
   body{background:#fff;color:#000;}
+}
+
+/* Narrow-width cards for data tables; keeps actions and status visible. */
+@media (max-width:680px){
+  table:not(.flow-table){border-collapse:separate;border-spacing:0;}
+  table:not(.flow-table) thead{display:none;}
+  table:not(.flow-table) tbody tr{
+    display:block;margin:0 0 10px;padding:8px 10px;
+    border:1px solid var(--border);border-radius:8px;background:var(--surface);
+  }
+  table:not(.flow-table) tbody td{
+    display:grid;grid-template-columns:minmax(88px,34%) 1fr;
+    gap:10px;padding:7px 0;border:0;text-align:left;vertical-align:top;
+  }
+  table:not(.flow-table) tbody td::before{
+    content:attr(data-label);color:var(--muted);font-size:10.5px;
+    font-weight:600;letter-spacing:.04em;text-transform:uppercase;
+  }
+  table:not(.flow-table) tbody td[colspan]{display:block;text-align:center;}
+  table:not(.flow-table) tbody td[colspan]::before{display:none;}
 }
