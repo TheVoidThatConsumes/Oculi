@@ -1693,3 +1693,32 @@ def test_shipper_dead_letters_rejected_batch(tmp_path: Path):
     assert row["error"] == "schema"
     assert row["events"][0]["id"] == "bad"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_wyrm_device_inventory_contract():
+    ev = {
+        "event_type": "inventory",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "source": "wyrm-devices",
+        "host": "sensor",
+        "sensor_id": "sensor-wifi-01-wifi",
+        "id": "wyrm-devices:test",
+        "data": {"device": {
+            "mac": "aa:bb:cc:dd:ee:ff", "kind": "ap",
+            "vendor": "Example", "ssids": ["lab"], "channels": [6],
+            "pmf": True, "first_seen": "2026-12-01T00:00:00Z",
+            "last_seen": "2026-12-01T00:00:00Z",
+            "counters": {"frames": 10, "beacons": 8},
+        }},
+    }
+    validate_event_contract(ev)
+    for field, value in (("mac", "nope"), ("kind", "client"),
+                         ("channels", ["6"])):
+        bad = json.loads(json.dumps(ev))
+        bad["data"]["device"][field] = value
+        with pytest.raises(ValidationError):
+            validate_event_contract(bad)
+    bad = json.loads(json.dumps(ev))
+    bad["event_type"] = "alert"
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)

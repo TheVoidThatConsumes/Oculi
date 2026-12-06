@@ -20,6 +20,7 @@ from .schema import ValidationError, validate_event
 WYRM_IDS_SOURCES = {"wyrm", "wyrm-ids"}
 WYRM_SOURCES = WYRM_IDS_SOURCES | {
     "wyrm-vpn", "wyrm-honeypot", "wyrm-health", "wyrm-rf",
+    "wyrm-devices",
 }
 
 
@@ -141,6 +142,35 @@ def validate_event_contract(event: dict[str, Any]) -> None:
         if hp.get("throttled_count") is not None:
             _require_int(hp.get("throttled_count"),
                          "data.honeypot.throttled_count")
+    elif source == "wyrm-devices":
+        if event.get("event_type") != "inventory":
+            raise ValidationError("wyrm device events must have event_type='inventory'")
+        device = _require_dict(data.get("device"), "data.device")
+        mac = _require_string(device.get("mac"), "data.device.mac").lower()
+        if len(mac) != 17 or mac.count(":") != 5:
+            raise ValidationError("data.device.mac must be a MAC address")
+        if device.get("kind") not in ("ap", "device"):
+            raise ValidationError("data.device.kind must be ap or device")
+        for field in ("ssids", "channels"):
+            values = device.get(field, [])
+            if not isinstance(values, list):
+                raise ValidationError(f"data.device.{field} must be a list")
+        for channel in device.get("channels", []):
+            _require_int(channel, "data.device.channels", 1, 233)
+        counters = device.get("counters", {})
+        if not isinstance(counters, dict):
+            raise ValidationError("data.device.counters must be an object")
+        for value in counters.values():
+            _require_int(value, "data.device.counters")
+        if device.get("pmf") is not None and not isinstance(device.get("pmf"), bool):
+            raise ValidationError("data.device.pmf must be a boolean or null")
+        if device.get("signal_mean_dbm") is not None:
+            _require_int(device.get("signal_mean_dbm"),
+                         "data.device.signal_mean_dbm", -120, 0)
+        for field in ("vendor", "first_seen", "last_seen",
+                      "beacon_fingerprint", "rsn_digest"):
+            if device.get(field) is not None:
+                _require_string(device.get(field), f"data.device.{field}")
     elif source == "wyrm-health":
         if event.get("event_type") != "health":
             raise ValidationError("wyrm health events must have event_type='health'")

@@ -32,6 +32,7 @@ MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 # threshold is right for Wyrm health but would make daily inventory look dead.
 _SOURCE_STALE_AFTER = {
     "wyrm-health": 900,
+    "wyrm-devices": 86_400,
     "fim": 7_200,
     "sca": 7_200,
     "inventory": 172_800,

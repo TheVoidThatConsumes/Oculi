@@ -174,18 +174,24 @@ async function loadWyrmwood(force = false) {
     size: 5, offset: 0, event_types: ['health'],
     filters: [{ field: 'source', op: 'eq', value: 'wyrm-health' }],
   };
+  const devicesQ = {
+    size: 200, offset: 0, event_type: 'inventory', sort: 'ts', order: 'desc',
+    filters: [{ field: 'source', op: 'eq', value: 'wyrm-devices' }],
+  };
   const since = sinceISO(s().range); if (since) {
-    q.since = since; healthQ.since = since;
+    q.since = since; healthQ.since = since; devicesQ.since = since;
   }
   wyrmPromise = (async () => {
     try {
-      const [alerts, status, health] = await Promise.all([
-        api.search(q), api.status(), api.search(healthQ)]);
-      wyrmCache = { alerts, status, health: (health.hits || [])[0] || null };
+      const [alerts, status, health, devices] = await Promise.all([
+        api.search(q), api.status(), api.search(healthQ), api.search(devicesQ)]);
+      wyrmCache = {
+        alerts, status, health: (health.hits || [])[0] || null, devices,
+      };
       wyrmAt = Date.now();
       return wyrmCache;
     } catch (_) {
-      wyrmCache = { alerts: null, status: null, health: null };
+      wyrmCache = { alerts: null, status: null, health: null, devices: null };
       wyrmAt = Date.now();
       return wyrmCache;
     } finally {

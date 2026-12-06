@@ -53,6 +53,8 @@ function edgeSection(state) {
   const honey = B_('honeypot_outcomes');
   const rf = B_('rf_events');
   const hosts = B_('hosts');
+  const deviceHits = ((edge.devices || {}).hits) || [];
+  const deviceTotal = (edge.devices || {}).total || 0;
   const healthData = (edge.health && edge.health.data) || {};
   const hh = healthData.health || {};
   const sink = hh.sink || {};
@@ -67,6 +69,7 @@ function edgeSection(state) {
     ['VPN', sourceCount('wyrm-vpn'), 'VPN lifecycle/auth'],
     ['Honeypot', sourceCount('wyrm-honeypot'), 'interaction alerts'],
     ['RF / jamming', sourceCount('wyrm-rf'), 'RF observations'],
+    ['Devices', deviceTotal, 'wireless inventory'],
     ['Sensors', `${active}`, stale ? `${stale} stale` : (inactive ? `${inactive} historical` : 'all live')],
   ];
   const sigRows = signatures.length ? signatures.map((s) => {
@@ -126,6 +129,38 @@ function edgeSection(state) {
       </div>
     </details>`;
   }).join('') || '<div class="empty">no recent edge alerts</div>';
+  const deviceRows = deviceHits.slice(0, 10).map((ev) => {
+    const d = (ev.data || {}).device || {};
+    const seen = d.last_seen ? new Date(d.last_seen).toLocaleString(
+      undefined, { dateStyle: 'short', timeStyle: 'short' }) : '—';
+    return `<tr>
+      <td><span class="mono">${C.esc(d.mac || '')}</span></td>
+      <td>${C.esc(d.kind || '')}</td>
+      <td>${C.esc(d.vendor || '—')}</td>
+      <td>${C.esc(d.ssid || (d.ssids || []).join(', ') || '—')}</td>
+      <td class="dim">${C.esc(seen)}</td>
+      <td class="num">${C.esc(String((d.counters || {}).frames || 0))}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="6" class="empty">no device inventory yet</td></tr>';
+  const peerRows = hits.filter((ev) => {
+    const d = ev.data || {};
+    return !!(d.vpn || d.honeypot);
+  }).slice(0, 10).map((ev) => {
+    const d = ev.data || {};
+    const vpn = d.vpn || {};
+    const hp = d.honeypot || {};
+    const when = ev.timestamp ? new Date(ev.timestamp).toLocaleString(
+      undefined, { dateStyle: 'short', timeStyle: 'short' }) : '—';
+    const component = d.vpn ? 'VPN' : 'Honeypot';
+    const peer = vpn.peer || vpn.remote_gateway || hp.peer_ip || '—';
+    const detail = d.vpn ? (vpn.event || '') : (hp.service || hp.outcome || '');
+    return `<tr>
+      <td>${C.esc(component)}</td>
+      <td class="mono">${C.esc(peer)}</td>
+      <td>${C.esc(detail)}</td>
+      <td class="dim">${C.esc(when)}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="4" class="empty">no VPN or honeypot peers yet</td></tr>';
   const signal = B_('over_time');
   return `<div class="panel edgepanel">
     <div class="edgehead">
@@ -160,6 +195,14 @@ function edgeSection(state) {
         <div><h4>RF observations</h4>${rf.length ? rf.map((x) => `<div class="bar"><span class="nm">${C.esc(x.key)}</span><span class="vl">${x.count}</span></div>`).join('') : C.empty('no RF events')}</div>
       </div>`)}
       ${C.panel('Reporting hosts', hosts.length ? hosts.map((h) => `<div class="bar pivot" data-pivot-field="host" data-pivot-value="${C.esc(h.key)}"><span class="nm">${C.esc(h.key)}</span><span class="vl">${h.count}</span></div>`).join('') : C.empty('no hosts'))}
+    </div>
+    <div class="grid">
+      ${C.panel('Observed wireless devices',
+        `<table class="edgetable"><thead><tr><th>MAC</th><th>Kind</th><th>Vendor</th><th>SSID</th><th>Last seen</th><th>Frames</th></tr></thead><tbody>${deviceRows}</tbody></table>`,
+        '', `<span class="table-hint">${deviceTotal} tracked</span>`)}
+      ${C.panel('VPN and honeypot peers',
+        `<table class="edgetable"><thead><tr><th>Component</th><th>Peer</th><th>Event / service</th><th>When</th></tr></thead><tbody>${peerRows}</tbody></table>`,
+        '', '<span class="table-hint">recent edge activity</span>')}
     </div>
     <details class="edge-more">
       <summary>Sensor system, capture loss and ingest hygiene</summary>

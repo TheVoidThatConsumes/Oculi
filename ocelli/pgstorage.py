@@ -99,6 +99,7 @@ _FIELD_META: dict[str, str] = {
     "data.alert.severity": "alert_severity",
     "data.alert.severity_label": "severity_label",
     "data.vpn.event": "vpn_event",
+    "data.vpn.peer": "vpn_peer",
     "data.vpn.remote_gateway": "remote_gateway",
     "data.honeypot.outcome": "honeypot_outcome",
     "data.honeypot.peer_ip": "peer_ip",
@@ -107,6 +108,10 @@ _FIELD_META: dict[str, str] = {
     "data.wifi.vendor": "wifi_vendor",
     "data.wifi.src_mac": "wifi_src_mac",
     "data.wifi.dest_mac": "wifi_dest_mac",
+    "data.device.mac": "device_mac",
+    "data.device.kind": "device_kind",
+    "data.device.vendor": "device_vendor",
+    "data.device.ssid": "device_ssid",
 }
 _TOP_COLUMNS = {"event_type", "source", "host", "event_id", "ts", "timestamp"}
 _META_INVERSE = {
@@ -753,7 +758,12 @@ class PostgresStorage(Storage):
                 if total == 0:
                     total = None
             if total is None:
-                cur.execute(f"SELECT count(*) AS n FROM events{where}", params)
+                # Exact counts over millions of rows cost as much as the
+                # search itself. Stop at 10,001 so the UI can show "10,000+".
+                cur.execute(
+                    "SELECT count(*) AS n FROM ("
+                    f"SELECT 1 FROM events{where} LIMIT 10001"
+                    ") AS capped", params)
                 total = int(cur.fetchone()["n"])
             cur.execute(
                 f"SELECT id, tenant_id, payload_enc FROM events{where} "
@@ -979,7 +989,8 @@ class PostgresStorage(Storage):
                     h["ack_status"] = st["status"] if st else "open"
                     h["ack_assignee"] = st["assignee"] if st else None
                     h["ack_note"] = st["note"] if st else None
-        return {"total": total, "hits": hits, "aggregations": out_aggs}
+        return {"total": total, "total_capped": total > 10000,
+                "hits": hits, "aggregations": out_aggs}
 
     def close(self) -> None:
         with self._connections_lock:

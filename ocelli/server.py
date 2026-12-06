@@ -828,6 +828,14 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 err["scimType"] = exc.scim_type
             self._json(exc.status, err)
             return
+        if method in ("POST", "PUT", "PATCH", "DELETE") and status < 300:
+            target = ""
+            if isinstance(payload, dict):
+                target = str(payload.get("userName") or "")
+            if not target:
+                target = path.rstrip("/").rsplit("/", 1)[-1][:64]
+            self._audit(f"scim_{method.lower()}", target=target,
+                        detail={"status": status}, actor="scim", critical=True)
         if status == 204:
             self.send_response(204)
             self.send_header("Cache-Control", "no-store")
