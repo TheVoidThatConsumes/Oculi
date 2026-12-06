@@ -1111,6 +1111,7 @@ def _cmd_restore(args) -> int:
     import subprocess
     from pathlib import Path
     from . import config as config_mod
+    from .pgstorage import pg_connection_env
     from .storage import Storage
 
     try:
@@ -1139,10 +1140,11 @@ def _cmd_restore(args) -> int:
             subprocess.run(["pg_restore", "--list", str(archive)],
                            check=True, stdout=subprocess.DEVNULL,
                            stderr=subprocess.PIPE)
+            env, database = pg_connection_env(dsn)
             subprocess.run(
                 ["pg_restore", "--clean", "--if-exists", "--no-owner",
-                 "--no-acl", "-d", dsn, str(archive)],
-                check=True)
+                 "--no-acl", "-d", database, str(archive)],
+                check=True, env=env)
         except (OSError, subprocess.CalledProcessError) as exc:
             print(f"restore failed: {exc}", file=sys.stderr)
             return 1

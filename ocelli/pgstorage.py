@@ -19,6 +19,7 @@ from queue import Empty, LifoQueue
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from .storage import (
     Storage, MAX_ATTACHMENT_BYTES, _SOURCE_STALE_AFTER,
@@ -29,6 +30,29 @@ from .envelope import EnvelopeCipher, EnvelopeError
 
 def _dump(value, **kwargs):
     return json.dumps(sanitize.sanitize_json(value), **kwargs)
+
+
+def pg_connection_env(dsn: str) -> tuple[dict[str, str], str]:
+    """Build libpq env vars without putting the password in argv."""
+    parts = urlsplit(str(dsn))
+    env = os.environ.copy()
+    if parts.password:
+        env["PGPASSWORD"] = unquote(parts.password)
+    if parts.hostname:
+        env["PGHOST"] = parts.hostname
+    if parts.port:
+        env["PGPORT"] = str(parts.port)
+    if parts.username:
+        env["PGUSER"] = unquote(parts.username)
+    database = unquote(parts.path.lstrip("/")) or "postgres"
+    env["PGDATABASE"] = database
+    for key in ("sslmode", "connect_timeout"):
+        values = [item for item in parts.query.split("&")
+                  if item.startswith(key + "=")]
+        if values:
+            value = values[0].split("=", 1)[1]
+            env["PG" + key.upper()] = unquote(value)
+    return env, database
 
 # Metadata field paths exposed to the SIEM search UI.  Keep this explicit:
 # anything not in this map is not searchable in encrypted Postgres mode.
@@ -499,10 +523,11 @@ class PostgresStorage(Storage):
     def backup(self, dest: str | Path) -> Path:
         target = Path(dest)
         target.parent.mkdir(parents=True, exist_ok=True)
+        env, database = pg_connection_env(self.backup_dsn)
         subprocess.run(
             ["pg_dump", "--format=custom", "--no-owner", "--no-acl",
-             "--file", str(target), self.backup_dsn],
-            check=True, capture_output=True)
+             "--file", str(target), database],
+            check=True, capture_output=True, env=env)
         try:
             target.chmod(0o600)
         except OSError:

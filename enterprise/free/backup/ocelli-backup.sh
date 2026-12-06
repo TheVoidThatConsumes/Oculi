@@ -53,11 +53,11 @@ if [ -n "$CREDENTIALS" ] && [ -s "$CREDENTIALS/ocelli-pg-password" ]; then
     PGPW_FILE="$CREDENTIALS/ocelli-pg-password"
 fi
 PGPW="$(cat "$PGPW_FILE")"
-docker exec -e PGPASSWORD="$PGPW" ocelli-free-postgres \
+PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
     pg_dump -U postgres -Fc -Z 9 -d ocelli > "$STAGING/ocelli.dump"
-docker exec -e PGPASSWORD="$PGPW" ocelli-free-postgres \
+PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
     pg_dump -U postgres -Fc -Z 9 -d keycloak > "$STAGING/keycloak.dump"
-docker exec -e PGPASSWORD="$PGPW" ocelli-free-postgres \
+PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
     pg_dumpall -U postgres --globals-only > "$STAGING/globals.sql"
 
 # Consistent OpenBao raft snapshot; config and recovery material are also in

@@ -50,3 +50,15 @@ def test_restore_keeps_a_safety_copy_of_a_corrupt_database(tmp_path: Path):
     safe = target.with_name(target.name + ".pre-restore")
     assert safe.read_bytes() == b"not a sqlite database"
     assert Storage(target).counts() == {"flow": 1}
+
+
+def test_postgres_connection_env_keeps_password_out_of_argv():
+    from ocelli.pgstorage import pg_connection_env
+    env, database = pg_connection_env(
+        "postgresql://backup:p%40ss@db.example:15432/ocelli?sslmode=require")
+    assert database == "ocelli"
+    assert env["PGPASSWORD"] == "p@ss"
+    assert env["PGHOST"] == "db.example"
+    assert env["PGPORT"] == "15432"
+    assert env["PGUSER"] == "backup"
+    assert env["PGSSLMODE"] == "require"
