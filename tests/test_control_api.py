@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import control, maintenance, protectionsecrets, setupdraft
+from ocelli import control, maintenance, protectionsecrets, setupdraft, sigma
 from ocelli.auth import Auth
 from ocelli.correlate import Correlator
 from ocelli.server import _build_handler
@@ -46,8 +46,10 @@ def api(tmp_path: Path, monkeypatch):
     auth.add_user("victim", "victim-password-123", role="viewer")
     auth.save_users()
     storage = Storage(tmp_path / "events.db")
+    sigma_rules = sigma.load_rules(
+        Path(__file__).resolve().parents[1] / "ocelli" / "rules" / "sigma")
     handler = _build_handler(storage, auth, Correlator(), None, [], {},
-                             tmp_path, [])
+                             tmp_path, sigma_rules=sigma_rules)
     handler.tls = True
     from http.server import ThreadingHTTPServer
 
@@ -194,3 +196,47 @@ def test_live_restore_status_and_strong_step_up(api):
          "reauth": {"password": "correct-horse-battery"}}, token)
     assert status == 400
     assert "helper" in body["error"]
+
+
+def test_detection_coverage_and_risk_api(api):
+    base, token, _, _ = api
+    status, body = _request(base, "GET", "/api/detections", token=token)
+    assert status == 200
+    coverage = body.get("coverage") or {}
+    assert coverage["tagged_rules"] >= 45
+    assert coverage["techniques"]
+
+    alert = {
+        "event_type": "alert",
+        "timestamp": "2026-12-04T00:00:00Z",
+        "source": "test",
+        "host": "host-1",
+        "data": {
+            "src_ip": "203.0.113.5",
+            "alert": {
+                "signature": "test alert", "category": "credential-access",
+                "severity": 1,
+                "metadata": {"confidence": [90],
+                             "mitre_technique_id": ["T1110"]},
+            },
+        },
+    }
+    status, body = _request(base, "POST", "/ingest", alert, token)
+    assert status == 200, body
+    status, body = _request(base, "GET", "/api/risk", token=token)
+    assert status == 200
+    assert any(row["entity"] == "203.0.113.5" and row["kind"] == "ip"
+               for row in body["entities"])
+
+
+def test_ingest_sanitizes_control_bytes(api):
+    base, token, _, _ = api
+    event = {
+        "id": "control-bytes-1", "event_type": "http",
+        "timestamp": "2026-12-06T00:00:00Z", "source": "test",
+        "host": "host-1",
+        "data": {"http": {"method": "\x05\x04\x00", "url": "/"}},
+    }
+    status, body = _request(base, "POST", "/ingest", event, token)
+    assert status == 200, body
+    assert body["accepted"] == 1

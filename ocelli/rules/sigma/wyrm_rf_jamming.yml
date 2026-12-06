@@ -4,7 +4,7 @@ status: experimental
 description: Wyrm RF telemetry shows a management-frame visibility drop combined with noise or congestion evidence.
 references:
   - https://attack.mitre.org/techniques/T1465/
-tags: [attack.impact, attack.t1465]
+tags: [attack.impact, attack.t1498]
 level: high
 detection:
   selection:

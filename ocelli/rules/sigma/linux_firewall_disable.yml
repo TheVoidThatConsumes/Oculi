@@ -1,0 +1,23 @@
+title: System firewall disabled or flushed
+id: SIGMA-LNX-FIREWALL-DISABLE
+status: stable
+description: A command attempted to flush or disable the host firewall.
+references:
+  - https://attack.mitre.org/techniques/T1562/004/
+author: Ocelli Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.defense_evasion, attack.t1562.004]
+level: high
+confidence: 80
+detection:
+  audit:
+    event_type: auditd
+    type: EXECVE
+    a2|re: '(?i)(iptables\s+-F|nft\s+flush\s+ruleset|ufw\s+disable|systemctl\s+(stop|disable|mask)\s+(firewalld|ufw|nftables))'
+  syslog:
+    event_type: [syslog, journald]
+    message|re: '(?i)(iptables\s+-F|nft\s+flush\s+ruleset|ufw\s+disable|systemctl\s+(stop|disable|mask)\s+(firewalld|ufw|nftables))'
+  condition: audit or syslog
+falsepositives:
+  - Approved firewall migration or troubleshooting

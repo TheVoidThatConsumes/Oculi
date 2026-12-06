@@ -1,0 +1,19 @@
+title: HTTP path traversal probe
+id: SIGMA-HTTP-PATH-TRAVERSAL
+status: stable
+description: An HTTP request URL contained traversal or sensitive-file patterns.
+references:
+  - https://attack.mitre.org/techniques/T1190/
+author: Ocelli Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.initial_access, attack.t1190]
+level: high
+confidence: 70
+detection:
+  selection:
+    event_type: http
+    data.http.url|re: '(?i)(\.\./|%2e%2e%2f|%252e%252e|/etc/passwd|win\.ini)'
+  condition: selection
+falsepositives:
+  - Authorized penetration testing and internet-wide scanners

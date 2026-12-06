@@ -1,0 +1,20 @@
+title: Potential web shell upload or access
+id: SIGMA-HTTP-WEBSHELL
+status: experimental
+description: A POST targeted a common web-shell or file-manager path with a server-side script extension.
+references:
+  - https://attack.mitre.org/techniques/T1505/003/
+author: Ocelli Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.persistence, attack.initial_access, attack.t1505.003]
+level: high
+confidence: 55
+detection:
+  selection:
+    event_type: http
+    data.http.method: POST
+    data.http.url|re: '(?i)/(shell|cmd|upload|filemanager|backdoor)\.(php|jsp|aspx?|cgi)'
+  condition: selection
+falsepositives:
+  - Legitimate file managers, CMS uploads, and application testing

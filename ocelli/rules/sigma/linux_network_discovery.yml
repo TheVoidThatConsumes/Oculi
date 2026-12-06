@@ -1,0 +1,23 @@
+title: Network scanning tool execution
+id: SIGMA-LNX-NET-DISCOVERY
+status: experimental
+description: A command line referenced nmap, masscan, or a TCP connect scan through netcat.
+references:
+  - https://attack.mitre.org/techniques/T1046/
+author: Ocelli Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.discovery, attack.t1046]
+level: medium
+confidence: 50
+detection:
+  audit:
+    event_type: auditd
+    type: EXECVE
+    a2|re: '(?i)(nmap|masscan|nc\s+-z|netcat\s+-z|hping3)'
+  syslog:
+    event_type: [syslog, journald]
+    message|re: '(?i)(nmap|masscan|nc\s+-z|netcat\s+-z|hping3)'
+  condition: audit or syslog
+falsepositives:
+  - Authorized vulnerability scanning and network troubleshooting

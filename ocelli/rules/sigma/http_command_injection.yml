@@ -1,0 +1,19 @@
+title: HTTP command-injection probe
+id: SIGMA-HTTP-CMD-INJECTION
+status: experimental
+description: An HTTP URL contained shell separators followed by a command or substitution pattern.
+references:
+  - https://attack.mitre.org/techniques/T1190/
+author: Ocelli Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.initial_access, attack.execution, attack.t1190, attack.t1059.004]
+level: high
+confidence: 60
+detection:
+  selection:
+    event_type: http
+    data.http.url|re: '(?i)(;|\||%3b|%7c|%24%28|\$\().{0,30}(wget|curl|nc|bash|sh|python|id|whoami)'
+  condition: selection
+falsepositives:
+  - Web application testing and unusual but legitimate query parameters

@@ -74,7 +74,10 @@ def _eval(cond: dict, val: Any) -> bool:
     if "equals" in cond:
         return val == cond["equals"]
     if "contains" in cond:
-        return cond["contains"] in str(val) if val is not None else False
+        # Match Sigma's case-insensitive string semantics.  Suricata and Wyrm
+        # signatures are frequently upper-case while local rules are not.
+        return (str(cond["contains"]).lower() in str(val).lower()
+                if val is not None else False)
     if "regex" in cond:
         try:
             return re.search(cond["regex"], str(val)) is not None if val is not None else False
@@ -211,14 +214,37 @@ class Correlator:
             or (d.get("dns", {}) or {}).get("query")
             or event.get("event_type")
         )
+        tags = [str(t) for t in (rule.get("tags") or [])][:40]
+        try:
+            confidence = max(0, min(100, int(rule.get("confidence", 70))))
+        except (TypeError, ValueError):
+            confidence = 70
+        description = str(rule.get("description") or "")[:2000]
+        references = [str(r)[:500] for r in (rule.get("references") or [])][:20]
         ocelli = {
             "rule_id": rid,
             "matched_on": event.get("event_type"),
             "matched_source": event.get("source"),
             "trigger_message": str(message)[:500],
+            "tags": tags,
+            "confidence": confidence,
+            "description": description,
+            "references": references,
         }
         if extra:
             ocelli.update(extra)
+        metadata = {
+            "signature_severity": [sev_label.capitalize()],
+            "ocelli_rule": [rid],
+            "confidence": [confidence],
+        }
+        tids = [t.split("attack.", 1)[1].upper() for t in tags
+                if t.lower().startswith("attack.t")]
+        if tids:
+            metadata["mitre_technique_id"] = tids
+            metadata["sigma_tags"] = tags
+        if description:
+            metadata["description"] = [description]
         # Suricata-style alert so the gossamer adapter renders it too.
         return {
             "event_type": "alert",
@@ -236,10 +262,7 @@ class Correlator:
                     "signature": rule.get("title", rid),
                     "category": rule.get("category", "network-threat"),
                     "severity": sev_num,
-                    "metadata": {
-                        "signature_severity": [sev_label.capitalize()],
-                        "ocelli_rule": [rid],
-                    },
+                    "metadata": metadata,
                 },
                 "ocelli": ocelli,
             },

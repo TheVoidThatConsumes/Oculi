@@ -1,0 +1,21 @@
+title: Private key file accessed
+id: SIGMA-LNX-PRIVATE-KEY-ACCESS
+status: stable
+description: Auditd recorded access to a private-key-like filename. The rule depends on a cred_access audit watch being deployed.
+references:
+  - https://attack.mitre.org/techniques/T1552/004/
+author: Ocelli Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.credential_access, attack.t1552.004]
+level: high
+confidence: 65
+detection:
+  selection:
+    event_type: auditd
+    type: PATH
+    key|contains: cred_access
+    name|re: '(?i)(id_rsa|id_ed25519|id_ecdsa|\.pem|\.key)$'
+  condition: selection
+falsepositives:
+  - Backup agents and configuration management reading key material

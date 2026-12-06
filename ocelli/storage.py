@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from . import sanitize
+
 
 # Field names reach SQLite's json_extract() as a JSON path.  Allowing quotes,
 # parentheses or whitespace here is a SQL-injection vector, so only dotted
@@ -362,6 +364,7 @@ class Storage:
         return "LOWER(payload) LIKE ?", ["%" + q.lower() + "%"]
 
     def _insert_one(self, event: dict[str, Any]) -> int:
+        event = sanitize.sanitize_event(event)
         event_id = event.get("id")
         event_id = str(event_id) if event_id not in (None, "") else None
         tenant = str(event.get("tenant") or "default")

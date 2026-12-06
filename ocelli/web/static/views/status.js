@@ -66,7 +66,16 @@ export function renderHealthPanels(state, opts = {}) {
     ${opts.eventMix === false ? '' : C.panel('Event mix', typeRows)}
   </div>`;
 
+  const detCov = (state.detections && state.detections.coverage) || {};
+  const risk = (st.risk && st.risk.entities) || [];
+  const riskRows = risk.map((r) => `<tr><td><span class="mono">${C.esc(r.kind || '')}</span></td><td>${C.esc(r.entity || '')}</td><td><b>${C.esc(String(r.score ?? 0))}</b></td><td>${C.esc(String(r.alerts || 0))}</td><td class="dim">${C.esc((r.techniques || []).join(', ') || '—')}</td><td class="dim">${C.esc(ago(r.last_seen))}</td></tr>`).join('');
+  const riskPanel = `<div class="panel"><h3>Entity risk · decayed over 12h</h3>
+    ${risk.length ? `<table><thead><tr><th>Kind</th><th>Entity</th><th>Score</th><th>Alerts</th><th>ATT&CK</th><th>Last seen</th></tr></thead><tbody>${riskRows}</tbody></table>` : '<div class="empty">No alert entities scored since this server started.</div>'}
+    <div class="mnote">Score = severity weight × rule confidence × time decay. State is process-local for v1; restarting the server resets the ranking.</div>
+  </div>`;
+
   const detectionPanel = `<div class="panel"><h3>Detection coverage · ${C.esc(String((state.detections && state.detections.sigma) || 0))} Sigma · ${C.esc(String((state.detections && state.detections.correlation) || 0))} correlation</h3>
+    ${detCov.total_rules ? `<div class="det-summary">ATT&amp;CK: <b>${C.esc(String(detCov.tagged_rules || 0))}</b> tagged / ${C.esc(String(detCov.total_rules || 0))} rules · <b>${C.esc(String((detCov.techniques || []).length))}</b> techniques across <b>${C.esc(String((detCov.tactics || []).filter((t) => t.rules > 0).length))}</b> tactics</div>` : ''}
     <table><thead><tr><th>Rule ID</th><th>Title</th><th>Type</th><th>Level</th><th>Tags</th><th>Mode</th></tr></thead><tbody>${detRows}</tbody></table>
     <div class="mnote">Loaded from the bundled pack plus configured rule directories. Windowed rules keep their state in the server process.</div>
   </div>`;
@@ -82,6 +91,7 @@ export function renderHealthPanels(state, opts = {}) {
 
   return `${collectors}
     ${opts.runtime === false ? '' : runtime}
+    ${opts.risk === false ? '' : riskPanel}
     ${opts.detections === false ? '' : detectionPanel}
     ${opts.rejects === false ? '' : rejectPanel}
     ${opts.audit === false ? '' : auditPanel}`;

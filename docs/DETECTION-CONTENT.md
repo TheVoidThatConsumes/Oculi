@@ -1,0 +1,124 @@
+# Detection content and analytics
+
+Ocelli ships an original, offline detection pack.  It does not silently import
+third-party rule text; external Sigma rules can be added through
+`correlation.sigma_dir` after reviewing their license and field mappings.
+
+## Pack contents
+
+The bundle contains three complementary layers:
+
+| Layer | Location | Purpose |
+|---|---|---|
+| Sigma rules | `ocelli/rules/sigma/` | Per-event and stateful detection over normalized events |
+| Correlation rules | `ocelli/rules/correlate/` | Threshold and ordered multi-event behavior |
+| Auditd watches | `ocelli/rules/auditd/` | Low-volume Linux telemetry for persistence and credential access |
+
+The initial pack covered SSH, auditd account creation, FIM on sensitive files,
+web probes/SQLi, DNS length, VPN failures, wireless deauth/rogue AP/RF jamming,
+honeypots, and YARA.  The expanded pack adds:
+
+- Linux persistence: cron, systemd services/timers/generators, SSH
+  `authorized_keys`, `ld.so.preload`, shell profiles, rc/local init scripts,
+  XDG autostart, account/PAM files
+- Linux execution and defense evasion: reverse/bind shells, download-and-exec,
+  encoded payload execution, log/history tampering, auditd disable, firewall
+  flush/disable, kernel modules from temporary paths, setuid/setgid/capability
+  changes, timestamp manipulation
+- Credential access and discovery: shadow/sudoers/SSH directory access,
+  private-key access, account-file enumeration, network-scanner execution
+- Web and network: path traversal, command injection, Log4Shell JNDI probes,
+  web-shell paths, long DNS TXT queries, large outbound transfers
+- Spray detection: one source failing SSH for more than five distinct users in
+  five minutes
+- Multi-stage correlation: SSH success after failures, web probe then SQLi,
+  scan then exploit, wireless deauth then rogue AP
+
+Run the headless replay to see what the pack does against stored data:
+
+```bash
+ocelli rules test --config server.json --limit 20000
+ocelli rules test --config server.json --limit 20000 --json
+```
+
+## Deploying Linux audit watches
+
+The Sigma rules that match `type: EXECVE` need process execution telemetry.
+The FIM and `cred_access` rules need the corresponding audit watches.  The
+provided watch file is intentionally low-volume:
+
+```bash
+sudo install -m 0640 ocelli/rules/auditd/ocelli-detection.rules \
+  /etc/audit/rules.d/ocelli-detection.rules
+sudo augenrules --load
+sudo auditctl -l | grep -E 'persist_|cred_access|perm_mod'
+```
+
+Uncomment the optional `execve` rule only after measuring audit volume and
+retention on the host.  A host without auditd still gets the syslog, journald,
+FIM, HTTP, DNS, TLS, flow, wireless, and honeypot rules.
+
+## Rule metadata and confidence
+
+Every shipped rule should carry:
+
+- stable `id`
+- `status` (`stable`, `test`, `experimental`)
+- `description`
+- ATT&CK `tags` (`attack.t...`)
+- `level` (`informational` … `critical`)
+- `confidence` (0–100)
+- `falsepositives`
+- references where applicable
+
+`confidence` is a detection-engineering estimate, not a probability.  It is
+propagated into alert metadata and used by risk scoring.  A high-severity rule
+with low confidence should not outrank a high-confidence critical rule.
+
+## Entity risk scoring
+
+The server scores alert entities with an explainable, time-decayed model:
+
+```text
+risk contribution = severity weight × confidence × exp(-age / half-life)
+```
+
+- Severity weights: critical 100, high 60, medium 30, low 10, info 2.
+- Half-life: 12 hours.
+- Entities: source/destination IP, user, host, MAC/BSSID, session, VPN peer,
+  honeypot peer, and DNS query where present.
+- Scope: process-local for v1. Restarting the server resets the ranking, and
+  the UI says so.
+
+The ranking is exposed at `GET /api/risk` and in the System/Operations health
+panel.
+
+## ATT&CK coverage
+
+`GET /api/detections` includes a `coverage` object derived from the loaded
+rules, not from alert volume:
+
+```json
+{
+  "total_rules": 48,
+  "tagged_rules": 48,
+  "untagged_rules": 0,
+  "techniques": [{"id": "T1053.003", "name": "Cron", "rules": ["..."]}],
+  "tactics": [{"id": "TA0003", "name": "Persistence", "rules": 14}]
+}
+```
+
+This is rule coverage only.  It does not claim that a technique is *detected
+well* in a given environment; that requires replay, false-positive review, and
+telemetry validation.
+
+## Known limits
+
+- The Sigma engine supports a deliberate subset: `and`/`or`/`not`,
+  parentheses, `N/all/any of prefix*`, `contains`/`startswith`/`endswith`/`re`/
+  `exists`/numeric modifiers, and stateful `count`, `count_distinct`, `sum`,
+  `avg`, `min`, `max` windows.  Full Sigma conversion is not implemented.
+- Aggregation windows and risk state are process-local.  They reset on restart.
+- `execve`-based audit rules are opt-in because they are high volume.
+- Confidence and risk weights are heuristic and should be tuned per
+  environment, not treated as a compliance control.

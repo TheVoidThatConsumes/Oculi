@@ -210,9 +210,17 @@ timestamp (falling back to evaluation time), and throttle after firing. Sigma
 rules are loaded from `rules.sigma_dir` plus the bundled rules; the supported
 condition subset includes `and`, `or`, `not`, parentheses,
 `N of prefix*`/`all of them`, and stateful `timeframe` rules using
-`selection | count() > N` (optionally grouped `by field`) or
-`sum`/`avg`/`min`/`max` over a numeric field. Aggregation windows are
-process-local and reset when the server restarts.
+`count()`, `count_distinct(field)`, or `sum`/`avg`/`min`/`max` over a numeric
+field (optionally grouped `by field`). Aggregation windows are process-local
+and reset when the server restarts.
+
+The bundled pack covers Linux persistence, credential access, execution and
+defense evasion, web/network probes, SSH spraying, and multi-stage correlation.
+Rule metadata carries ATT&CK tags, confidence, references, and known false
+positives.  `GET /api/detections` reports rule-based ATT&CK coverage, and
+`GET /api/risk` returns a time-decayed entity-risk ranking.  See
+`docs/DETECTION-CONTENT.md` for the auditd watches, confidence model, and
+known limits.
 
 Replay stored events through the bundled and configured rules without writing
 generated alerts:

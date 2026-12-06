@@ -256,13 +256,36 @@ def to_alert(rule: dict, event: dict) -> dict:
     sig = zlib.crc32(rid.encode()) % 100000
     d = event.get("data") or {}
     tags = [str(t) for t in (rule.get("tags") or [])]
-    meta = {"signature_severity": [sev.capitalize()], "sigma_rule": [rid]}
+    confidence = 70
+    try:
+        confidence = max(0, min(100, int(rule.get("confidence", 70))))
+    except (TypeError, ValueError):
+        pass
+    status = str(rule.get("status") or "stable")[:32]
+    description = str(rule.get("description") or "")[:2000]
+    references = [str(r)[:500] for r in (rule.get("references") or [])][:20]
+    falsepositives = [str(f)[:300] for f in (rule.get("falsepositives") or [])][:20]
+    author = str(rule.get("author") or "Ocelli")[:120]
+    meta = {
+        "signature_severity": [sev.capitalize()],
+        "sigma_rule": [rid],
+        "confidence": [confidence],
+        "status": [status],
+        "author": [author],
+    }
+    if description:
+        meta["description"] = [description]
+    if references:
+        meta["references"] = references
+    if falsepositives:
+        meta["falsepositives"] = falsepositives
     tids = [t.split("attack.", 1)[1].upper() for t in tags
             if t.lower().startswith("attack.t")]
     tactics = [t.split("attack.", 1)[1].lower() for t in tags
                if t.lower().startswith("attack.") and not t.lower().startswith("attack.t")]
     if tids:
         meta["mitre_technique_id"] = tids
+        meta["sigma_tags"] = tags
     if tactics:
         meta["mitre_tactic"] = tactics
     category = str(rule.get("category") or "").strip()
@@ -285,14 +308,19 @@ def to_alert(rule: dict, event: dict) -> dict:
                 "severity": SEV_NUM.get(sev, 3),
                 "metadata": meta,
             },
-            "sigma": {"rule": rid, "level": level, "tags": tags},
+            "sigma": {
+                "rule": rid, "level": level, "tags": tags,
+                "confidence": confidence, "status": status,
+                "description": description, "author": author,
+                "references": references, "falsepositives": falsepositives,
+            },
         },
     }
 
 
 _AGG_RE = re.compile(
     r"^\s*(?P<sel>[A-Za-z0-9_]+)\s*\|\s*"
-    r"(?P<func>count|sum|avg|min|max)\(\s*(?P<field>[A-Za-z0-9_.]*)?\s*\)"
+    r"(?P<func>count|count_distinct|sum|avg|min|max)\(\s*(?P<field>[A-Za-z0-9_.]*)?\s*\)"
     r"(?:\s+by\s+(?P<group>[A-Za-z0-9_.]+))?\s*"
     r"(?P<op>>=|<=|==|=|>|<)\s*(?P<n>\d+(?:\.\d+)?)\s*$",
     re.I,
@@ -325,10 +353,13 @@ class AggregationEngine:
         selection | count() by data.src_ip >= 10
         selection | sum(data.bytes) by data.src_ip > 1000000
         selection | avg(data.duration) > 30
+        selection | count_distinct(data.user) by data.src_ip > 5
         selection | min(data.score) < 5
         selection | max(data.score) >= 90
 
-    ``count()`` ignores its optional field. ``sum``/``avg``/``min``/``max``
+    ``count()`` ignores its optional field. ``count_distinct(field)`` counts
+    distinct non-null values (an Ocelli extension for spray/target analysis).
+    ``sum``/``avg``/``min``/``max``
     require a numeric field; non-numeric samples are ignored. The rule must
     have ``detection.timeframe`` such as ``5m``. Unsupported conditions fall
     back to per-event evaluation (which correctly returns ``False`` for
@@ -354,7 +385,7 @@ class AggregationEngine:
             return None
         func = m.group("func").lower()
         field = (m.group("field") or "").lower() or None
-        if func != "count" and not field:
+        if func not in ("count",) and not field:
             return None
         return {
             "selection": selection,
@@ -381,7 +412,12 @@ class AggregationEngine:
             return False
         now = _event_epoch(event, time.time() if now is None else now)
         value = 1.0
-        if agg["func"] != "count":
+        if agg["func"] == "count_distinct":
+            raw = flat.get(agg["field"])
+            if raw is None:
+                return False
+            value = str(raw)
+        elif agg["func"] != "count":
             try:
                 value = float(flat.get(agg["field"]))
             except (TypeError, ValueError):
@@ -397,6 +433,8 @@ class AggregationEngine:
             values = [v for _, v in bucket]
             if agg["func"] == "count":
                 metric = float(len(values))
+            elif agg["func"] == "count_distinct":
+                metric = float(len(set(values)))
             elif agg["func"] == "sum":
                 metric = sum(values)
             elif agg["func"] == "avg":

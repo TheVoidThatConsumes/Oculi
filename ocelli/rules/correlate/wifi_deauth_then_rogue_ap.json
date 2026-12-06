@@ -1,0 +1,39 @@
+{
+  "id": "OCELLI-WIFI-DEAUTH-ROGUE-001",
+  "type": "sequence",
+  "title": "Wireless deauthentication pressure followed by a rogue AP",
+  "severity": "HIGH",
+  "category": "wireless-ids",
+  "description": "A BSSID saw deauthentication pressure and a rogue access point appeared within five minutes. This can indicate an evil-twin attempt.",
+  "tags": [
+    "attack.initial_access",
+    "attack.t1557"
+  ],
+  "confidence": 60,
+  "references": [
+    "https://attack.mitre.org/techniques/T1557/"
+  ],
+  "sequence": [
+    {
+      "event_type": "alert",
+      "all": [
+        {
+          "field": "data.alert.signature",
+          "contains": "DEAUTH"
+        }
+      ]
+    },
+    {
+      "event_type": "alert",
+      "all": [
+        {
+          "field": "data.alert.signature",
+          "contains": "ROGUE_AP"
+        }
+      ]
+    }
+  ],
+  "window_seconds": 300,
+  "group_by": "data.wifi.bssid",
+  "throttle_seconds": 300
+}

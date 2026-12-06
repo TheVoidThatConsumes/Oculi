@@ -49,6 +49,8 @@ from . import protectionsecrets
 from . import recoverykit
 from . import setupdraft
 from . import mitre
+from . import risk
+from . import sanitize
 from . import sbom
 from .init import secure_tls_permissions
 from .schema import validate_event, ValidationError
@@ -167,6 +169,7 @@ class _Handler(BaseHTTPRequestHandler):
     alerting_dir: Path | None = None
     sigma_rules: list | None = None
     sigma_agg = None
+    risk_engine = None
     mitre_map: list | None = None
     tls: bool = False
     health_stale_after: int = 900
@@ -441,15 +444,24 @@ class _Handler(BaseHTTPRequestHandler):
         headers["Connection"] = "close"
         if body:
             headers["Content-Length"] = str(len(body))
-        try:
-            conn = http.client.HTTPConnection(
-                upstream.hostname, upstream.port or 80, timeout=15)
-            conn.request(self.command, self.path, body=body or None,
-                         headers=headers)
-            resp = conn.getresponse()
-            data = resp.read()
-        except Exception as exc:  # noqa: BLE001
-            print(f"ocelli: idp proxy failed: {exc}", file=sys.stderr)
+        attempts = 2 if self.command in ("GET", "HEAD") else 1
+        last_exc = None
+        for attempt in range(attempts):
+            try:
+                conn = http.client.HTTPConnection(
+                    upstream.hostname, upstream.port or 80, timeout=30)
+                conn.request(self.command, self.path, body=body or None,
+                             headers=headers)
+                resp = conn.getresponse()
+                data = resp.read()
+                last_exc = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if attempt + 1 < attempts:
+                    time.sleep(0.25)
+        if last_exc is not None:
+            print(f"ocelli: idp proxy failed: {last_exc}", file=sys.stderr)
             self._json(502, {"error": "identity provider unavailable"}); return
         self.send_response(resp.status, resp.reason)
         for key, value in resp.getheaders():
@@ -1013,9 +1025,13 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     "timeframe": bool(rule.get("threshold") or rule.get("sequence")),
                 })
             items.sort(key=lambda r: (r["type"], r["title"].lower()))
+            coverage = mitre.rule_coverage(self.sigma_rules or [])
+            coverage["correlation_rules"] = sum(
+                1 for x in items if x["type"] != "sigma")
             self._json(200, {"detections": items,
                              "sigma": sum(1 for x in items if x["type"] == "sigma"),
-                             "correlation": sum(1 for x in items if x["type"] != "sigma")})
+                             "correlation": sum(1 for x in items if x["type"] != "sigma"),
+                             "coverage": coverage})
         elif path == "/api/status":
             self._json(200, self._status())
         elif path == "/api/audit":
@@ -1028,6 +1044,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(400, {"error": "limit must be an integer"}); return
             self._json(200, {"audit": self.storage.list_audit(
                 limit, tenant=self._tenant_filter())})
+        elif path == "/api/risk":
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            self._json(200, self.risk_engine.snapshot(20)
+                       if self.risk_engine else
+                       {"entities": [], "total_alerts": 0, "scope": "process"})
         elif path == "/api/alerts":
             self._json(200, self.storage.alert_summary(
                 tenant=self._tenant_filter()))
@@ -1625,6 +1647,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         valid = []
         for ev in events:
             if isinstance(ev, dict):
+                ev = sanitize.sanitize_event(ev)
                 ev["timestamp"] = _normalize_ts(ev.get("timestamp"))
                 if tenant is not None and not is_admin:
                     event_tenant = str(ev.get("tenant") or tenant)[:64]
@@ -1706,6 +1729,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 duplicates += 1
                 continue
             accepted += 1
+            if ev.get("event_type") == "alert" and self.risk_engine:
+                self.risk_engine.observe(ev)
 
             # correlation -> generated alerts
             for alert in self.correlator.evaluate(ev):
@@ -1715,6 +1740,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     validate_event(alert)
                     if self.storage.insert(alert):
                         generated += 1
+                        if self.risk_engine:
+                            self.risk_engine.observe(alert)
                         emit_alert(alert, self.alerting_cfg or {}, self.alerting_dir)
                 except ValidationError:
                     pass
@@ -1729,6 +1756,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                         validate_event(sa)
                         if self.storage.insert(sa):
                             generated += 1
+                            if self.risk_engine:
+                                self.risk_engine.observe(sa)
                             emit_alert(sa, self.alerting_cfg or {}, self.alerting_dir)
                 except (ValidationError, Exception):
                     pass
@@ -1790,6 +1819,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 tenant=self._tenant_filter(),
             ),
             "ingest": ingest,
+            "risk": self.risk_engine.snapshot(8) if self.risk_engine else
+                    {"entities": [], "total_alerts": 0, "scope": "process"},
             "config": {
                 "listen": f"{host}:{port}",
                 "tls": bool(self.tls),
@@ -2285,6 +2316,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.alerting_dir = alerting_dir
     Handler.sigma_rules = sigma_rules or []
     Handler.sigma_agg = sigma_engine.AggregationEngine()
+    Handler.risk_engine = risk.RiskEngine()
     Handler.case_window_seconds = max(0, min(int(case_window_seconds), 30 * 86400))
     Handler.oidc = oidc
     Handler.saml = saml

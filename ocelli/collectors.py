@@ -189,6 +189,16 @@ def _syslog_data(raw: str) -> dict:
                         data["message"])
         if src:
             data["src_ip"] = src.group(1)
+        # SSH authentication lines carry the target account, not just the
+        # source.  Expose it so spray/brute-force rules can count distinct
+        # users instead of treating every failure as one opaque event.
+        user = re.search(
+            r"(?i)(?:Failed password for(?: invalid user)?|"
+            r"Accepted \S+ for|Invalid user) (\S+)",
+            data["message"],
+        )
+        if user:
+            data["user"] = user.group(1)[:200]
     return data
 
 

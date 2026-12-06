@@ -35,26 +35,97 @@ TACTICS = [
 ]
 
 TECHNIQUES = {
+    # Reconnaissance / initial access
     "T1595": ("Active Scanning", "TA0043"),
+    "T1595.001": ("Scanning IP Blocks", "TA0043"),
+    "T1595.002": ("Vulnerability Scanning", "TA0043"),
     "T1190": ("Exploit Public-Facing Application", "TA0001"),
     "T1566": ("Phishing", "TA0001"),
     "T1133": ("External Remote Services", "TA0001"),
+    "T1078": ("Valid Accounts", "TA0001"),
+    "T1078.003": ("Valid Accounts: Local Accounts", "TA0001"),
+    # Execution
     "T1059": ("Command and Scripting Interpreter", "TA0002"),
+    "T1059.004": ("Unix Shell", "TA0002"),
+    "T1059.007": ("JavaScript", "TA0002"),
+    "T1204": ("User Execution", "TA0002"),
+    # Persistence
+    "T1053": ("Scheduled Task/Job", "TA0003"),
+    "T1053.002": ("At", "TA0003"),
+    "T1053.003": ("Cron", "TA0003"),
+    "T1053.006": ("Systemd Timers", "TA0003"),
+    "T1543": ("Create or Modify System Process", "TA0003"),
+    "T1543.002": ("Systemd Service", "TA0003"),
+    "T1546": ("Event Triggered Execution", "TA0003"),
+    "T1546.004": ("Unix Shell Configuration Modification", "TA0003"),
+    "T1547": ("Boot or Logon Autostart Execution", "TA0003"),
+    "T1547.006": ("Kernel Modules and Extensions", "TA0003"),
+    "T1547.013": ("XDG Autostart Entry", "TA0003"),
+    "T1037": ("Boot or Logon Initialization Scripts", "TA0003"),
+    "T1037.004": ("RC Scripts", "TA0003"),
+    "T1098": ("Account Manipulation", "TA0003"),
+    "T1098.004": ("SSH Authorized Keys", "TA0003"),
+    "T1136": ("Create Account", "TA0003"),
+    "T1136.001": ("Local Account", "TA0003"),
+    "T1505": ("Server Software Component", "TA0003"),
+    "T1505.003": ("Web Shell", "TA0003"),
+    # Privilege escalation
     "T1548": ("Abuse Elevation Control Mechanism", "TA0004"),
-    "T1078": ("Valid Accounts", "TA0005"),
-    "T1112": ("Modify Registry", "TA0005"),
+    "T1548.001": ("Setuid and Setgid", "TA0004"),
+    "T1548.003": ("Sudo and Sudo Caching", "TA0004"),
+    # Defense evasion
+    "T1574": ("Hijack Execution Flow", "TA0005"),
+    "T1574.006": ("Dynamic Linker Hijacking", "TA0005"),
+    "T1070": ("Indicator Removal", "TA0005"),
+    "T1070.002": ("Clear Linux or Mac System Logs", "TA0005"),
+    "T1070.003": ("Clear Command History", "TA0005"),
+    "T1070.006": ("Timestomp", "TA0005"),
+    "T1562": ("Impair Defenses", "TA0005"),
+    "T1562.001": ("Disable or Modify Tools", "TA0005"),
+    "T1562.004": ("Disable or Modify System Firewall", "TA0005"),
+    "T1222": ("File and Directory Permissions Modification", "TA0005"),
+    "T1222.002": ("Linux and Mac File and Directory Permissions Modification", "TA0005"),
+    "T1014": ("Rootkit", "TA0005"),
+    "T1027": ("Obfuscated Files or Information", "TA0005"),
+    # Credential access
     "T1110": ("Brute Force", "TA0006"),
-    "T1087": ("Account Discovery", "TA0007"),
-    "T1018": ("Remote System Discovery", "TA0007"),
+    "T1003": ("OS Credential Dumping", "TA0006"),
+    "T1003.008": ("/etc/passwd and /etc/shadow", "TA0006"),
+    "T1552": ("Unsecured Credentials", "TA0006"),
+    "T1552.004": ("Private Keys", "TA0006"),
+    "T1556": ("Modify Authentication Process", "TA0005"),
+    "T1556.003": ("Pluggable Authentication Modules", "TA0005"),
+    "T1557": ("Adversary-in-the-Middle", "TA0006"),
+    # Discovery
     "T1046": ("Network Service Discovery", "TA0007"),
+    "T1087": ("Account Discovery", "TA0007"),
+    "T1087.001": ("Local Account", "TA0007"),
+    "T1018": ("Remote System Discovery", "TA0007"),
+    # Lateral movement
+    "T1021": ("Remote Services", "TA0008"),
     "T1021.004": ("SSH", "TA0008"),
-    "T1041": ("Exfiltration Over C2 Channel", "TA0010"),
+    # Command and control
+    "T1071": ("Application Layer Protocol", "TA0011"),
     "T1071.001": ("Web Protocols", "TA0011"),
     "T1071.004": ("DNS", "TA0011"),
+    "T1090": ("Proxy", "TA0011"),
+    "T1095": ("Non-Application Layer Protocol", "TA0011"),
     "T1105": ("Ingress Tool Transfer", "TA0011"),
+    "T1219": ("Remote Access Software", "TA0011"),
+    "T1571": ("Non-Standard Port", "TA0011"),
+    # Exfiltration
+    "T1030": ("Data Transfer Size Limits", "TA0010"),
+    "T1041": ("Exfiltration Over C2 Channel", "TA0010"),
+    "T1048": ("Exfiltration Over Alternative Protocol", "TA0010"),
+    "T1048.003": ("Exfiltration Over Unencrypted Non-C2 Protocol", "TA0010"),
+    "T1567": ("Exfiltration Over Web Service", "TA0010"),
+    # Impact
+    "T1485": ("Data Destruction", "TA0040"),
     "T1486": ("Data Encrypted for Impact", "TA0040"),
+    "T1490": ("Inhibit System Recovery", "TA0040"),
+    "T1498": ("Network Denial of Service", "TA0040"),
+    "T1565": ("Data Manipulation", "TA0040"),
 }
-
 TACTIC_BY_NAME = {
     "reconnaissance": "TA0043", "resource_development": "TA0042",
     "initial_access": "TA0001", "execution": "TA0002",
@@ -137,6 +208,56 @@ def techniques_for(alert: dict, extra_rules: list[dict] | None = None) -> set[st
                 if tid:
                     found.add(tid)
     return found
+
+
+def rule_coverage(rules: list[dict]) -> dict:
+    """Summarize ATT&CK coverage of the loaded detection rules.
+
+    This is *rule* coverage, not alert coverage.  It intentionally reports
+    untagged rules instead of silently rolling them into a fake technique.
+    """
+    by_technique: dict[str, dict] = {}
+    by_tactic: dict[str, set[str]] = {tid: set() for tid, _ in TACTICS}
+    tagged: set[str] = set()
+    for rule in rules or []:
+        rid = str(rule.get("id") or rule.get("title") or "rule")
+        tags = [str(t).lower() for t in (rule.get("tags") or [])]
+        techniques: set[str] = set()
+        for tag in tags:
+            if tag.startswith("attack.t"):
+                tid = _clean_technique(tag.split("attack.", 1)[1])
+                if tid:
+                    techniques.add(tid)
+        if techniques:
+            tagged.add(rid)
+        for tid in techniques:
+            name, tactic = TECHNIQUES.get(tid, (tid, None))
+            row = by_technique.setdefault(tid, {
+                "id": tid, "name": name, "tactic": tactic,
+                "tactic_name": dict(TACTICS).get(tactic, "Unmapped"),
+                "rules": [], "levels": {},
+            })
+            row["rules"].append(rid)
+            level = str(rule.get("level") or "medium").upper()
+            row["levels"][level] = row["levels"].get(level, 0) + 1
+            if tactic in by_tactic:
+                by_tactic[tactic].add(rid)
+    techniques = sorted(by_technique.values(),
+                        key=lambda x: (-len(x["rules"]), x["id"]))
+    matrix = []
+    for tid, name in TACTICS:
+        matrix.append({
+            "id": tid, "name": name,
+            "rules": len(by_tactic.get(tid, set())),
+            "techniques": [t for t in techniques if t["tactic"] == tid],
+        })
+    return {
+        "total_rules": len(rules or []),
+        "tagged_rules": len(tagged),
+        "untagged_rules": len(rules or []) - len(tagged),
+        "techniques": techniques,
+        "tactics": matrix,
+    }
 
 
 def aggregate(alerts: list[dict], extra_rules: list[dict] | None = None) -> dict:

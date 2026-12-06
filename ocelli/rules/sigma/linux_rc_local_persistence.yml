@@ -1,0 +1,22 @@
+title: RC or init script created or modified
+id: SIGMA-LNX-RC-LOCAL
+status: stable
+description: A legacy boot script changed. /etc/rc.local and /etc/init.d run as root during boot on many Linux distributions.
+references:
+  - https://attack.mitre.org/techniques/T1037/004/
+author: Ocelli Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.persistence, attack.t1037.004]
+level: high
+confidence: 80
+detection:
+  path:
+    event_type: fim
+    data.file.path|re: '(?i)(^|/)(etc/rc\.local$|etc/init\.d/)'
+  changed:
+    event_type: fim
+    change: [added, modified]
+  condition: path and changed
+falsepositives:
+  - Package upgrades or an approved boot-time script

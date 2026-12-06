@@ -4,6 +4,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -136,6 +137,36 @@ def test_postgres_event_search_cases_and_metadata(pg, tmp_path: Path):
     from ocelli.pgstorage import ensure_partitions
     names = ensure_partitions(admin_dsn, 2)
     assert any(n.startswith("events_") for n in names)
+
+
+def test_postgres_accepts_control_bytes_replaced_before_jsonb(pg, tmp_path: Path):
+    _, app_dsn = pg
+    cipher = _cipher(tmp_path)
+    s = PostgresStorage(app_dsn, envelope=cipher, tenant="tenant-a")
+    event = {
+        "id": "binary-http-1", "event_type": "http", "source": "test",
+        "host": "sensor", "timestamp": "2026-12-06T00:00:00Z",
+        "tenant": "tenant-a",
+        "data": {"http": {"method": "\x05\x04\x00", "url": "/"}},
+    }
+    assert s.insert(event) > 0
+    rows = s.query(event_type="http")
+    assert rows[0]["data"]["http"]["method"] == "\uFFFD\uFFFD\uFFFD"
+    assert "\x00" not in str(rows[0])
+
+
+def test_postgres_concurrent_queries_use_bounded_pool(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path), tenant="tenant-a")
+    s.insert({
+        "id": "concurrent-1", "event_type": "dns", "source": "test",
+        "host": "sensor", "timestamp": "2026-12-06T00:00:00Z",
+        "tenant": "tenant-a", "data": {"dns": {"query": "example.com"}},
+    })
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        rows = list(pool.map(lambda _: s.query(event_type="dns"), range(36)))
+    assert all(len(row) == 1 for row in rows)
+    assert len(s._connections) <= s._pool_size
 
 
 def test_postgres_key_store(pg, tmp_path: Path):

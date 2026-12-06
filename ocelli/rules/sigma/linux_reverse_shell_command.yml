@@ -1,0 +1,24 @@
+title: Reverse or bind shell command execution
+id: SIGMA-LNX-REVERSE-SHELL
+status: stable
+description: A shell, interpreter, or networking utility was invoked with a known reverse/bind-shell pattern.
+references:
+  - https://attack.mitre.org/techniques/T1059/004/
+author: Ocelli Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.execution, attack.command_and_control, attack.t1059.004]
+level: high
+confidence: 75
+detection:
+  audit:
+    event_type: auditd
+    type: EXECVE
+    a0|re: '(?i)(^|/)(bash|sh|dash|zsh|python[0-9.]*|perl|ruby|php)$'
+    a2|re: '(?i)(/dev/tcp/|nc\s+-e|ncat\s+-e|socat.*exec|bash\s+-i|sh\s+-i|mkfifo|socket\.socket|pty\.spawn)'
+  syslog:
+    event_type: [syslog, journald]
+    message|re: '(?i)(/dev/tcp/|nc\s+-e|ncat\s+-e|socat.*exec|bash\s+-i|sh\s+-i|mkfifo|socket\.socket|pty\.spawn)'
+  condition: audit or syslog
+falsepositives:
+  - Authorized penetration testing or a developer using an interactive shell

@@ -14,6 +14,7 @@ import re
 import subprocess
 import threading
 import time
+from queue import Empty, LifoQueue
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,12 @@ from typing import Any
 from .storage import (
     Storage, MAX_ATTACHMENT_BYTES, _SOURCE_STALE_AFTER,
 )
+from . import sanitize
 from .envelope import EnvelopeCipher, EnvelopeError
+
+
+def _dump(value, **kwargs):
+    return json.dumps(sanitize.sanitize_json(value), **kwargs)
 
 # Metadata field paths exposed to the SIEM search UI.  Keep this explicit:
 # anything not in this map is not searchable in encrypted Postgres mode.
@@ -150,24 +156,95 @@ class PostgresStorage(Storage):
         self.default_tenant = str(tenant or "default")[:64]
         self._lock = threading.RLock()
         self._subscribers: list = []
-        self._conn = psycopg.connect(self.dsn, row_factory=dict_row)
-        self._conn.autocommit = False
+        self._psycopg = psycopg
+        self._row_factory = dict_row
+        self._pool: LifoQueue = LifoQueue(maxsize=8)
+        self._pool_size = 8
+        self._pool_count = 0
+        self._connections: set = set()
+        self._connections_lock = threading.Lock()
         self.path = Path("postgres")
         self._partitions: set[str] = set()
+        self._cache_lock = threading.Lock()
+        self._counts_cache: dict[str, tuple[float, dict]] = {}
+        self._health_cache: dict[tuple[str, int], tuple[float, list]] = {}
+        self._cache_ttl = 15.0
 
     # ---- connection helpers ------------------------------------------------
     def _tenant(self, tenant: str | None) -> str:
         return str(tenant or self.default_tenant or "default")[:64]
 
+    def _make_connection(self):
+        conn = self._psycopg.connect(
+            self.dsn, row_factory=self._row_factory)
+        conn.autocommit = False
+        with self._connections_lock:
+            self._connections.add(conn)
+        return conn
+
+    def _acquire(self):
+        """Check out a bounded pooled connection.
+
+        The old single-connection implementation held a process-wide lock, so
+        one slow dashboard aggregation blocked event ingest.  A bounded pool
+        isolates readers from writers without leaking one connection per
+        thread-per-request handler.
+        """
+        try:
+            return self._pool.get_nowait()
+        except Empty:
+            pass
+        with self._connections_lock:
+            create = self._pool_count < self._pool_size
+            if create:
+                self._pool_count += 1
+        if create:
+            try:
+                return self._make_connection()
+            except Exception:
+                with self._connections_lock:
+                    self._pool_count -= 1
+                raise
+        return self._pool.get()
+
+    def _release(self, conn) -> None:
+        if getattr(conn, "closed", False):
+            self._discard(conn)
+            return
+        try:
+            self._pool.put_nowait(conn)
+        except Exception:
+            self._discard(conn)
+
+    def _discard(self, conn) -> None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        with self._connections_lock:
+            self._connections.discard(conn)
+            self._pool_count = max(0, self._pool_count - 1)
+
     @contextmanager
     def _cur(self, tenant: str | None = None):
-        with self._lock:
-            with self._conn.transaction():
-                self._conn.execute(
+        conn = self._acquire()
+        broken = False
+        try:
+            with conn.transaction():
+                conn.execute(
                     "SELECT set_config('ocelli.tenant_id', %s, true)",
                     (self._tenant(tenant),))
-                with self._conn.cursor() as cur:
+                with conn.cursor() as cur:
                     yield cur
+        except self._psycopg.OperationalError:
+            # A terminated server process must not poison the pool.
+            broken = True
+            raise
+        finally:
+            if broken:
+                self._discard(conn)
+            else:
+                self._release(conn)
 
     def _ensure_tenant(self, cur, tenant: str) -> None:
         cur.execute(
@@ -201,6 +278,7 @@ class PostgresStorage(Storage):
 
     # ---- events ------------------------------------------------------------
     def _prepare_event(self, event: dict[str, Any]):
+        event = sanitize.sanitize_event(event)
         tenant = str(event.get("tenant") or self.default_tenant)[:64]
         # Key creation uses a second connection inside PostgresKeyStore. Do it
         # before the event transaction so its tenant/key INSERT is committed
@@ -233,7 +311,7 @@ class PostgresStorage(Storage):
              str(event.get("source") or "unknown"),
              str(event.get("host") or "unknown"), ts, severity,
              self.envelope.key_id_for(payload), payload,
-             json.dumps(meta, sort_keys=True)),
+             _dump(meta, sort_keys=True)),
         )
         row = cur.fetchone()
         return int(row["id"]) if row else 0
@@ -330,11 +408,20 @@ class PostgresStorage(Storage):
             return int(cur.fetchone()["n"])
 
     def counts(self, tenant: str | None = None) -> dict[str, int]:
+        key = self._tenant(tenant)
+        now = time.time()
+        with self._cache_lock:
+            cached = self._counts_cache.get(key)
+            if cached and now - cached[0] < self._cache_ttl:
+                return dict(cached[1])
         with self._cur(tenant) as cur:
             cur.execute(
                 "SELECT event_type, count(*) AS n FROM events "
                 "GROUP BY event_type")
-            return {r["event_type"]: int(r["n"]) for r in cur.fetchall()}
+            result = {r["event_type"]: int(r["n"]) for r in cur.fetchall()}
+        with self._cache_lock:
+            self._counts_cache[key] = (now, dict(result))
+        return result
 
     def count_events_before(self, before: str) -> int:
         with self._cur() as cur:
@@ -553,15 +640,34 @@ class PostgresStorage(Storage):
         return {"total": total, "hits": hits, "aggregations": out_aggs}
 
     def close(self) -> None:
-        with self._lock:
+        with self._connections_lock:
+            connections = list(self._connections)
+            self._connections.clear()
+            self._pool_count = 0
+        while True:
             try:
-                self._conn.close()
+                connections.append(self._pool.get_nowait())
+            except Empty:
+                break
+        seen = set()
+        for conn in connections:
+            if id(conn) in seen:
+                continue
+            seen.add(id(conn))
+            try:
+                conn.close()
             except Exception:
                 pass
 
     # ---- health / audit / rejects / meta -----------------------------------
     def source_health(self, limit: int = 200, stale_after: int = 900,
                       tenant: str | None = None) -> list[dict]:
+        key = (self._tenant(tenant), max(1, min(int(limit), 1000)))
+        now_ts = time.time()
+        with self._cache_lock:
+            cached = self._health_cache.get(key)
+            if cached and now_ts - cached[0] < self._cache_ttl:
+                return [dict(row) for row in cached[1]]
         with self._cur(tenant) as cur:
             cur.execute(
                 "SELECT source, host, "
@@ -582,6 +688,8 @@ class PostgresStorage(Storage):
                         "sensor_id": r["sensor_id"] or None,
                         "count": int(r["n"]), "last": _iso(last),
                         "age_seconds": age, "stale": age > threshold})
+        with self._cache_lock:
+            self._health_cache[key] = (now_ts, [dict(row) for row in out])
         return out
 
     def audit(self, actor: str, action: str, target: str | None = None,
@@ -593,7 +701,7 @@ class PostgresStorage(Storage):
                 "VALUES (%s,%s,%s,%s,%s::jsonb)",
                 (self._tenant(tenant), str(actor)[:200], str(action)[:100],
                  (str(target)[:500] if target else None),
-                 json.dumps(detail or {})))
+                 _dump(detail or {})))
 
     def list_audit(self, limit: int = 500,
                    tenant: str | None = None) -> list[dict]:
@@ -644,7 +752,7 @@ class PostgresStorage(Storage):
         if not row:
             return None
         value = row["value"]
-        return value if isinstance(value, str) else json.dumps(value)
+        return value if isinstance(value, str) else _dump(value)
 
     def _meta_set(self, key: str, value) -> None:
         with self._cur() as cur:
@@ -652,7 +760,7 @@ class PostgresStorage(Storage):
             cur.execute(
                 "INSERT INTO meta(tenant_id,key,value) VALUES (%s,%s,%s::jsonb) "
                 "ON CONFLICT (tenant_id,key) DO UPDATE SET value=EXCLUDED.value",
-                (self.default_tenant, key, json.dumps(value)))
+                (self.default_tenant, key, _dump(value)))
 
     def bump_ingest(self, accepted: int = 0, rejected: int = 0,
                     generated: int = 0, last_reject: str | None = None,
@@ -1167,7 +1275,7 @@ class PostgresStorage(Storage):
                 "VALUES (%s,%s,%s::jsonb) RETURNING id",
                 (tenant, name or report.get("name")
                  or report.get("repo") or "report",
-                 json.dumps(report)))
+                 _dump(report)))
             return int(cur.fetchone()["id"])
 
     def list_reports(self, limit: int = 100,
@@ -1217,7 +1325,7 @@ class PostgresStorage(Storage):
             except json.JSONDecodeError:
                 payload = None
         return {"id": row["id"], "name": row["name"],
-                "payload": json.dumps(payload) if payload is not None else None,
+                "payload": _dump(payload) if payload is not None else None,
                 "report": payload, "created": _iso(row["created"]),
                 "tenant": self._tenant(tenant)}
 
@@ -1236,7 +1344,7 @@ class PostgresStorage(Storage):
             cur.execute(
                 "INSERT INTO saved_objects(tenant_id,type,name,payload) "
                 "VALUES (%s,%s,%s,%s::jsonb) RETURNING id",
-                (tenant, type_, name, json.dumps(payload)))
+                (tenant, type_, name, _dump(payload)))
             return int(cur.fetchone()["id"])
 
     def list_objects(self, type_: str | None = None,
@@ -1283,7 +1391,7 @@ class PostgresStorage(Storage):
                       tenant: str | None = None) -> bool:
         sets, params = [], []
         if payload is not None:
-            sets.append("payload=%s::jsonb"); params.append(json.dumps(payload))
+            sets.append("payload=%s::jsonb"); params.append(_dump(payload))
         if name is not None:
             sets.append("name=%s"); params.append(name)
         if not sets:

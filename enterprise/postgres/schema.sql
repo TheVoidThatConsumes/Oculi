@@ -63,6 +63,16 @@ CREATE INDEX IF NOT EXISTS events_source_host_ts
     ON events (source, host, ts DESC);
 CREATE INDEX IF NOT EXISTS events_meta_gin
     ON events USING GIN (payload_meta);
+-- Dashboard cardinality/grouping fields.  JSONB GIN does not help
+-- COUNT(DISTINCT payload_meta->>'src_ip') or GROUP BY sensor_id.
+CREATE INDEX IF NOT EXISTS events_meta_src_ip
+    ON events ((payload_meta->>'src_ip'));
+CREATE INDEX IF NOT EXISTS events_meta_dst_ip
+    ON events ((payload_meta->>'dst_ip'));
+CREATE INDEX IF NOT EXISTS events_meta_sensor_id
+    ON events ((payload_meta->>'sensor_id'));
+CREATE INDEX IF NOT EXISTS events_meta_user
+    ON events ((payload_meta->>'user'));
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

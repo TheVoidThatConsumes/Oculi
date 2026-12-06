@@ -1,0 +1,23 @@
+title: SSH authorized_keys or ssh rc file changed
+id: SIGMA-LNX-SSH-KEYS
+status: stable
+description: A change to an SSH authorized_keys file or user rc script can provide durable remote access. The rc file runs at login and can also fetch a payload.
+references:
+  - https://attack.mitre.org/techniques/T1098/004/
+author: Ocelli Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.persistence, attack.t1098.004]
+level: high
+confidence: 90
+detection:
+  path:
+    event_type: fim
+    data.file.path|re: '(?i)(^|/)\.ssh/(authorized_keys|authorized_keys2|rc)$'
+  changed:
+    event_type: fim
+    change: [added, modified]
+  condition: path and changed
+falsepositives:
+  - SSH key rotation or configuration management
+  - Legitimate administrator onboarding
