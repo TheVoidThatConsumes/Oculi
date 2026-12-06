@@ -153,6 +153,24 @@ export async function identitySsoResetPassword(id, password, reauth) {
   });
 }
 
+export async function identitySsoCreate(user, reauth) {
+  return apiFetch('/api/v1/admin/identity/sso-users', {
+    method: 'POST', body: { ...user, reauth },
+  });
+}
+
+export async function identitySsoSetEnabled(id, enabled, reauth) {
+  return apiFetch(`/api/v1/admin/identity/sso-users/${encodeURIComponent(id)}/${enabled ? 'enable' : 'disable'}`, {
+    method: 'POST', body: { reauth },
+  });
+}
+
+export async function identitySsoDelete(id, reauth) {
+  return apiFetch(`/api/v1/admin/identity/sso-users/${encodeURIComponent(id)}/delete`, {
+    method: 'POST', body: { reauth },
+  });
+}
+
 // Upsert one user. The server is expected to validate `reauth` before applying
 // a role/status/password change; it is never persisted by the browser.
 export async function identitySaveUser(user, reauth) {

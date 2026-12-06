@@ -255,11 +255,11 @@ function identityPage(state) {
     const ssoRows = (sso.users || []).map((u, i) => `<tr>
       <td class="ti">${C.esc(u.username || '—')}<div class="row-sub">${C.esc(u.email || '')}</div></td>
       <td>${u.enabled ? C.statusPill('yes', 'enabled') : C.statusPill('no', 'disabled')}</td>
-      <td class="row-actions"><button type="button" class="btn" data-sso-reset="${i}">Reset password</button></td>
+      <td class="row-actions"><button type="button" class="btn" data-sso-reset="${i}">Reset password</button><button type="button" class="btn" data-sso-toggle="${i}">${u.enabled ? 'Disable' : 'Enable'}</button></td>
     </tr>`).join('');
     const ssoPanel = sso.status === 'ok'
       ? `<div class="panel">
-          <div class="huntbar"><h3 style="margin:0">SSO sign-in accounts</h3><span class="spacer"></span><span class="table-hint">Managed by Keycloak</span></div>
+          <div class="huntbar"><h3 style="margin:0">SSO sign-in accounts</h3><span class="spacer"></span><button type="button" class="btn pri" data-sso-new>Add SSO user</button></div>
           ${ssoRows ? `<table><thead><tr><th>User</th><th>Status</th><th></th></tr></thead><tbody>${ssoRows}</tbody></table>` : '<div class="empty">No Keycloak accounts returned.</div>'}
           <div class="mnote">These accounts use the SIGN IN form. Password resets apply immediately; existing sessions may remain until expiry.</div>
         </div>`
@@ -727,6 +727,91 @@ function openDisableDialog(user) {
   });
 }
 
+function ssoReauthFields() {
+  return `<fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
+    <div class="form-grid">
+      ${C.field({ id: 'reauthPassword', label: 'Your current password', type: 'password', optional: true, autocomplete: 'current-password', help: 'Required when the admin session is older than 15 minutes.' })}
+      ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
+    </div>
+  </fieldset>`;
+}
+
+function openSsoCreateDialog() {
+  const body = `<form id="ssoCreateForm" class="dialog-form" novalidate>
+    <div class="form-grid">
+      ${C.field({ id: 'ssoUsername', label: 'Username', required: true, autocomplete: 'off' })}
+      ${C.field({ id: 'ssoEmail', label: 'Email', type: 'email', autocomplete: 'off' })}
+      ${C.field({ id: 'ssoNewPassword', label: 'Initial password', type: 'password', required: true, autocomplete: 'new-password', help: 'At least 12 characters.' })}
+      ${C.field({ id: 'ssoConfirmPassword', label: 'Confirm password', type: 'password', required: true, autocomplete: 'new-password' })}
+    </div>
+    ${ssoReauthFields()}
+    <div id="ssoCreateError" class="form-error" role="alert"></div>
+  </form>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'ssoCreateDialog', title: 'Add SSO user', eyebrow: 'Identity & Access',
+    body, actions: '<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn pri" id="ssoCreateSubmit">Create user</button>',
+  });
+  C.openDialog('ssoCreateDialog');
+  const btn = document.getElementById('ssoCreateSubmit');
+  if (btn) btn.addEventListener('click', async () => {
+    formError('ssoCreateError', '');
+    const username = (document.getElementById('ssoUsername').value || '').trim();
+    const email = (document.getElementById('ssoEmail').value || '').trim();
+    const password = document.getElementById('ssoNewPassword').value || '';
+    const confirm = document.getElementById('ssoConfirmPassword').value || '';
+    if (!username) { formError('ssoCreateError', 'Username is required.'); return; }
+    if (password.length < 12) { formError('ssoCreateError', 'Password must be at least 12 characters.'); return; }
+    if (password !== confirm) { formError('ssoCreateError', 'Passwords do not match.'); return; }
+    btn.disabled = true; btn.textContent = 'Creating…';
+    const res = await api.identitySsoCreate({ username, email, password, enabled: true }, readReauth());
+    if (res.ok) {
+      C.closeDialog('ssoCreateDialog');
+      C.toast(`Created ${username}.`, 'ok');
+      await loadIdentity(true);
+    } else {
+      formError('ssoCreateError', res.status === 403
+        ? 'Re-authentication failed.'
+        : res.error || 'Keycloak rejected the account.');
+      btn.disabled = false; btn.textContent = 'Create user';
+    }
+  });
+}
+
+function openSsoStateDialog(user) {
+  if (!user || !user.id) return;
+  const enable = !user.enabled;
+  const phrase = `${enable ? 'ENABLE' : 'DISABLE'} ${user.username}`;
+  const body = `<p>${enable ? 'Re-enable' : 'Disable'} <b>${C.esc(user.username)}</b>. ${enable ? 'The account can sign in again.' : 'Existing sessions may remain until they expire.'}</p>
+    <div class="confirm-box"><span class="confirm-label">Type <code>${C.esc(phrase)}</code> to confirm</span>
+      <input class="search" id="ssoStateConfirm" autocomplete="off" spellcheck="false">
+    </div>
+    ${ssoReauthFields()}
+    <div id="ssoStateError" class="form-error" role="alert"></div>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'ssoStateDialog', title: `${enable ? 'Enable' : 'Disable'} ${user.username}`,
+    eyebrow: 'Identity & Access', body,
+    actions: `<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="${enable ? 'btn pri' : 'btn danger'}" id="ssoStateSubmit">${enable ? 'Enable' : 'Disable'}</button>`,
+  });
+  C.openDialog('ssoStateDialog');
+  const btn = document.getElementById('ssoStateSubmit');
+  if (btn) btn.addEventListener('click', async () => {
+    formError('ssoStateError', '');
+    if ((document.getElementById('ssoStateConfirm').value || '') !== phrase) {
+      formError('ssoStateError', `Type exactly: ${phrase}`); return;
+    }
+    btn.disabled = true; btn.textContent = 'Saving…';
+    const res = await api.identitySsoSetEnabled(user.id, enable, readReauth());
+    if (res.ok) {
+      C.closeDialog('ssoStateDialog');
+      C.toast(`${enable ? 'Enabled' : 'Disabled'} ${user.username}.`, 'ok');
+      await loadIdentity(true);
+    } else {
+      formError('ssoStateError', res.status === 403 ? 'Re-authentication failed.' : res.error || 'Keycloak rejected the change.');
+      btn.disabled = false; btn.textContent = enable ? 'Enable' : 'Disable';
+    }
+  });
+}
+
 function openSsoResetDialog(user) {
   if (!user || !user.id) return;
   const body = `<p>Set a new Keycloak password for <b>${C.esc(user.username)}</b>. Existing sessions may remain valid until they expire.</p>
@@ -1008,6 +1093,17 @@ export function wireSettings() {
       loadSettings(true).then(() => {
         C.toast('Control plane state refreshed.', 'ok');
       });
+    });
+  });
+  document.querySelectorAll('[data-sso-new]').forEach((b) => {
+    if (b._wired) return; b._wired = true;
+    b.addEventListener('click', openSsoCreateDialog);
+  });
+  document.querySelectorAll('[data-sso-toggle]').forEach((b) => {
+    if (b._wired) return; b._wired = true;
+    b.addEventListener('click', () => {
+      const u = ssoUsers()[parseInt(b.dataset.ssoToggle, 10)];
+      if (u) openSsoStateDialog(u);
     });
   });
   document.querySelectorAll('[data-sso-reset]').forEach((b) => {

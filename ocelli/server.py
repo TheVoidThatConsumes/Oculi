@@ -2112,6 +2112,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                      or path == "/api/v1/admin/detections/suppressions"
                      or live_cutover
                      or "/identity/users/" in path
+                     or path == "/api/v1/admin/identity/sso-users"
                      or "/identity/sso-users/" in path)
         if sensitive and not self._step_up_ok(
                 body, fresh_seconds=300 if live_cutover else 900):
@@ -2126,6 +2127,50 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             except (OSError, FileNotFoundError) as exc:
                 self._json(404, {"error": str(exc)})
             return
+        if path == "/api/v1/admin/identity/sso-users":
+            if not self.keycloak_admin:
+                self._json(501, {"error": "Keycloak user management is not configured"}); return
+            username = str(body.get("username") or "").strip()
+            email = str(body.get("email") or "").strip()
+            password = str(body.get("password") or "")
+            if not re.fullmatch(r"[A-Za-z0-9._-]{2,64}", username):
+                self._json(400, {"error": "invalid username"}); return
+            if len(password) < 12:
+                self._json(400, {"error": "password must be at least 12 characters"}); return
+            try:
+                user = self.keycloak_admin.create_user(
+                    username, email, password, bool(body.get("enabled", True)))
+            except KeycloakAdminError as exc:
+                status = 400 if exc.status in (400, 409) else 502
+                self._json(status, {"error": "Keycloak rejected the account",
+                                    "detail": str(exc)[:200]}); return
+            self._audit("identity_sso_create", target=username, critical=True)
+            self._json(200, {"user": {"id": user.get("id"),
+                                      "username": user.get("username"),
+                                      "email": user.get("email") or "",
+                                      "enabled": user.get("enabled") is True}}); return
+        if path.startswith("/api/v1/admin/identity/sso-users/") and not path.endswith("/password"):
+            if not self.keycloak_admin:
+                self._json(501, {"error": "Keycloak user management is not configured"}); return
+            rest = path[len("/api/v1/admin/identity/sso-users/"):].strip("/")
+            user_id, _, action = rest.rpartition("/")
+            user_id = user_id[:200]
+            if not user_id or action not in ("disable", "enable", "delete"):
+                self._json(404, {"error": "not found"}); return
+            try:
+                user = self.keycloak_admin.get_user(user_id)
+                if not user:
+                    self._json(404, {"error": "SSO user not found"}); return
+                if action == "delete":
+                    self.keycloak_admin.delete_user(user_id)
+                else:
+                    self.keycloak_admin.set_enabled(user_id, action == "enable")
+            except KeycloakAdminError as exc:
+                self._json(502, {"error": "Keycloak rejected the change",
+                                 "detail": str(exc)[:200]}); return
+            self._audit(f"identity_sso_{action}", target=str(user.get("username") or user_id),
+                        critical=True)
+            self._json(200, {"ok": True}); return
         if path.startswith("/api/v1/admin/identity/sso-users/") and path.endswith("/password"):
             if not self.keycloak_admin:
                 self._json(501, {"error": "Keycloak user management is not configured"}); return
