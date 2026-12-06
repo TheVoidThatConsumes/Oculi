@@ -6,6 +6,9 @@ const V = (a) => (a && a.value) || 0;
 
 function edgeSection(state) {
   const edge = state.wyrm || {};
+  if (!state.wyrm || !state.wyrm.alerts) {
+    return `<div class="panel edgepanel"><div class="panel-head"><h3>Wireless &amp; edge</h3><div class="panel-action"><span class="table-hint">Sensor telemetry</span></div></div><div class="loading"><span class="spin" aria-hidden="true"></span>Loading edge sensors…</div></div>`;
+  }
   const res = edge.alerts || {};
   const agg = res.aggregations || {};
   const status = edge.status || {};
@@ -201,9 +204,10 @@ export function renderSiem(state, res, geo) {
   const countries = B(agg.countries); const cmap = Object.create(null); countries.forEach((c) => (cmap[c.key] = c.count));
   const countriesDst = B(agg.countries_dst); const cmapDst = Object.create(null); countriesDst.forEach((c) => (cmapDst[c.key] = c.count));
   const hasGeo = countries.length > 0 || countriesDst.length > 0;
-  const sources = B(agg.sources);
+  const filtered = !!(state.eventType || state.q);
+  const sources = B(agg[filtered ? 'collectors' : 'sources']);
   const hist = B(agg.over_time);
-  const srcCount = V(agg.src_card), hostCount = V(agg.hosts_card);
+  const srcCount = filtered ? V(agg.collectors_card) : V(agg.src_card), hostCount = V(agg.hosts_card);
   const { page, pageSize } = state, pages = Math.max(1, Math.ceil(total / pageSize));
   const s = page * pageSize + 1, e = Math.min(total, (page + 1) * pageSize);
 
@@ -225,14 +229,14 @@ export function renderSiem(state, res, geo) {
     <div class="kpis">
       ${C.stat('Events', total, { accent: true, href: '#/events', spark: eventSpark, sparkColor: 'var(--primary)' })}
       ${C.stat('Alerts', alerts, { cls: 'crit', href: '#/alerts', spark: alertSpark, sparkColor: 'var(--crit)' })}
-      ${C.stat('Sources', srcCount, { href: '#/network', sub: 'unique IPs' })}
+      ${C.stat('Sources', srcCount, { href: '#/network', sub: filtered ? 'collectors in filter' : 'unique IPs' })}
       ${C.stat('Hosts', hostCount, { href: '#/network', sub: 'reporting' })}
     </div>
     ${edgeSection(state)}
     <div class="grid">
       ${C.panel('Events over time', C.histStacked(hist), '', '<a href="#/events">View events</a>')}
       ${C.panel('Event types', C.donut(types), '', '<a href="#/events">Filter events</a>')}
-      ${C.panel('Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, state.groupField || 'data.src_ip') + '<div class="mnote">Each bar has an explicit hunt action. Opening an event never leaves the list.</div>', '', '<a href="#/hunting">Hunt a field</a>')}
+      ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `<div class="mnote">${filtered ? 'Source-IP grouping is paused while a type/search filter is active; collector counts stay indexed and immediate.' : 'Each bar has an explicit hunt action. Opening an event never leaves the list.'}</div>`, '', '<a href="#/hunting">Hunt a field</a>')}
     </div>
     ${hasGeo ? C.panel('Attack origins — world map', C.worldMap(geo, cmap, cmapDst), 'style="margin-bottom:12px"') : ''}
     <div class="panel" style="padding:0">

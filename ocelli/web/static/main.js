@@ -23,6 +23,9 @@ import { summarizeEvent, flattenEventData } from './lib/format.js';
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let mapView = { s: 1, cx: 380, cy: 180 }, reloadTimer = null, alertTimer = null, currentUser = null;
+let wyrmPromise = null, wyrmCache = null, wyrmAt = 0;
+let flowObserver = null;
+const collapsedPanels = new Set();
 
 const s = () => store.state;
 
@@ -70,15 +73,25 @@ function query() {
   if (s().eventType) q.event_type = s().eventType;
   const t = secFilter(s().sec); if (t) q.event_types = t;
   const since = sinceISO(s().range); if (since) q.since = since;
+  const filtered = !!(s().eventType || s().q);
   q.aggs = [
     { name: 'over_time', type: 'date_histogram', interval: q.interval, split: 'event_type' },
     { name: 'types', type: 'terms', field: 'event_type', size: 10 },
-    { name: 'sources', type: 'terms', field: (s().groupField || 'data.src_ip'), size: 12 },
-    { name: 'src_card', type: 'cardinality', field: 'data.src_ip' },
+    { name: 'collectors', type: 'terms', field: 'source', size: 12 },
+    { name: 'collectors_card', type: 'cardinality', field: 'source' },
     { name: 'hosts_card', type: 'cardinality', field: 'host' },
-    { name: 'countries', type: 'terms', field: (s().geoField || 'data.geoip.src_ip.iso'), size: 60 },
-    { name: 'countries_dst', type: 'terms', field: 'data.geoip.dest_ip.iso', size: 60 },
   ];
+  // Raw source-IP grouping is expensive on a multi-million-row event table.
+  // Keep the wide, unfiltered dashboard rich; on a typed/search view use the
+  // indexed collector dimension so the filter actually responds immediately.
+  if (!filtered) {
+    q.aggs.push(
+      { name: 'sources', type: 'terms', field: (s().groupField || 'data.src_ip'), size: 12 },
+      { name: 'src_card', type: 'cardinality', field: 'data.src_ip' },
+      { name: 'countries', type: 'terms', field: (s().geoField || 'data.geoip.src_ip.iso'), size: 60 },
+      { name: 'countries_dst', type: 'terms', field: 'data.geoip.dest_ip.iso', size: 60 },
+    );
+  }
   return q;
 }
 
@@ -121,12 +134,21 @@ async function loadRoute() {
   if (s().view === 'sc' || s().view === 'dependencies' || s().view === 'reports' || s().view === 'sc-overview') { await loadReports(); return; }
   if (s().view !== 'siem') { store.set({}); return; }
   try {
-    const [res, wyrm] = await Promise.all([api.search(query()), loadWyrmwood()]);
-    store.set({ data: res, wyrm, error: null });
+    const res = await api.search(query());
+    store.set({ data: res, error: null });
+    // The edge panel is independent and its source-health query can be much
+    // slower than the main event query. Never block the dashboard on it.
+    if (!wyrmCache || Date.now() - wyrmAt > 60000) {
+      loadWyrmwood().then((wyrm) => {
+        if (s().view === 'siem' && wyrm) store.set({ wyrm });
+      }).catch(() => {});
+    }
   } catch (e) { store.set({ error: e.message }); }
 }
 
-async function loadWyrmwood() {
+async function loadWyrmwood(force = false) {
+  if (!force && wyrmCache && Date.now() - wyrmAt < 60000) return wyrmCache;
+  if (wyrmPromise) return wyrmPromise;
   const q = {
     size: 50, offset: 0, event_types: ['alert'],
     filters: [{ field: 'source', op: 'in',
@@ -154,13 +176,22 @@ async function loadWyrmwood() {
   const since = sinceISO(s().range); if (since) {
     q.since = since; healthQ.since = since;
   }
-  try {
-    const [alerts, status, health] = await Promise.all([
-      api.search(q), api.status(), api.search(healthQ)]);
-    return { alerts, status, health: (health.hits || [])[0] || null };
-  } catch (_) {
-    return { alerts: null, status: null, health: null };
-  }
+  wyrmPromise = (async () => {
+    try {
+      const [alerts, status, health] = await Promise.all([
+        api.search(q), api.status(), api.search(healthQ)]);
+      wyrmCache = { alerts, status, health: (health.hits || [])[0] || null };
+      wyrmAt = Date.now();
+      return wyrmCache;
+    } catch (_) {
+      wyrmCache = { alerts: null, status: null, health: null };
+      wyrmAt = Date.now();
+      return wyrmCache;
+    } finally {
+      wyrmPromise = null;
+    }
+  })();
+  return wyrmPromise;
 }
 
 async function loadReports() {
@@ -219,29 +250,36 @@ async function loadAlerts(live = false) {
 }
 
 async function loadNetwork() {
-  store.set({ network: { data: undefined, error: null } });
+  store.set({ network: { data: undefined, alerts: undefined, error: null } });
   const q = {
-    size: 1, offset: 0,
+    size: 500, offset: 0,
     event_types: ['flow', 'dns', 'http', 'tls', 'ssh'],
     interval: intervalFor(s().range),
     aggs: [
       { name: 'types', type: 'terms', field: 'event_type', size: 10 },
-      { name: 'src', type: 'terms', field: 'data.src_ip', size: 10 },
-      { name: 'dst', type: 'terms', field: 'data.dest_ip', size: 10 },
-      { name: 'ports', type: 'terms', field: 'data.dest_port', size: 10 },
-      { name: 'dns', type: 'terms', field: 'data.dns.query', size: 10 },
-      { name: 'sni', type: 'terms', field: 'data.tls.sni', size: 10 },
       { name: 'hosts', type: 'terms', field: 'host', size: 12 },
-      { name: 'src_card', type: 'cardinality', field: 'data.src_ip' },
-      { name: 'dst_card', type: 'cardinality', field: 'data.dest_ip' },
       { name: 'host_card', type: 'cardinality', field: 'host' },
-      { name: 'over_time', type: 'date_histogram', interval: intervalFor(s().range), split: 'event_type' },
     ],
   };
-  if (s().q) q.q = s().q;
-  const since = sinceISO(s().range); if (since) q.since = since;
-  try { store.set({ network: { data: await api.search(q), error: null } }); }
-  catch (e) { store.set({ network: { data: undefined, error: e.message } }); }
+  const aq = {
+    size: 8, offset: 0, event_type: 'alert', sort: 'ts', order: 'desc',
+    aggs: [
+      { name: 'severity', type: 'terms', field: 'data.alert.severity_label', size: 6 },
+      { name: 'signatures', type: 'terms', field: 'data.alert.signature', size: 8 },
+      { name: 'src', type: 'terms', field: 'data.src_ip', size: 8 },
+      { name: 'dst', type: 'terms', field: 'data.dest_ip', size: 8 },
+    ],
+  };
+  if (s().q) { q.q = s().q; aq.q = s().q; }
+  const since = sinceISO(s().range); if (since) { q.since = since; aq.since = since; }
+  try {
+    const data = await api.search(q);
+    let alerts = null;
+    try { alerts = await api.search(aq); } catch (_) { /* topology still renders */ }
+    store.set({ network: { data, alerts, error: null } });
+  } catch (e) {
+    store.set({ network: { data: undefined, alerts: undefined, error: e.message } });
+  }
 }
 
 async function loadHunting() {
@@ -437,6 +475,11 @@ function render() {
   const logoTab = document.getElementById('logoTab');
   if (logoTab) logoTab.textContent = scMode ? 'SUPPLY CHAIN' : 'LOCAL SIEM';
   document.title = scMode ? 'GOSSAMER' : 'OCELLI';
+  const favicon = document.getElementById('favicon');
+  if (favicon) {
+    favicon.href = scMode ? '/static/icons/gossamer-mark.png'
+      : '/static/icons/favicon.svg?v=3';
+  }
   document.body.dataset.product = scMode ? 'sc' : 'siem';
   document.body.dataset.view = s().view || 'overview';
   const toolbar = document.getElementById('toolbar');
@@ -485,8 +528,10 @@ function render() {
   if (standalone && scMode) {
     html = `<div class="standalone-banner" role="status"><span class="cap-badge warn"><span class="d" aria-hidden="true"></span>Standalone</span><span>SIEM is not connected. Supply Chain works without Ocelli.</span><a class="btn" href="#/setup">Connect guidance</a></div>` + html;
   }
+  document.body.classList.remove('topology-open');
   app.innerHTML = html;
-  applyMap(); wireMap(); syncHash();
+  wirePanels();
+  applyMap(); wireMap(); wireFlowMap(); syncHash();
   if (s().view === 'hunting') wireHunting();
   if (s().view === 'setup') wireSetup();
   if (s().view === 'headless') wireHeadless();
@@ -497,6 +542,52 @@ function render() {
   if (!(s().view === 'settings' && s().settingsSub === 'protection')) stopProtectionPolling();
 }
 
+function panelKey(panel) {
+  const title = panel.querySelector(':scope > .panel-head > h3');
+  return title ? title.textContent.trim() : '';
+}
+
+function togglePanel(panel) {
+  if (!panel) return;
+  panel.classList.toggle('collapsed');
+  const btn = panel.querySelector(':scope > .panel-head > .panel-toggle');
+  if (btn) btn.setAttribute('aria-expanded', panel.classList.contains('collapsed') ? 'false' : 'true');
+  const key = panelKey(panel);
+  if (key) {
+    if (panel.classList.contains('collapsed')) collapsedPanels.add(key);
+    else collapsedPanels.delete(key);
+  }
+}
+
+function wirePanels() {
+  document.querySelectorAll('#app .panel').forEach((panel) => {
+    const head = panel.querySelector(':scope > .panel-head');
+    if (!head || head.querySelector(':scope > .panel-toggle')) return;
+    const key = panelKey(panel);
+    if (key && collapsedPanels.has(key)) panel.classList.add('collapsed');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'panel-toggle';
+    btn.setAttribute('aria-label', panel.classList.contains('collapsed') ? 'Expand section' : 'Collapse section');
+    btn.setAttribute('aria-expanded', panel.classList.contains('collapsed') ? 'false' : 'true');
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      togglePanel(panel);
+      btn.setAttribute('aria-label', panel.classList.contains('collapsed') ? 'Expand section' : 'Collapse section');
+    });
+    head.appendChild(btn);
+    const title = head.querySelector(':scope > h3');
+    if (title) {
+      title.classList.add('panel-toggle-label');
+      title.addEventListener('click', () => {
+        togglePanel(panel);
+        btn.setAttribute('aria-label', panel.classList.contains('collapsed') ? 'Expand section' : 'Collapse section');
+      });
+    }
+  });
+}
+
 function applyMap() {
   const svg = document.getElementById('mapsvg'); if (!svg) return;
   const W = 760, H = 360, s = mapView.s, vw = W / s, vh = H / s;
@@ -504,6 +595,93 @@ function applyMap() {
   mapView.cy = Math.max(vh / 2, Math.min(H - vh / 2, mapView.cy));
   svg.setAttribute('viewBox', `${(mapView.cx - vw / 2).toFixed(1)} ${(mapView.cy - vh / 2).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
 }
+function wireFlowMap() {
+  const panel = document.querySelector('#app .flow-panel');
+  if (!panel) {
+    if (flowObserver) { flowObserver.disconnect(); flowObserver = null; }
+    return;
+  }
+  const body = panel.querySelector('.flow-body');
+  const svg = panel.querySelector('.flow-edges');
+  if (!body || !svg) return;
+
+  if (!panel._flowWired) {
+    panel._flowWired = true;
+    const clear = () => {
+      svg.classList.remove('focus');
+      svg.querySelectorAll('.flow-edge.on').forEach((p) => p.classList.remove('on'));
+    };
+    panel.addEventListener('mouseover', (e) => {
+      const node = e.target.closest('[data-flow-node]');
+      if (!node) return;
+      const key = node.dataset.flowKey || '';
+      svg.classList.add('focus');
+      svg.querySelectorAll('.flow-edge').forEach((p) => {
+        p.classList.toggle('on', p.dataset.srcKey === key || p.dataset.dstKey === key);
+      });
+    });
+    panel.addEventListener('mouseout', (e) => {
+      const node = e.target.closest('[data-flow-node]');
+      if (!node) return;
+      const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-flow-node]');
+      if (to === node) return;
+      clear();
+    });
+    panel.addEventListener('click', (e) => {
+      const expand = e.target.closest('[data-expand-topology]');
+      if (!expand) return;
+      requestAnimationFrame(() => draw());
+    });
+  }
+
+  const draw = () => {
+    const br = body.getBoundingClientRect();
+    if (!br.width || !br.height) return;
+    const nodes = new Map();
+    panel.querySelectorAll('[data-flow-node]').forEach((n) => nodes.set(n.dataset.flowKey, n));
+    const rows = [...panel.querySelectorAll('[data-flow-pair]')];
+    if (!rows.length) { svg.innerHTML = ''; return; }
+    const max = Math.max(1, ...rows.map((r) => parseInt(r.dataset.flowCount || '1', 10)));
+    const colors = { flow: '#6f8fb8', dns: '#4b8dff', tls: '#2ecdb6', http: '#a67cff', ssh: '#2ecdb6', attack: '#ff5c7a' };
+    const defs = Object.entries(colors).map(([key, color]) =>
+      `<marker id="flowArrow-${key}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" fill="${color}"/></marker>`).join('');
+    const paths = [];
+    rows.forEach((row) => {
+      const a = nodes.get(row.dataset.flowSrcKey);
+      const b = nodes.get(row.dataset.flowDstKey);
+      if (!a || !b) return;
+      const ar = a.getBoundingClientRect();
+      const brr = b.getBoundingClientRect();
+      const x1 = ar.right - br.left;
+      const y1 = ar.top + ar.height / 2 - br.top;
+      const x2 = brr.left - br.left;
+      const y2 = brr.top + brr.height / 2 - br.top;
+      const dx = Math.max(26, (x2 - x1) * 0.4);
+      const d = `M${x1.toFixed(1)} ${y1.toFixed(1)} C${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      const count = parseInt(row.dataset.flowCount || '1', 10);
+      const attack = row.dataset.flowAttack === '1';
+      const raw = String(row.dataset.flowApp || 'flow');
+      const kind = attack ? 'attack' : (colors[raw] ? raw : 'flow');
+      const width = (1.2 + (count / max) * 3.2).toFixed(2);
+      const title = row.getAttribute('title') || '';
+      paths.push(`<path class="flow-edge ${kind}" d="${d}" style="stroke-width:${width}" marker-end="url(#flowArrow-${kind})" data-src-key="${esc(row.dataset.flowSrcKey || '')}" data-dst-key="${esc(row.dataset.flowDstKey || '')}"/>`);
+      paths.push(`<path class="flow-edge-hit" d="${d}" data-src-key="${esc(row.dataset.flowSrcKey || '')}" data-dst-key="${esc(row.dataset.flowDstKey || '')}"><title>${esc(title)}</title></path>`);
+      if (rows.length <= 8) {
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2 - 7;
+        paths.push(`<text class="flow-edge-count ${kind}" x="${mx.toFixed(1)}" y="${my.toFixed(1)}">${esc(row.dataset.flowCount || '')}</text>`);
+      }
+    });
+    svg.setAttribute('viewBox', `0 0 ${br.width.toFixed(1)} ${br.height.toFixed(1)}`);
+    svg.innerHTML = `<defs>${defs}</defs>${paths.join('')}`;
+  };
+
+  draw();
+  if (flowObserver) flowObserver.disconnect();
+  flowObserver = new ResizeObserver(() => draw());
+  flowObserver.observe(body);
+}
+
 function wireMap() {
   const svg = document.getElementById('mapsvg'); if (!svg || svg._wired) return; svg._wired = true;
   svg.addEventListener('wheel', (e) => {
@@ -722,7 +900,90 @@ function openAlert(ev) {
   });
 }
 
+function openNetworkNode(n) {
+  const modal = document.getElementById('flyout');
+  if (!modal) return;
+  const kind = ({ endpoint: 'Endpoint', service: 'Service',
+    cloud: 'Internet / cloud', alert: 'Alert source', center: 'Monitored network' })[n.kind] || n.kind;
+  document.getElementById('flyKicker').textContent = 'Network topology';
+  document.getElementById('flyTitle').textContent = n.label || n.value || 'Network entity';
+  const hits = (s().network && s().network.alerts && s().network.alerts.hits) || [];
+  const related = hits.filter((ev) => {
+    const d = ev.data || {};
+    return d.src_ip === n.value || d.dest_ip === n.value;
+  }).slice(0, 4);
+  const body = document.getElementById('flyBody');
+  const value = String(n.value || '');
+  const rows = [
+    ['Kind', kind],
+    ['Value', value],
+    ['Observed events', n.count],
+    ['Context', n.sub || '—'],
+  ];
+  body.innerHTML = `<div class="detail-meta">${esc(kind)} · ${esc(n.count)} events in the selected window</div>
+    <div class="detail-actions">
+      <a class="btn" href="#/events?q=${encodeURIComponent(value)}" data-close-modal>Filter events</a>
+      <a class="btn" href="#/hunting?q=${encodeURIComponent(value)}" data-close-modal>Hunt entity</a>
+      <button class="btn" type="button" data-copy-network>Copy value</button>
+    </div>
+    <div class="detail-grid">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+    ${related.length ? `<div class="detail-section"><h4>Related alerts</h4>${related.map((ev) => {
+      const a = (ev.data || {}).alert || {};
+      return `<div class="net-related"><span>${C.severityBadge(a.severity_label || 'INFO')}</span><b>${esc(a.signature || 'Network alert')}</b></div>`;
+    }).join('')}</div>` : ''}`;
+  const copy = body.querySelector('[data-copy-network]');
+  if (copy) copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      C.toast('Network entity copied.', 'ok');
+    } catch (_) {
+      C.toast('Clipboard access was denied.', 'warn');
+    }
+  });
+  body.querySelectorAll('[data-close-modal]').forEach((a) => a.addEventListener('click', () => { modal.hidden = true; }));
+  modal.hidden = false;
+}
+
+function openNetworkPair(p) {
+  const modal = document.getElementById('flyout');
+  if (!modal) return;
+  const when = p.last ? new Date(p.last).toLocaleString() : '—';
+  document.getElementById('flyKicker').textContent = 'Observed network flow';
+  document.getElementById('flyTitle').textContent = `${p.src} → ${p.dst}`;
+  const body = document.getElementById('flyBody');
+  const rows = [
+    ['Source', p.src || '—'],
+    ['Destination', p.dst || '—'],
+    ['Service', p.service || '—'],
+    ['Application', p.app || '—'],
+    ['Sampled events', p.count || '0'],
+    ['Share of sample', `${p.share || 0}%`],
+    ['Last seen', when],
+  ];
+  if (p.detail) rows.push([p.app === 'dns' ? 'Query name' : 'Observed name', p.detail]);
+  body.innerHTML = `<div class="detail-meta">${esc(p.count || '0')} events in the network sample · ${esc(p.share || '0')}% of sampled traffic</div>
+    <div class="detail-actions">
+      <a class="btn" href="#/events?q=${encodeURIComponent(p.src || '')}" data-close-modal>Filter source events</a>
+      <a class="btn" href="#/hunting?q=${encodeURIComponent(p.dst || '')}" data-close-modal>Hunt destination</a>
+      <button class="btn" type="button" data-copy-flow>Copy flow</button>
+    </div>
+    <div class="detail-grid">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+    <div class="detail-section"><h4>Direction</h4><p>Arrow points from the observed source to the observed destination. DNS responses are normalized back to the query direction, so resolver replies do not appear as server-originated traffic.</p></div>`;
+  const copy = body.querySelector('[data-copy-flow]');
+  if (copy) copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(`${p.src} → ${p.dst} · ${p.service} · ${p.count} events`);
+      C.toast('Flow copied.', 'ok');
+    } catch (_) {
+      C.toast('Clipboard access was denied.', 'warn');
+    }
+  });
+  body.querySelectorAll('[data-close-modal]').forEach((a) => a.addEventListener('click', () => { modal.hidden = true; }));
+  modal.hidden = false;
+}
+
 function openFinding(f, report) {
+
   const modal = document.getElementById('flyout');
   if (!modal || !f) return;
   document.getElementById('flyKicker').textContent = 'Finding detail';
@@ -1208,6 +1469,52 @@ function onClick(e) {
     const ev = s().events || {}; ev.page = Math.max(0, (ev.page || 0) + parseInt(eventPg.dataset.eventPg, 10));
     store.set({ events: { ...ev } }); loadEvents(); return;
   }
+  const topologyExpand = e.target.closest('[data-expand-topology]');
+  if (topologyExpand) {
+    const panel = topologyExpand.closest('.topo-panel');
+    if (panel) {
+      const open = panel.classList.toggle('expanded');
+      document.body.classList.toggle('topology-open', open);
+      topologyExpand.textContent = open ? 'Close' : 'Expand';
+      topologyExpand.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    return;
+  }
+  const netAlert = e.target.closest('[data-net-alert]');
+  if (netAlert) {
+    const i = parseInt(netAlert.dataset.netAlert, 10);
+    const ev = s().network && s().network.alerts && s().network.alerts.hits && s().network.alerts.hits[i];
+    if (ev) openEvent(ev);
+    return;
+  }
+  const pairBtn = e.target.closest('[data-net-pair]');
+  if (pairBtn) {
+    const row = pairBtn.closest('[data-flow-pair]');
+    if (row) {
+      openNetworkPair({
+        src: row.dataset.pairSrc || '',
+        dst: row.dataset.pairDst || '',
+        count: row.dataset.pairCount || '0',
+        share: row.dataset.pairShare || '0',
+        service: row.dataset.pairService || 'flow',
+        app: row.dataset.pairApp || 'flow',
+        detail: row.dataset.pairDetail || '',
+        last: row.dataset.pairLast || '',
+      });
+    }
+    return;
+  }
+  const netNode = e.target.closest('[data-net-node]');
+  if (netNode) {
+    openNetworkNode({
+      kind: netNode.dataset.netKind || 'endpoint',
+      value: netNode.dataset.netValue || '',
+      label: netNode.dataset.netLabel || netNode.dataset.netValue || '',
+      count: netNode.dataset.netCount || '0',
+      sub: netNode.dataset.netSub || '',
+    });
+    return;
+  }
   const frow = e.target.closest('#app tbody tr[data-finding-id]');
   if (frow) {
     const id = frow.dataset.findingId;
@@ -1412,7 +1719,6 @@ async function boot() {
   if (!hasSiem && (!location.hash || location.hash === '#/overview')) {
     history.replaceState(null, '', '#/sc-overview');
   }
-  if (!currentUser) showLogin('');
   const authCfg = hasSiem ? await api.authConfig() : null;
   const loginForm = document.getElementById('loginForm');
   if (loginForm && authCfg) {
@@ -1498,6 +1804,9 @@ async function boot() {
     }
     if (err) err.textContent = 'Invalid username, password, or code';
   });
+  // Show the login form only after its submit handler is wired. This avoids a
+  // native form submit if an operator clicks before the boot sequence finishes.
+  if (!currentUser) showLogin('');
   const avatar = document.getElementById('avatar');
   const umenu = document.getElementById('userMenu');
   if (avatar && umenu) avatar.addEventListener('click', () => {
@@ -1573,6 +1882,15 @@ async function boot() {
   }).observe(flyout, { attributes: true, attributeFilter: ['hidden'] });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !flyout.hidden) flyout.hidden = true;
+    if (e.key === 'Escape') {
+      const expanded = document.querySelector('.topo-panel.expanded');
+      if (expanded) {
+        expanded.classList.remove('expanded');
+        document.body.classList.remove('topology-open');
+        const btn = expanded.querySelector('[data-expand-topology]');
+        if (btn) btn.textContent = 'Expand';
+      }
+    }
     if (e.key === 'Enter') {
       const target = e.target;
       if (target && target.id === 'huntQ') {
@@ -1585,8 +1903,14 @@ async function boot() {
         const run = document.querySelector('[data-alert-search]');
         if (run) { e.preventDefault(); run.click(); }
       } else {
-        const row = target && target.closest && target.closest('tr[data-eidx],tr[data-aidx],tr[data-cidx],tr[data-idx],tr[data-hidx],tr[data-finding-id]');
-        if (row) { e.preventDefault(); row.click(); }
+        const netTarget = target && target.closest && target.closest('[data-net-node],[data-net-alert]');
+        if (netTarget) {
+          e.preventDefault();
+          netTarget.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        } else {
+          const row = target && target.closest && target.closest('tr[data-eidx],tr[data-aidx],tr[data-cidx],tr[data-idx],tr[data-hidx],tr[data-finding-id]');
+          if (row) { e.preventDefault(); row.click(); }
+        }
       }
     }
     if (e.key === '/' && !/input|textarea|select/i.test((e.target && e.target.tagName) || '')) {

@@ -807,6 +807,29 @@ class PostgresStorage(Storage):
                                         "%Y-%m-%dT%H:%M:%SZ"),
                                  "count": int(r["n"])}
                                 for r in cur.fetchall()]}
+                    elif typ in ("sample_terms", "sample_cardinality"):
+                        field = str(a.get("field") or "")
+                        expr = self._field_sql(field)
+                        sample = max(100, min(int(a.get("sample", 30000)), 200000))
+                        sub = (f"SELECT {expr} AS k FROM events{where} "
+                               "ORDER BY ts DESC LIMIT %s")
+                        if typ == "sample_terms":
+                            lim = max(1, min(int(a.get("size", 10)), 1000))
+                            cur.execute(
+                                f"SELECT k, count(*) AS n FROM ({sub}) s "
+                                "WHERE k IS NOT NULL GROUP BY k "
+                                "ORDER BY n DESC LIMIT %s",
+                                [*params, sample, lim])
+                            out_aggs[name] = {"buckets": [
+                                {"key": r["k"], "count": int(r["n"])}
+                                for r in cur.fetchall()]}
+                        else:
+                            cur.execute(
+                                f"SELECT count(DISTINCT k) AS n FROM ({sub}) s "
+                                "WHERE k IS NOT NULL", [*params, sample])
+                            out_aggs[name] = {
+                                "value": int(cur.fetchone()["n"]),
+                                "sampled": sample}
                     elif typ in ("terms", "cardinality"):
                         field = str(a.get("field") or "")
                         if use_daily and field in (
@@ -855,7 +878,7 @@ class PostgresStorage(Storage):
                             if until:
                                 day_sql.append("day <= %s::date")
                                 day_params.append(str(until)[:10])
-                            if event_type:
+                            if event_type or event_types:
                                 # The entity rollup is intentionally not
                                 # event-type scoped; fall back for typed views.
                                 rollup_ok = False

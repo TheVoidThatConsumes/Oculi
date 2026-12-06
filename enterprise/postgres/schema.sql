@@ -71,6 +71,12 @@ CREATE INDEX IF NOT EXISTS events_meta_src_ip
     ON events ((payload_meta->>'src_ip'));
 CREATE INDEX IF NOT EXISTS events_meta_dst_ip
     ON events ((payload_meta->>'dst_ip'));
+-- Typed network filters group top source/destination IPs. Without these,
+-- a single event-type filter can fall back to a 30-second scan.
+CREATE INDEX IF NOT EXISTS events_type_src_ip
+    ON events (event_type, (payload_meta->>'src_ip'));
+CREATE INDEX IF NOT EXISTS events_type_dst_ip
+    ON events (event_type, (payload_meta->>'dst_ip'));
 CREATE INDEX IF NOT EXISTS events_meta_sensor_id
     ON events ((payload_meta->>'sensor_id'));
 CREATE INDEX IF NOT EXISTS events_meta_user

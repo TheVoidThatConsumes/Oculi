@@ -13,6 +13,7 @@ import json
 import secrets
 import threading
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
@@ -110,6 +111,17 @@ class OIDCClient:
                     raise OIDCError(f"provider returned HTTP {resp.status}")
                 self._check_url(resp.geturl())
                 return json.loads(resp.read().decode())
+        except HTTPError as exc:
+            detail = ""
+            try:
+                payload = json.loads(exc.read().decode() or "{}")
+                detail = str(payload.get("error_description") or
+                             payload.get("error") or "")[:240]
+            except (ValueError, UnicodeDecodeError):
+                pass
+            suffix = (": " + detail) if detail else ""
+            raise OIDCError(
+                f"provider returned HTTP {exc.code}{suffix}") from exc
         except OIDCError:
             raise
         except Exception as exc:
