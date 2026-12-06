@@ -47,7 +47,7 @@ A 200,000-event replay of the oldest retained telemetry produced this profile:
 
 | Rule | Hits | Tuning decision |
 |---|---:|---|
-| Honeypot interaction | 975 | Expected by design; deception traffic is intentionally high-volume |
+| Honeypot interaction | 975 | Lowered to medium; internet-exposed deception surfaces see constant scanner contact |
 | Downloaded content piped into a shell | 26 | Keep high; review installer/automation sources |
 | Systemd service/timer changed | 26 | Lowered to medium/test; package and service management changes are routine |
 | Network scanning tool execution | 15 | Keep medium/low confidence; authorized admin scans are common |

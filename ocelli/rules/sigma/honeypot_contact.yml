@@ -1,8 +1,8 @@
 title: Honeypot interaction
 id: SIGMA-HONEYPOT-CONTACT
 tags: [attack.reconnaissance, attack.t1595]
-level: high
-description: A Wyrm honeypot reported an interaction from a remote peer.
+level: medium
+description: A Wyrm honeypot reported an interaction from a remote peer. Tuned to medium because an internet-exposed deception surface sees frequent scanner contact; auth and payload outcomes remain high-signal.
 detection:
   selection:
     event_type: alert
