@@ -62,3 +62,15 @@ def test_postgres_connection_env_keeps_password_out_of_argv():
     assert env["PGPORT"] == "15432"
     assert env["PGUSER"] == "backup"
     assert env["PGSSLMODE"] == "require"
+
+
+def test_s3_repository_requires_https_outside_loopback():
+    import pytest
+    from ocelli.control import _s3_repository
+    with pytest.raises(ValueError, match="HTTPS"):
+        _s3_repository({"kind": "s3", "endpoint": "http://s3.example",
+                        "bucket": "backups"})
+    assert _s3_repository({
+        "kind": "s3", "endpoint": "http://127.0.0.1:9000",
+        "bucket": "backups",
+    }) == "s3:http://127.0.0.1:9000/backups"

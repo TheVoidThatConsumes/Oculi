@@ -20,6 +20,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 
 from . import maintenance
 from . import protectionsecrets
@@ -132,14 +133,24 @@ def _offsite_configured(target: dict[str, Any] | None = None) -> bool:
     return bool(_offsite_marker(target))
 
 
+def _secure_s3_endpoint(endpoint: str) -> str:
+    endpoint = str(endpoint or "").strip().rstrip("/")
+    if not endpoint.lower().startswith(("http://", "https://")):
+        endpoint = "https://" + endpoint
+    parsed = urlsplit(endpoint)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "http" and host not in (
+            "localhost", "127.0.0.1", "::1"):
+        raise ValueError("S3 endpoint must use HTTPS outside loopback")
+    return endpoint
+
+
 def _s3_repository(target: dict[str, Any]) -> str:
-    endpoint = str(target.get("endpoint") or "").strip().rstrip("/")
+    endpoint = _secure_s3_endpoint(str(target.get("endpoint") or ""))
     bucket = str(target.get("bucket") or "").strip()
     prefix = str(target.get("prefix") or target.get("path") or "").strip("/")
     if not endpoint or not bucket:
         raise ValueError("S3 endpoint and bucket are required")
-    if not endpoint.lower().startswith(("http://", "https://")):
-        endpoint = "https://" + endpoint
     return f"s3:{endpoint}/{bucket}" + (f"/{prefix}" if prefix else "")
 
 

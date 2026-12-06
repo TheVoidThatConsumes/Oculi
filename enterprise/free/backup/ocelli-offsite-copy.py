@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HOME = Path.home()
 BACKUP = Path(os.environ.get("OCELLI_BACKUP_BASE")
@@ -51,6 +52,11 @@ def _remote(target: dict) -> str:
         raise SystemExit("S3 off-site target needs an endpoint and bucket")
     if not endpoint.lower().startswith(("http://", "https://")):
         endpoint = "https://" + endpoint
+    parsed = urlsplit(endpoint)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "http" and host not in (
+            "localhost", "127.0.0.1", "::1"):
+        raise SystemExit("S3 off-site endpoint must use HTTPS outside loopback")
     return f"s3:{endpoint}/{bucket}" + (f"/{prefix}" if prefix else "")
 
 

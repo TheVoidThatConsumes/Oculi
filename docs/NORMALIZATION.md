@@ -112,6 +112,9 @@ Wyrmwood is the edge sensor. The event source values intentionally keep the
 - `wyrm-honeypot`: alert with `data.honeypot` required fields; captured
   payload/credential/private-key fields are rejected.
 - `wyrm-health`: health with `data.status` and optional health details.
+- `wyrm-devices`: inventory with `data.device` (MAC, AP/client kind, vendor,
+  SSIDs, channels, PMF, signal, counters). `entities.mac` is always set;
+  AP observations also set `entities.bssid`.
 - `wyrm-rf`: alert with `data.alert.category=rf` and aggregate `data.rf`
   metrics (`channel_congestion`, `noise_anomaly`, `frame_visibility_drop`,
   `jamming_suspected`). MAC/BSSID/SSID, payload, credentials, keys, cookies,

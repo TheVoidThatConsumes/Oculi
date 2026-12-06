@@ -225,7 +225,8 @@ def _query_timed_out(exc: BaseException) -> bool:
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server_version = "Ocelli/0.1"
+    server_version = "Ocelli"
+    sys_version = ""
     MAX_BODY = 16 * 1024 * 1024
     timeout = 15  # slow/idle request sockets are closed
 
