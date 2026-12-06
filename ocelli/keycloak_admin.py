@@ -9,6 +9,7 @@ realm-management roles ``view-users``, ``query-users``, and ``manage-users``.
 from __future__ import annotations
 
 import json
+import os
 import ssl
 import time
 from urllib.error import HTTPError
@@ -41,7 +42,8 @@ class KeycloakAdmin:
             raise KeycloakAdminError("auth.oidc.admin.client_id is required")
         if not self.secret and self.secret_file:
             try:
-                with open(self.secret_file, encoding="utf-8") as fh:
+                path = os.path.expandvars(os.path.expanduser(self.secret_file))
+                with open(path, encoding="utf-8") as fh:
                     self.secret = fh.read().strip()
             except OSError as exc:
                 raise KeycloakAdminError(

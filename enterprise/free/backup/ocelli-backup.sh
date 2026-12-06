@@ -12,6 +12,12 @@ BASE="$HOME_DIR/.local/state/ocelli-backup"
 REPO="$BASE/repo"
 STAGING="$BASE/staging"
 PASSWORD_FILE="$BASE/password"
+# systemd may inject these as encrypted credentials.  Fall back to the
+# historical files for manual runs and older installations.
+CREDENTIALS="${CREDENTIALS_DIRECTORY:-}"
+if [ -n "$CREDENTIALS" ] && [ -s "$CREDENTIALS/ocelli-restic-password" ]; then
+    PASSWORD_FILE="$CREDENTIALS/ocelli-restic-password"
+fi
 RESTIC="$HOME_DIR/.local/bin/restic"
 STATE="$HOME_DIR/.local/state/ocelli-free"
 OCELLI_STATE="$HOME_DIR/.local/state/ocelli"
@@ -42,7 +48,11 @@ mkdir -p "$STAGING"
 
 # Consistent logical dumps. The physical WAL/base backup remains a separate
 # PITR layer; these dumps are the portable recovery set.
-PGPW="$(cat "$STATE/pg-password")"
+PGPW_FILE="$STATE/pg-password"
+if [ -n "$CREDENTIALS" ] && [ -s "$CREDENTIALS/ocelli-pg-password" ]; then
+    PGPW_FILE="$CREDENTIALS/ocelli-pg-password"
+fi
+PGPW="$(cat "$PGPW_FILE")"
 docker exec -e PGPASSWORD="$PGPW" ocelli-free-postgres \
     pg_dump -U postgres -Fc -Z 9 -d ocelli > "$STAGING/ocelli.dump"
 docker exec -e PGPASSWORD="$PGPW" ocelli-free-postgres \
@@ -52,11 +62,15 @@ docker exec -e PGPASSWORD="$PGPW" ocelli-free-postgres \
 
 # Consistent OpenBao raft snapshot; config and recovery material are also in
 # the file set below.
+BAO_ROOT_FILE="$STATE/openbao-root-token"
+if [ -n "$CREDENTIALS" ] && [ -s "$CREDENTIALS/ocelli-openbao-root" ]; then
+    BAO_ROOT_FILE="$CREDENTIALS/ocelli-openbao-root"
+fi
 if [ -x "$HOME_DIR/.local/opt/openbao-hsm/bao" ] \
-        && [ -s "$STATE/openbao-root-token" ]; then
+        && [ -s "$BAO_ROOT_FILE" ]; then
     if BAO_ADDR=https://127.0.0.1:8200 \
         BAO_CACERT="$HOME_DIR/.config/ocelli/free/tls/ca.crt" \
-        BAO_TOKEN="$(cat "$STATE/openbao-root-token")" \
+        BAO_TOKEN="$(cat "$BAO_ROOT_FILE")" \
         "$HOME_DIR/.local/opt/openbao-hsm/bao" \
         operator raft snapshot save "$STAGING/openbao-raft.snap"; then
         echo "openbao snapshot: ok"
