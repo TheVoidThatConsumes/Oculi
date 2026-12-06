@@ -520,8 +520,11 @@ class PostgresStorage(Storage):
             return bool(getattr(self, "_rollup_ok", False))
         try:
             with self._cur() as cur:
-                cur.execute("SELECT to_regclass('dashboard_entities') AS t")
-                self._rollup_ok = bool(cur.fetchone()["t"])
+                cur.execute(
+                    "SELECT to_regclass('dashboard_entities') AS e, "
+                    "to_regclass('dashboard_daily') AS d")
+                row = cur.fetchone()
+                self._rollup_ok = bool(row["e"] and row["d"])
         except Exception:
             self._rollup_ok = False
         self._rollup_checked = True
@@ -546,6 +549,7 @@ class PostgresStorage(Storage):
         if full:
             with self._cur() as cur:
                 cur.execute("DELETE FROM dashboard_entities")
+                cur.execute("DELETE FROM dashboard_daily")
         statements = [
             ("src_ip", "payload_meta->>'src_ip'"),
             ("dst_ip", "payload_meta->>'dst_ip'"),
@@ -565,6 +569,18 @@ class PostgresStorage(Storage):
                     "SET hits = dashboard_entities.hits + EXCLUDED.hits",
                     (kind, last))
                 total += max(0, int(cur.rowcount))
+        with self._cur() as cur:
+            cur.execute("SET LOCAL statement_timeout = 0")
+            cur.execute(
+                "INSERT INTO dashboard_daily"
+                "(tenant_id,day,event_type,source,host,hits) "
+                "SELECT tenant_id, ts::date, event_type, source, host, count(*) "
+                "FROM events WHERE id > %s "
+                "GROUP BY tenant_id, ts::date, event_type, source, host "
+                "ON CONFLICT (tenant_id,day,event_type,source,host) DO UPDATE "
+                "SET hits = dashboard_daily.hits + EXCLUDED.hits",
+                (last,))
+            total += max(0, int(cur.rowcount))
         with self._cur() as cur:
             cur.execute("SELECT COALESCE(max(id),0) AS n FROM events")
             watermark = int(cur.fetchone()["n"])
@@ -656,10 +672,44 @@ class PostgresStorage(Storage):
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         order_sql = "ASC" if str(order).lower() == "asc" else "DESC"
         sort_col = sort if sort in ("ts", "event_type", "source", "host") else "ts"
+        # The daily rollup is exact at day granularity.  Use it for wide
+        # dashboard ranges; keep raw scans for narrow queries where the ts
+        # index still gives exact sub-day results.
+        old_enough = (not since or str(since)[:10] <= time.strftime(
+            "%Y-%m-%d", time.gmtime(time.time() - 2 * 86400)))
+        use_daily = bool(not q and not filters and old_enough
+                         and self._rollup_available())
+        daily_clauses, daily_params = [], []
+        if event_types:
+            daily_clauses.append("event_type = ANY(%s)")
+            daily_params.append(list(event_types))
+        elif event_type:
+            daily_clauses.append("event_type=%s"); daily_params.append(event_type)
+        if source:
+            daily_clauses.append("source=%s"); daily_params.append(source)
+        if host:
+            daily_clauses.append("host=%s"); daily_params.append(host)
+        if since:
+            daily_clauses.append("day >= %s::date")
+            daily_params.append(str(since)[:10])
+        if until:
+            daily_clauses.append("day <= %s::date")
+            daily_params.append(str(until)[:10])
+        daily_where = (" WHERE " + " AND ".join(daily_clauses)) \
+            if daily_clauses else ""
         out_aggs = {}
         with self._cur(tenant) as cur:
-            cur.execute(f"SELECT count(*) AS n FROM events{where}", params)
-            total = int(cur.fetchone()["n"])
+            total = None
+            if use_daily:
+                cur.execute(
+                    "SELECT COALESCE(sum(hits),0) AS n FROM dashboard_daily"
+                    + daily_where, daily_params)
+                total = int(cur.fetchone()["n"])
+                if total == 0:
+                    total = None
+            if total is None:
+                cur.execute(f"SELECT count(*) AS n FROM events{where}", params)
+                total = int(cur.fetchone()["n"])
             cur.execute(
                 f"SELECT id, tenant_id, payload_enc FROM events{where} "
                 f"ORDER BY {sort_col} {order_sql} LIMIT %s OFFSET %s",
@@ -676,6 +726,45 @@ class PostgresStorage(Storage):
                 name, typ = a.get("name"), a.get("type")
                 try:
                     if typ == "date_histogram":
+                        if use_daily:
+                            split = a.get("split")
+                            if split:
+                                cur.execute(
+                                    "SELECT (extract(epoch FROM day))::bigint AS b, "
+                                    "event_type AS k, sum(hits) AS n "
+                                    "FROM dashboard_daily" + daily_where +
+                                    " GROUP BY day,event_type ORDER BY b",
+                                    daily_params)
+                                mapped = {}
+                                for r in cur.fetchall():
+                                    e = mapped.setdefault(int(r["b"]), {
+                                        "key": int(r["b"]), "count": 0,
+                                        "series": {}})
+                                    e["count"] += int(r["n"])
+                                    e["series"][str(r["k"]) if r["k"] is not None
+                                                else "—"] = int(r["n"])
+                                buckets = [
+                                    {"key": datetime.datetime.fromtimestamp(
+                                        b, datetime.timezone.utc).strftime(
+                                            "%Y-%m-%dT%H:%M:%SZ"),
+                                     "count": e["count"], "series": e["series"]}
+                                    for b, e in sorted(mapped.items())]
+                            else:
+                                cur.execute(
+                                    "SELECT (extract(epoch FROM day))::bigint AS b, "
+                                    "sum(hits) AS n FROM dashboard_daily" +
+                                    daily_where + " GROUP BY day ORDER BY b",
+                                    daily_params)
+                                buckets = [
+                                    {"key": datetime.datetime.fromtimestamp(
+                                        int(r["b"]), datetime.timezone.utc).strftime(
+                                            "%Y-%m-%dT%H:%M:%SZ"),
+                                     "count": int(r["n"])}
+                                    for r in cur.fetchall()]
+                            if buckets:
+                                out_aggs[name] = {"buckets": buckets,
+                                                  "rollup": True}
+                                continue
                         iv = max(1, int(a.get("interval", interval) or interval))
                         split = a.get("split")
                         if split:
@@ -712,6 +801,22 @@ class PostgresStorage(Storage):
                                 for r in cur.fetchall()]}
                     elif typ in ("terms", "cardinality"):
                         field = str(a.get("field") or "")
+                        if use_daily and field in (
+                                "event_type", "source", "host"):
+                            lim = max(1, min(int(a.get("size", 10)), 1000))
+                            cur.execute(
+                                f"SELECT {field} AS k, sum(hits) AS n "
+                                "FROM dashboard_daily" + daily_where +
+                                f" GROUP BY {field} HAVING {field} IS NOT NULL "
+                                "ORDER BY n DESC LIMIT %s",
+                                [*daily_params, lim])
+                            buckets = [
+                                {"key": r["k"], "count": int(r["n"])}
+                                for r in cur.fetchall()]
+                            if buckets:
+                                out_aggs[name] = {"buckets": buckets,
+                                                  "rollup": True}
+                                continue
                         kind = self._ROLLUP_KIND.get(field)
                         rollup_ok = bool(kind) and not q and not filters \
                             and (not since or str(since)[:10] <=

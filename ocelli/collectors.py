@@ -672,13 +672,33 @@ def journald(host: str, include: str | None = None,
 
 
 def auditd(path: str | Path, host: str,
-           checkpoint: str | Path | None = None) -> Iterator[dict]:
-    """Tail the Linux audit log."""
+           checkpoint: str | Path | None = None,
+           include_keys: list[str] | None = None,
+           exclude_pids: set[str] | None = None,
+           exclude_comms: set[str] | None = None) -> Iterator[dict]:
+    """Tail the Linux audit log, optionally only selected audit keys.
+
+    Auditd writes many kernel/container records unrelated to Ocelli.  The
+    ``include_keys`` list keeps only lines whose ``key=`` value starts with a
+    configured prefix, which prevents the collector from shipping the whole
+    host audit stream.
+    """
+    prefixes = tuple(str(k) for k in (include_keys or []) if str(k))
+    skip_pids = {str(p) for p in (exclude_pids or set())}
+    skip_comms = {str(c) for c in (exclude_comms or set())}
     for line in follow(path, checkpoint):
         line = line.rstrip("\n")
         if not line:
             continue
         data = _audit_data(line)
+        if skip_pids and str(data.get("pid") or "") in skip_pids:
+            continue
+        if skip_comms and str(data.get("comm") or "") in skip_comms:
+            continue
+        if prefixes:
+            key = str(data.get("key") or "")
+            if not any(key.startswith(prefix) for prefix in prefixes):
+                continue
         ev = _envelope("auditd", "auditd", host, data)
         m = _AUDIT_TS_RE.search(line)
         if m:

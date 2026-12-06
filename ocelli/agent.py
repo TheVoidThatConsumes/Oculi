@@ -370,10 +370,21 @@ def _build_streams(c: dict, host: str,
         streams.append(("journald", lambda include=include, max_priority=max_priority, exclude=exclude:
                         collectors.journald(host, include, max_priority, exclude)))
     if c.get("auditd"):
-        path = c["auditd"]
+        audit_cfg = c["auditd"]
+        if isinstance(audit_cfg, dict):
+            path = audit_cfg.get("path") or "/var/log/audit/audit.log"
+            include_keys = audit_cfg.get("include_keys") or []
+        else:
+            path = audit_cfg
+            include_keys = []
         cp = _tail_state(state_dir, "auditd", path)
-        streams.append(("auditd", lambda path=path, cp=cp:
-                        collectors.auditd(path, host, cp)))
+        streams.append(("auditd", lambda path=path, cp=cp,
+                        include_keys=include_keys:
+                        collectors.auditd(
+                            path, host, cp, include_keys=include_keys,
+                            exclude_pids={str(os.getpid())},
+                            exclude_comms={"ocelli-auditd",
+                                           "ocelli-suricata"})))
     if c.get("nft"):
         path = c["nft"]
         cp = _tail_state(state_dir, "nft", path)

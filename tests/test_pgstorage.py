@@ -204,6 +204,9 @@ def test_postgres_dashboard_entity_rollup(pg, tmp_path: Path):
     assert "rollup-host" in {
         b["key"] for b in out["aggregations"]["host"]["buckets"]}
     assert out["aggregations"]["src"].get("rollup") is True
+    assert out["total"] >= 1
+    # The daily count rollup should serve the wide overview total.
+    assert out["aggregations"]["src_card"]["value"] >= 1
 
 
 def test_postgres_key_store(pg, tmp_path: Path):
