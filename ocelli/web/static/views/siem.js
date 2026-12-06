@@ -55,6 +55,7 @@ function edgeSection(state) {
   const hosts = B_('hosts');
   const deviceHits = ((edge.devices || {}).hits) || [];
   const deviceTotal = (edge.devices || {}).total || 0;
+  const devicesLoading = !edge.devices;
   const healthData = (edge.health && edge.health.data) || {};
   const hh = healthData.health || {};
   const sink = hh.sink || {};
@@ -141,7 +142,7 @@ function edgeSection(state) {
       <td class="dim">${C.esc(seen)}</td>
       <td class="num">${C.esc(String((d.counters || {}).frames || 0))}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="6" class="empty">no device inventory yet</td></tr>';
+  }).join('') || `<tr><td colspan="6" class="empty">${devicesLoading ? 'loading device inventory…' : 'no device inventory yet'}</td></tr>`;
   const peerRows = hits.filter((ev) => {
     const d = ev.data || {};
     return !!(d.vpn || d.honeypot);

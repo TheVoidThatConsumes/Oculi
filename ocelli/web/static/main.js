@@ -183,12 +183,19 @@ async function loadWyrmwood(force = false) {
   }
   wyrmPromise = (async () => {
     try {
-      const [alerts, status, health, devices] = await Promise.all([
-        api.search(q), api.status(), api.search(healthQ), api.search(devicesQ)]);
+      const [alerts, status, health] = await Promise.all([
+        api.search(q), api.status(), api.search(healthQ)]);
       wyrmCache = {
-        alerts, status, health: (health.hits || [])[0] || null, devices,
+        alerts, status, health: (health.hits || [])[0] || null,
+        devices: wyrmCache ? wyrmCache.devices : null,
       };
       wyrmAt = Date.now();
+      // Inventory can be large; do not hold the edge panel hostage to it.
+      api.search(devicesQ).then((devices) => {
+        if (!wyrmCache) return;
+        wyrmCache.devices = devices;
+        if (s().wyrm) store.set({ wyrm: { ...s().wyrm, devices } });
+      }).catch(() => {});
       return wyrmCache;
     } catch (_) {
       wyrmCache = { alerts: null, status: null, health: null, devices: null };
