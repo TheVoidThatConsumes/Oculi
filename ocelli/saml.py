@@ -242,4 +242,5 @@ class SAMLClient:
         tenant = "".join(c for c in tenant[:64]
                          if c.isalnum() or c in "_.:-") or self.default_tenant
         return {"username": username[:200], "role": role, "tenant": tenant,
-                "email": email}
+                "email": email,
+                "subject": str(claims.get("name_id") or "")[:200]}

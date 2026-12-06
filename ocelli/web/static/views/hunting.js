@@ -52,6 +52,8 @@ export function renderHunting(state) {
 
   return `
     ${pageHead()}
+    ${h.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
+    ${h.error ? C.callout('bad', 'Search failed', C.esc(h.error)) : ''}
     <div class="kpis">
       ${C.stat('Matches', total, { accent: true, sub: 'retained events' })}
       ${C.stat('Conditions', (h.filters || []).length, { sub: 'field filters' })}

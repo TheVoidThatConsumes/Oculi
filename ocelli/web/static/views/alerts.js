@@ -47,6 +47,8 @@ export function renderAlerts(state) {
 
   return `
     ${pageHead()}
+    ${a.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
+    ${a.error ? C.callout('bad', 'Search failed', C.esc(a.error)) : ''}
     <div class="kpis">${C.stat('Alerts', summary.total || 0, { accent: true, href: '#/alerts' })}${kpis}</div>
     <div class="grid">
       ${C.panel('Severity distribution', sevBar)}

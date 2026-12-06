@@ -182,7 +182,9 @@ class PostgresStorage(Storage):
         # transaction forever and block ingest.  The initial backfill/rollup
         # can override this locally when an operator explicitly requests it.
         conn.execute("SET idle_in_transaction_session_timeout = '60s'")
-        conn.execute("SET statement_timeout = '30s'")
+        # Keep interactive queries below the browser's 25s request timeout so
+        # a cancellable JSON error reaches the client instead of a dead socket.
+        conn.execute("SET statement_timeout = '20s'")
         conn.commit()
         with self._connections_lock:
             self._connections.add(conn)
@@ -1591,8 +1593,13 @@ class PostgresStorage(Storage):
     def discover_fields(self, limit: int = 400) -> list[dict]:
         with self._cur() as cur:
             cur.execute(
+                "WITH recent AS ("
+                "  SELECT payload_meta FROM events "
+                "  WHERE payload_meta IS NOT NULL "
+                "  ORDER BY ts DESC LIMIT 1000"
+                ") "
                 "SELECT DISTINCT jsonb_object_keys(payload_meta) AS k "
-                "FROM events LIMIT %s", (max(1, int(limit)),))
+                "FROM recent LIMIT %s", (max(1, int(limit)),))
             keys = [r["k"] for r in cur.fetchall()]
         out = []
         for key in sorted(keys):

@@ -570,6 +570,7 @@ td.loc{font-family:var(--mono);font-size:11px;color:var(--muted);word-break:brea
 .empty{padding:24px;text-align:center;color:var(--muted);font-size:13px;}
 .warn{background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 30%,var(--border));color:var(--warn);border-radius:7px;padding:9px 12px;font-size:12px;margin-bottom:10px;}
 .loading{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12.5px;padding:28px 0;}
+.searching{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;margin:0 0 12px;}
 .spin{width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--primary);border-radius:50%;display:inline-block;animation:spin .8s linear infinite;flex:none;}
 @keyframes spin{to{transform:rotate(360deg);}}
 

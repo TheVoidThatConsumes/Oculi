@@ -133,9 +133,10 @@ async function loadRoute() {
   if (s().view === 'network') { await loadNetwork(); return; }
   if (s().view === 'sc' || s().view === 'dependencies' || s().view === 'reports' || s().view === 'sc-overview') { await loadReports(); return; }
   if (s().view !== 'siem') { store.set({}); return; }
+  store.set({ searching: true, error: null });
   try {
     const res = await api.search(query());
-    store.set({ data: res, error: null });
+    store.set({ data: res, error: null, searching: false });
     // The edge panel is independent and its source-health query can be much
     // slower than the main event query. Never block the dashboard on it.
     if (!wyrmCache || Date.now() - wyrmAt > 60000) {
@@ -143,7 +144,7 @@ async function loadRoute() {
         if (s().view === 'siem' && wyrm) store.set({ wyrm });
       }).catch(() => {});
     }
-  } catch (e) { store.set({ error: e.message }); }
+  } catch (e) { store.set({ error: e.message, searching: false }); }
 }
 
 async function loadWyrmwood(force = false) {
@@ -225,8 +226,16 @@ async function loadEvents() {
   if (e.host) q.host = e.host;
   if (e.source) q.source = e.source;
   const since = sinceISO(s().range); if (since) q.since = since;
-  try { store.set({ events: { ...s().events, data: await api.search(q), error: null } }); }
-  catch (err) { store.set({ events: { ...s().events, data: undefined, error: err.message } }); }
+  store.set({ events: { ...s().events, searching: true, error: null } });
+  try {
+    store.set({ events: {
+      ...s().events, data: await api.search(q), error: null, searching: false,
+    } });
+  } catch (err) {
+    store.set({ events: {
+      ...s().events, error: err.message, searching: false,
+    } });
+  }
 }
 
 async function loadAlerts(live = false) {
@@ -239,18 +248,27 @@ async function loadAlerts(live = false) {
   if (a.q) q.q = a.q;
   if (a.severity) q.filters = [{ field: 'data.alert.severity_label', op: 'eq', value: a.severity }];
   const since = sinceISO(s().range); if (since) q.since = since;
+  store.set({ alerts: { ...s().alerts, searching: true, error: null } });
   try {
     const prevTop = a.data && a.data.hits && a.data.hits[0] ? a.data.hits[0].timestamp : null;
     const [summary, data] = await Promise.all([api.alertsSummary(), api.search(q)]);
     if (!summary) throw new Error('Alert summary is unavailable');
     const top = data && data.hits && data.hits[0] ? data.hits[0].timestamp : null;
     const fresh = !!live && !!top && (!prevTop || String(top) > String(prevTop));
-    store.set({ alerts: { ...s().alerts, summary, data, error: null, fresh } });
-  } catch (e) { store.set({ alerts: { ...s().alerts, error: e.message } }); }
+    store.set({ alerts: {
+      ...s().alerts, summary, data, error: null, fresh, searching: false,
+    } });
+  } catch (e) {
+    store.set({ alerts: {
+      ...s().alerts, error: e.message, searching: false,
+    } });
+  }
 }
 
 async function loadNetwork() {
-  store.set({ network: { data: undefined, alerts: undefined, error: null } });
+  store.set({ network: {
+    ...(s().network || {}), searching: true, error: null,
+  } });
   const q = {
     size: 500, offset: 0,
     event_types: ['flow', 'dns', 'http', 'tls', 'ssh'],
@@ -301,9 +319,11 @@ async function loadNetwork() {
       }
     }
     if (merged.length) data.flowHits = merged;
-    store.set({ network: { data, alerts, error: null } });
+    store.set({ network: { data, alerts, error: null, searching: false } });
   } catch (e) {
-    store.set({ network: { data: undefined, alerts: undefined, error: e.message } });
+    store.set({ network: {
+      ...(s().network || {}), error: e.message, searching: false,
+    } });
   }
 }
 
@@ -324,8 +344,17 @@ async function loadHunting() {
   if (h.q) q.q = h.q;
   if (h.eventType) q.event_type = h.eventType;
   const since = sinceISO(s().range); if (since) q.since = since;
-  try { const data = await api.search(q); store.set({ hunt: { ...s().hunt, data, error: null } }); }
-  catch (e) { store.set({ hunt: { ...s().hunt, error: e.message } }); }
+  store.set({ hunt: { ...s().hunt, searching: true, error: null } });
+  try {
+    const data = await api.search(q);
+    store.set({ hunt: {
+      ...s().hunt, data, error: null, searching: false,
+    } });
+  } catch (e) {
+    store.set({ hunt: {
+      ...s().hunt, error: e.message, searching: false,
+    } });
+  }
 }
 
 function readHuntForm() {
@@ -1767,7 +1796,7 @@ function showLogin(msg) {
 
 function onUnauthorized() {
   currentUser = null;
-  showLogin('');
+  showLogin('Your session expired. Sign in again.');
 }
 
 function renderUser() {

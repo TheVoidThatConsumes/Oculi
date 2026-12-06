@@ -109,7 +109,8 @@ def test_saml_start_metadata_and_signed_assertion():
         pending["request_id"])
     identity = client.identity(claims)
     assert identity == {"username": "alice", "role": "admin",
-                        "tenant": "tenant-a", "email": "admin@example.com"}
+                        "tenant": "tenant-a", "email": "admin@example.com",
+                        "subject": "alice"}
     metadata = client.metadata()
     assert "urn:ocelli:sp" in metadata
     assert "AssertionConsumerService" in metadata

@@ -17,7 +17,7 @@ import pytest
 from ocelli import sbom
 from ocelli.auth import Auth, RateLimiter
 from ocelli.correlate import Correlator
-from ocelli.server import _build_handler
+from ocelli.server import _build_handler, _query_timed_out
 from ocelli.storage import Storage
 
 
@@ -203,3 +203,28 @@ def test_sqlite_backup_excludes_config_and_key_material(tmp_path: Path):
     for secret in (b"CA-SECRET", b"PASSWORD-HASH-SECRET", b"CONFIG-TOKEN-SECRET"):
         assert secret not in payload
     storage.close()
+
+
+def test_cross_origin_put_and_delete_are_rejected(api):
+    base, _ = api
+    token = login(base)
+    for method, path, body in (
+        ("DELETE", "/api/searches/999999", None),
+        ("DELETE", "/api/reports/999999", None),
+        ("DELETE", "/api/objects/999999", None),
+        ("PUT", "/api/objects/999999", {"payload": {}, "name": "x"}),
+    ):
+        status, _, _ = request(base, path, method, body, token,
+                               origin="http://evil.example")
+        assert status == 403
+        # CLI/non-browser callers without an Origin still reach the handler.
+        status, _, _ = request(base, path, method, body, token)
+        assert status in (200, 400, 404)
+
+
+def test_query_timeout_detection_is_narrow():
+    class QueryCanceled(Exception):
+        pass
+
+    assert _query_timed_out(QueryCanceled("canceling statement due to statement timeout"))
+    assert not _query_timed_out(ValueError("bad query"))

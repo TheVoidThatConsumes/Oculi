@@ -274,9 +274,14 @@ def _cmd_user(args) -> int:
         if not password:
             print("a password is required", file=sys.stderr)
             return 2
-        auth.add_user(args.username, password, args.role,
-                      getattr(args, "tenant", "default"))
-        auth.save_users()
+        try:
+            auth.add_user(args.username, password, args.role,
+                          getattr(args, "tenant", "default"),
+                          replace=getattr(args, "force", False))
+            auth.save_users()
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         audit("user_add", args.username,
               {"role": args.role, "tenant": getattr(args, "tenant", "default")})
         print(f"user {args.username!r} ({args.role}) added to {users_file}")
@@ -1415,6 +1420,8 @@ def build_parser() -> argparse.ArgumentParser:
                            default="viewer")
             p.add_argument("--tenant", default="default",
                            help="tenant identifier (default: default)")
+            p.add_argument("--force", action="store_true",
+                           help="replace an existing local account")
         if action == "passwd":
             p.add_argument("--password", default=None)
             p.add_argument("--revoke-tokens", action="store_true",

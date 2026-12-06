@@ -41,6 +41,8 @@ export function renderEvents(state) {
 
   return `
     ${pageHead()}
+    ${e.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
+    ${e.error ? C.callout('bad', 'Search failed', C.esc(e.error)) : ''}
     <div class="kpis">
       ${C.stat('Events', total, { accent: true, sub: activeFilters.length ? activeFilters.join(' · ') : 'all event types' })}
       ${C.stat('Event types', types.length, { sub: 'in range' })}

@@ -68,6 +68,16 @@ def _email(value: Any) -> str | None:
     return None
 
 
+def _external_id(body: dict[str, Any]) -> str | None:
+    value = body.get("externalId")
+    ext = body.get(EXT_SCHEMA)
+    if value is None and isinstance(ext, dict):
+        value = ext.get("external_id") or ext.get("externalId")
+    if value is None:
+        return None
+    return str(value).strip()[:200]
+
+
 def _groups(value: Any) -> list[str]:
     out: list[str] = []
     if isinstance(value, list):
@@ -135,6 +145,8 @@ class SCIM:
         }
         if u.get("email"):
             body["emails"] = [{"value": u["email"], "primary": True}]
+        if u.get("external_id"):
+            body["externalId"] = u["external_id"]
         return body
 
     def _parse(self, body: dict[str, Any], *, existing: str | None = None
@@ -283,7 +295,8 @@ class SCIM:
                 if any(u["username"] == username for u in self.auth.list_users()):
                     raise SCIMError(409, "user already exists", "uniqueness")
                 self.auth.upsert_scim_user(
-                    username, role, tenant, active=active, email=email)
+                    username, role, tenant, active=active, email=email,
+                    external_id=_external_id(body))
                 return 201, self._resource(username), {
                     "Location": f"{BASE}/Users/{_id(username)}"}
             if len(pieces) != 2:
@@ -306,7 +319,8 @@ class SCIM:
                     if name != username:
                         raise SCIMError(400, "userName rename is not supported")
                     self.auth.upsert_scim_user(
-                        username, role, tenant, active=active, email=email)
+                        username, role, tenant, active=active, email=email,
+                        external_id=_external_id(body))
                 return 200, self._resource(username), {}
             if method == "DELETE":
                 self.auth.upsert_scim_user(

@@ -51,6 +51,10 @@ def test_backup_config_is_sanitized(tmp_path: Path):
     (source / "free" / "tls").mkdir()
     (source / "free" / "tls" / "ca.crt").write_text("public cert")
     (source / "free" / "tls" / "tls.key").write_text("private")
+    (source / "free" / "openbao.hcl").write_text(
+        'seal "pkcs11" {\n  pin = "TPM-PIN-SECRET"\n}\n')
+    (source / "agent.conf").write_text("password = SERVICE-CONF-SECRET\n")
+    (source / ".env").write_text("TOKEN=ENV-SECRET\n")
 
     module.sanitize_dir(source, target)
 
@@ -75,6 +79,9 @@ def test_backup_config_is_sanitized(tmp_path: Path):
     assert not (target / "up.log").exists()
     assert not (target / "tail-state").exists()
     assert not (target / "free" / "tls" / "tls.key").exists()
+    assert not (target / "free" / "openbao.hcl").exists()
+    assert not (target / "agent.conf").exists()
+    assert not (target / ".env").exists()
     agent = json.loads((target / "agent.json").read_text())
     assert agent["token"] == ""
     assert agent["url"] == "https://localhost"
@@ -83,7 +90,8 @@ def test_backup_config_is_sanitized(tmp_path: Path):
                      for path in target.rglob("*") if path.is_file())
     for secret in ("leaked-password", "leaked-secret", "TOTPSECRET",
                    "SUPER-SECRET-PASSPHRASE", "old-secret", "agent-secret",
-                   "admin password", "BEGIN PRIVATE KEY"):
+                   "admin password", "BEGIN PRIVATE KEY", "TPM-PIN-SECRET",
+                   "SERVICE-CONF-SECRET", "ENV-SECRET"):
         assert secret not in text
     assert stat.S_IMODE((target / "server.json").stat().st_mode) == 0o600
     assert (target / "BACKUP-SANITIZED.txt").exists()

@@ -227,6 +227,7 @@ export function renderSiem(state, res, geo) {
   const alertSpark = hist.map((b) => (b.series && b.series.alert) || 0);
   return `
     ${C.pagehead('Security operations', 'Security overview', 'Live volume, alert pressure, source geography, and the newest telemetry.', '<a class="btn" href="#/events">Open event explorer</a><a class="btn" href="#/alerts">Review alerts</a>')}
+    ${state.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
     <div class="kpis">
       ${C.stat('Events', total, { accent: true, href: '#/events', spark: eventSpark, sparkColor: 'var(--primary)' })}
       ${C.stat('Alerts', alerts, { cls: 'crit', href: '#/alerts', spark: alertSpark, sparkColor: 'var(--crit)' })}

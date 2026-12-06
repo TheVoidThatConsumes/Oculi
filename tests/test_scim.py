@@ -38,6 +38,7 @@ def test_scim_create_get_filter_and_disable(tmp_path: Path):
     body = {
         "schemas": [USER_SCHEMA],
         "userName": "alice@example.com",
+        "externalId": "idp-subject-alice",
         "emails": [{"value": "alice@example.com", "primary": True}],
         "groups": [{"display": "ocelli-admins"}],
         EXT_SCHEMA: {"tenant": "tenant-a"},
@@ -47,6 +48,7 @@ def test_scim_create_get_filter_and_disable(tmp_path: Path):
     assert status == 201
     assert headers["Location"].startswith("/scim/v2/Users/")
     assert resource["userName"] == "alice@example.com"
+    assert resource["externalId"] == "idp-subject-alice"
     assert resource["active"] is True
     u = auth.scim_user("alice@example.com")
     assert u["role"] == "admin" and u["tenant"] == "tenant-a"
@@ -57,7 +59,8 @@ def test_scim_create_get_filter_and_disable(tmp_path: Path):
     assert status == 200 and listing["totalResults"] == 1
 
     # PATCH deactivation revokes sessions and blocks OIDC login.
-    token = auth.external_login("alice@example.com", "viewer", "default")
+    token = auth.external_login("alice@example.com", "viewer", "default",
+                                subject="idp-subject-alice")
     assert auth.session(token)
     status, resource, _ = scim.handle(
         "PATCH", f"/scim/v2/Users/{_id('alice@example.com')}", {},
@@ -66,7 +69,8 @@ def test_scim_create_get_filter_and_disable(tmp_path: Path):
     assert status == 200 and resource["active"] is False
     assert auth.session(token) is None
     with pytest.raises(ValueError):
-        auth.external_login("alice@example.com")
+        auth.external_login("alice@example.com",
+                            subject="idp-subject-alice")
 
     # DUPLICATE create is rejected.
     with pytest.raises(SCIMError) as exc:

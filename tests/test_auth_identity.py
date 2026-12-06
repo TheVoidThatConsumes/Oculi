@@ -178,3 +178,54 @@ def test_mfa_requires_enabled_state_for_disable_and_regenerate(tmp_path: Path):
         auth.regenerate_recovery("admin")
     with pytest.raises(ValueError, match="no such user"):
         auth.enroll_mfa("missing")
+
+
+def test_external_login_does_not_inherit_a_local_admin_by_username(tmp_path: Path):
+    auth = _auth(tmp_path)
+    token = auth.external_login("admin", "viewer", "default",
+                                subject="idp-subject-1")
+    session = auth.session(token)
+    assert session["username"] == "admin"
+    assert session["role"] == "viewer"
+    assert not auth.authorized(token, "user_manage")
+
+
+def test_external_login_uses_explicit_scim_subject_mapping(tmp_path: Path):
+    auth = Auth(tmp_path / "users.json")
+    auth.upsert_scim_user("alice", "analyst", "tenant-a",
+                          external_id="idp-subject-alice")
+    token = auth.external_login("alice@idp.example", "viewer", "default",
+                                subject="idp-subject-alice")
+    session = auth.session(token)
+    assert session["username"] == "alice"
+    assert session["role"] == "analyst"
+    assert session["tenant"] == "tenant-a"
+
+    auth.set_disabled("alice", True)
+    with pytest.raises(ValueError, match="disabled"):
+        auth.external_login("alice@idp.example", "viewer", "default",
+                            subject="idp-subject-alice")
+
+
+def test_last_enabled_admin_cannot_be_demoted_or_disabled(tmp_path: Path):
+    auth = _auth(tmp_path)
+    with pytest.raises(ValueError, match="last enabled admin"):
+        auth.update_user("admin", role="analyst")
+    with pytest.raises(ValueError, match="last enabled admin"):
+        auth.set_disabled("admin", True)
+
+    auth.add_user("admin2", "admin2-password", role="admin")
+    auth.save_users()
+    auth.update_user("admin", role="analyst")
+    assert auth.scim_user("admin")["role"] == "analyst"
+    with pytest.raises(ValueError, match="last enabled admin"):
+        auth.set_disabled("admin2", True)
+
+
+def test_add_user_requires_force_to_replace_an_account(tmp_path: Path):
+    auth = _auth(tmp_path)
+    with pytest.raises(ValueError, match="already exists"):
+        auth.add_user("admin", "another-password", role="viewer")
+    assert auth.authenticate("admin", "admin-password")
+    auth.add_user("admin", "another-password", role="admin", replace=True)
+    assert auth.authenticate("admin", "another-password")

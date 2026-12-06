@@ -300,6 +300,8 @@ export function renderNetwork(state) {
   const tlsBars = sni.length ? sni : ports;
 
   return `${pageHead()}
+    ${state.network && state.network.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
+    ${state.network && state.network.error ? C.callout('bad', 'Search failed', C.esc(state.network.error)) : ''}
     <div class="kpis">
       ${C.stat('Network events', total, { accent: true, href: '#/events', sub: 'flow · DNS · HTTP · TLS · SSH' })}
       ${C.stat('Connected systems', hostCard, { sub: 'hosts in window' })}

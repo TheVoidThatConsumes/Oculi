@@ -28,8 +28,10 @@ import base64
 import binascii
 import hmac
 import http.client
+import ipaddress
 import json
 import os
+import posixpath
 import queue
 import re
 import ssl
@@ -40,7 +42,7 @@ import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs, quote
+from urllib.parse import unquote, urlparse, parse_qs, quote
 
 from . import config
 from . import control
@@ -151,6 +153,65 @@ def _normalize_ts(ts):
     out = dt.astimezone(timezone.utc)
     timespec = "microseconds" if out.microsecond else "seconds"
     return out.isoformat(timespec=timespec).replace("+00:00", "Z")
+
+
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_IDP_PATH_RE = re.compile(r"^[A-Za-z0-9._~!$&'()*+,;=:@/-]+$")
+_IDP_PREFIXES = ("/signin/realms/ocelli", "/signin/resources")
+
+
+def _safe_next_path(raw: str | None, default: str = "/") -> str:
+    """Return a relative post-login path or the safe default.
+
+    The value reaches a ``Location`` header, so reject control characters
+    before and after query decoding, along with absolute and scheme-relative
+    URLs.
+    """
+    value = str(raw or "")
+    if not value or not value.startswith("/") or value.startswith("//"):
+        return default
+    decoded = unquote(value)
+    if (_CONTROL_RE.search(value) or _CONTROL_RE.search(decoded)
+            or "\\" in value or "\\" in decoded
+            or not decoded.startswith("/") or decoded.startswith("//")):
+        return default
+    parsed = urlparse(decoded)
+    if parsed.scheme or parsed.netloc:
+        return default
+    return value
+
+
+def _safe_idp_path(raw_path: str) -> str | None:
+    """Return a normalized Keycloak proxy path, or None when not allowed.
+
+    Only the Ocelli realm and its theme resources are published. Encoded
+    traversal, the master realm, and the admin console are rejected.
+    """
+    decoded = unquote(raw_path or "")
+    if (not decoded or _CONTROL_RE.search(decoded) or "\\" in decoded
+            or "%" in decoded or not _IDP_PATH_RE.fullmatch(decoded)):
+        return None
+    normalized = posixpath.normpath(decoded)
+    if decoded.rstrip("/") != normalized.rstrip("/"):
+        return None
+    if not any(normalized == prefix or normalized.startswith(prefix + "/")
+               for prefix in _IDP_PREFIXES):
+        return None
+    return normalized
+
+
+def _client_is_loopback(address: str | None) -> bool:
+    try:
+        return ipaddress.ip_address(str(address or "")).is_loopback
+    except ValueError:
+        return False
+
+
+def _query_timed_out(exc: BaseException) -> bool:
+    name = exc.__class__.__name__.lower()
+    text = str(exc).lower()
+    return ("querycanceled" in name or "statement timeout" in text
+            or "canceling statement" in text)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -269,8 +330,26 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _safe_search(self, **kwargs) -> dict | None:
+        """Run a storage search and turn a database timeout into JSON."""
+        try:
+            return self.storage.search(**kwargs)
+        except Exception as exc:  # noqa: BLE001
+            if _query_timed_out(exc):
+                self._audit("search_timeout", target="search",
+                            detail={"timeout": True})
+                self._json(504, {
+                    "error": "search timed out; narrow the time range or query",
+                })
+                return None
+            raise
+
     def _redirect(self, location: str,
                   headers: dict | list[tuple[str, str]] | None = None) -> None:
+        location = str(location or "/")
+        if _CONTROL_RE.search(location):
+            # Never let a caller turn a redirect into response splitting.
+            location = "/"
         self.send_response(302)
         self.send_header("Location", location)
         self.send_header("Cache-Control", "no-store")
@@ -332,6 +411,19 @@ class _Handler(BaseHTTPRequestHandler):
             return True
         name = host.split(":", 1)[0].strip("[]")
         return name == self.canonical_host.lower()
+
+    def _guard_state_change(self) -> bool:
+        """Apply the Host/canonical/Origin boundary to every mutation."""
+        if not self._host_ok():
+            self._json(403, {"error": "host not allowed"})
+            return False
+        if not self._on_canonical_host():
+            self._json(421, {"error": "use the canonical dashboard hostname"})
+            return False
+        if not self._origin_ok():
+            self._json(403, {"error": "cross-origin request rejected"})
+            return False
+        return True
 
     def _canonical_location(self) -> str | None:
         if self._on_canonical_host():
@@ -416,8 +508,17 @@ class _Handler(BaseHTTPRequestHandler):
         """Serve the identity-provider login under the Ocelli origin.
 
         Keeping Keycloak behind /signin gives users one origin and one cookie
-        scope without publishing a second web application.
+        scope without publishing a second web application. Only the Ocelli
+        realm and its theme resources are exposed; the master realm and the
+        admin console stay blocked.
         """
+        parsed = urlparse(self.path)
+        target_path = _safe_idp_path(parsed.path)
+        if target_path is None:
+            self._json(404, {"error": "not found"})
+            return
+        if not self._rate_ok(parsed.path):
+            return
         upstream = urlparse(self.idp_upstream or "")
         if upstream.scheme != "http" or not upstream.hostname:
             self._json(502, {"error": "identity provider proxy is misconfigured"})
@@ -436,24 +537,41 @@ class _Handler(BaseHTTPRequestHandler):
         }
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in hop}
+        app_cookies = {"ocelli_session", "ocelli_oidc",
+                       "ocelli_oidc_retry", "ocelli_saml"}
+        for name in list(headers):
+            lower = name.lower()
+            if lower == "authorization":
+                headers.pop(name)
+            elif lower == "cookie":
+                kept = []
+                for part in headers[name].split(";"):
+                    cookie_name = part.strip().partition("=")[0]
+                    if cookie_name and cookie_name not in app_cookies:
+                        kept.append(part.strip())
+                if kept:
+                    headers[name] = "; ".join(kept)
+                else:
+                    headers.pop(name)
         host = self.headers.get("Host", "localhost:7777")
         headers["Host"] = host
         headers["X-Forwarded-Host"] = host
         headers["X-Forwarded-Proto"] = "https" if self.tls else "http"
         headers["X-Forwarded-For"] = (
-            f"{self.client_address[0]}, {headers['X-Forwarded-For']}"
-            if headers.get("X-Forwarded-For") else self.client_address[0]
-        )
+            self.client_address[0] if self.client_address else "?")
         headers["Connection"] = "close"
         if body:
             headers["Content-Length"] = str(len(body))
+        target = target_path
+        if parsed.query:
+            target += "?" + parsed.query
         attempts = 2 if self.command in ("GET", "HEAD") else 1
         last_exc = None
         for attempt in range(attempts):
             try:
                 conn = http.client.HTTPConnection(
                     upstream.hostname, upstream.port or 80, timeout=30)
-                conn.request(self.command, self.path, body=body or None,
+                conn.request(self.command, target, body=body or None,
                              headers=headers)
                 resp = conn.getresponse()
                 data = resp.read()
@@ -769,9 +887,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             if not self.saml:
                 self._json(404, {"error": "SAML is not configured"}); return
             qs = parse_qs(urlparse(self.path).query)
-            next_path = qs.get("next", ["/"])[0]
-            if not next_path.startswith("/") or next_path.startswith("//"):
-                next_path = "/"
+            next_path = _safe_next_path(qs.get("next", ["/"])[0])
             flow = self.saml.start(next_path)
             # SAML HTTP-POST comes from the IdP as a cross-site POST; Lax
             # cookies are not sent on that request. Use None+Secure on TLS.
@@ -785,9 +901,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             if not self.oidc:
                 self._json(404, {"error": "OIDC is not configured"}); return
             qs = parse_qs(urlparse(self.path).query)
-            next_path = qs.get("next", ["/"])[0]
-            if not next_path.startswith("/") or next_path.startswith("//"):
-                next_path = "/"
+            next_path = _safe_next_path(qs.get("next", ["/"])[0])
             retry = qs.get("retry", [""])[0] == "1"
             try:
                 flow = self.oidc.start(
@@ -1087,7 +1201,14 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             else:
                 self._json(200, rep)
         elif path == "/api/fields":
-            self._json(200, {"fields": self.storage.discover_fields()})
+            try:
+                fields = self.storage.discover_fields()
+            except Exception as exc:  # noqa: BLE001
+                if _query_timed_out(exc):
+                    self._json(504, {"error": "field discovery timed out"})
+                    return
+                raise
+            self._json(200, {"fields": fields})
         elif path == "/api/objects":
             qs = parse_qs(urlparse(self.path).query)
             self._json(200, {"objects": self.storage.list_objects(
@@ -1162,8 +1283,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(400, {"error": "invalid JSON"})
                 return
             body = body if isinstance(body, dict) else {}
+            if (body.get("q") is not None
+                    and len(str(body.get("q"))) > 2000):
+                self._json(400, {"error": "q must be at most 2000 characters"})
+                return
             try:
-                res = self.storage.search(
+                res = self._safe_search(
                     q=body.get("q"), event_type=body.get("event_type"),
                     event_types=body.get("event_types"),
                     source=body.get("source"), host=body.get("host"),
@@ -1176,6 +1301,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 )
             except (TypeError, ValueError) as exc:
                 self._json(400, {"error": str(exc)})
+                return
+            if res is None:
                 return
             self._json(200, res)
             return
@@ -1405,13 +1532,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
     def do_PUT(self):  # noqa: N802
         path = urlparse(self.path).path
+        if not self._guard_state_change():
+            return
         if path.startswith("/api/v1/"):
-            if not self._host_ok():
-                self._json(403, {"error": "host not allowed"}); return
-            if not self._on_canonical_host():
-                self._json(421, {"error": "use the canonical dashboard hostname"}); return
-            if not self._origin_ok():
-                self._json(403, {"error": "cross-origin request rejected"}); return
             if not self._rate_ok(path) or not self._body_ok():
                 return
             self._control_post(path)
@@ -1443,6 +1566,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
     def do_PATCH(self):  # noqa: N802
         path = urlparse(self.path).path
+        if not self._guard_state_change():
+            return
         if not self._rate_ok(path) or not self._body_ok():
             return
         if path.startswith(SCIM_BASE):
@@ -1452,13 +1577,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
     def do_DELETE(self):  # noqa: N802
         path = urlparse(self.path).path
+        if not self._guard_state_change():
+            return
         if path.startswith("/api/v1/"):
-            if not self._host_ok():
-                self._json(403, {"error": "host not allowed"}); return
-            if not self._on_canonical_host():
-                self._json(421, {"error": "use the canonical dashboard hostname"}); return
-            if not self._origin_ok():
-                self._json(403, {"error": "cross-origin request rejected"}); return
             if not self._rate_ok(path) or not self._body_ok():
                 return
             self._control_delete(path)
@@ -1572,7 +1693,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                         actor="anonymous")
             self._json(401, {"error": "SAML login failed"}); return
         token = self.auth.external_login(
-            identity["username"], identity["role"], identity["tenant"])
+            identity["username"], identity["role"], identity["tenant"],
+            subject=identity.get("subject") or None)
         max_age = self.auth.session_ttl if self.auth.session_ttl > 0 else 86400
         cookie = (f"ocelli_session={token}; HttpOnly; SameSite=Lax; "
                   f"Path=/; Max-Age={max_age}")
@@ -1702,8 +1824,11 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             status = 400 if exc.status in (400, 409) else 502
             self._json(status, {"error": "Keycloak rejected the password change",
                                 "detail": str(exc)[:200]}); return
-        self._audit("password_change", target=username, critical=True)
-        self._json(200, {"changed": True, "username": username})
+        revoked = self.auth.logout_external(subject=subject or None)
+        self._audit("password_change", target=username, critical=True,
+                    detail={"sessions_revoked": revoked})
+        self._json(200, {"changed": True, "username": username,
+                         "sessions_revoked": revoked})
 
     def _oidc_password_login(self, body: dict, username: str, ip: str,
                              keys: tuple[str, str], limiter) -> None:
@@ -2083,6 +2208,11 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if path == "/api/v1/system/setup":
             if self.auth.has_users:
                 self._json(409, {"error": "setup already complete"}); return
+            if not _client_is_loopback(self.client_address[0]):
+                self._json(403, {
+                    "error": "first-admin setup must run from the server host",
+                })
+                return
             username = str(body.get("admin_username", "admin")).strip()[:64]
             password = str(body.get("password", ""))
             if not username or len(password) < 12:
@@ -2165,6 +2295,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     self.keycloak_admin.delete_user(user_id)
                 else:
                     self.keycloak_admin.set_enabled(user_id, action == "enable")
+                if action in ("delete", "disable"):
+                    self.auth.logout_external(subject=user_id)
             except KeycloakAdminError as exc:
                 self._json(502, {"error": "Keycloak rejected the change",
                                  "detail": str(exc)[:200]}); return
@@ -2180,6 +2312,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(400, {"error": "a user id and a 12+ character password are required"}); return
             try:
                 self.keycloak_admin.reset_password(user_id, password)
+                self.auth.logout_external(subject=user_id)
             except KeycloakAdminError as exc:
                 status = 400 if exc.status in (400, 409) else 502
                 self._json(status, {"error": "Keycloak rejected the password reset",
@@ -2385,6 +2518,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         qs = parse_qs(urlparse(self.path).query)
         fmt = (qs.get("format", ["html"])[0] or "html").lower()
         q = qs.get("q", [None])[0]
+        if q is not None and len(str(q)) > 2000:
+            self._json(400, {"error": "q must be at most 2000 characters"})
+            return
         since = qs.get("since", [None])[0]
         until = qs.get("until", [None])[0]
         et = qs.get("event_type", [None])[0]
@@ -2395,9 +2531,11 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             {"name": "src_card", "type": "cardinality", "field": "data.src_ip"},
             {"name": "host_card", "type": "cardinality", "field": "host"},
         ]
-        res = self.storage.search(q=q, event_type=et, since=since, until=until,
-                                  size=1, aggs=aggs,
-                                  tenant=self._tenant_filter())
+        res = self._safe_search(q=q, event_type=et, since=since, until=until,
+                                size=1, aggs=aggs,
+                                tenant=self._tenant_filter())
+        if res is None:
+            return
         cases = self.storage.cases(window_seconds=self.case_window_seconds,
                                    tenant=self._tenant_filter())
         sevcount = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}

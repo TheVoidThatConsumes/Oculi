@@ -287,12 +287,31 @@ export async function requestRecoveryKit(reauth) {
 }
 
 export async function search(query) {
-  const r = await req('/api/search', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(query),
-  });
-  if (!r.ok) throw new Error('search HTTP ' + r.status);
+  let r;
+  try {
+    r = await req('/api/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(query),
+    });
+  } catch (e) {
+    if (e && /timed out/i.test(e.message || '')) {
+      throw new Error('Search timed out. Narrow the time range or query.');
+    }
+    throw e;
+  }
+  if (!r.ok) {
+    let detail = '';
+    try {
+      const data = await r.json();
+      detail = (data && (data.error || data.detail)) || '';
+    } catch (_) { /* non-JSON error body */ }
+    if (r.status === 401) throw new Error('Sign-in required');
+    if (r.status === 504) {
+      throw new Error(detail || 'Search timed out. Narrow the time range or query.');
+    }
+    throw new Error(detail || ('Search failed (HTTP ' + r.status + ')'));
+  }
   return r.json();
 }
 

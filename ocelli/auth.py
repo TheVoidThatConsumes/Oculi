@@ -146,6 +146,10 @@ class Auth:
         # that user authenticated against the previous credentials.  Internal
         # MFA step updates also touch users.json but do not change identity.
         for token, session in list(self._sessions.items()):
+            # External sessions are governed by the IdP subject, not by a
+            # same-named local account. Their mapping is checked on login.
+            if session.get("external"):
+                continue
             if session.get("username") in changed:
                 self._sessions.pop(token, None)
 
@@ -299,10 +303,20 @@ class Auth:
         deprovisioning takes effect immediately.
         """
         username = str(username)[:200]
-        local = self._users.get(username)
+        # External identities are mapped only by an explicit subject. Matching
+        # on preferred_username lets an IdP user named "admin" inherit a local
+        # breakglass admin account (and its MFA policy).
+        local = None
+        if subject:
+            for candidate in self._users.values():
+                mapped = candidate.get("external_id")
+                if mapped and hmac.compare_digest(str(mapped), str(subject)):
+                    local = candidate
+                    break
         if local:
             if local.get("disabled"):
                 raise ValueError("user is disabled")
+            username = str(local.get("username") or username)[:200]
             role = local.get("role", role)
             tenant = local.get("tenant", tenant)
         if role not in ROLES:
@@ -337,7 +351,8 @@ class Auth:
 
     def upsert_scim_user(self, username: str, role: str = "viewer",
                          tenant: str = "default", *, active: bool = True,
-                         email: str | None = None) -> dict[str, Any]:
+                         email: str | None = None,
+                         external_id: str | None = None) -> dict[str, Any]:
         """Create/update a SCIM-provisioned user without a usable password.
 
         SSO remains the credential path; the random hash makes local password
@@ -347,6 +362,11 @@ class Auth:
         role = validate_role(role)
         tenant = validate_tenant(tenant)
         email = (str(email).strip()[:320] if email else None)
+        external_id = (str(external_id).strip()[:200]
+                       if external_id is not None else None)
+        if external_id and any(ord(c) < 32 or ord(c) == 127
+                               for c in external_id):
+            raise ValueError("external_id cannot contain control characters")
         u = self._users.get(username)
         if u is None:
             digest, salt = hash_password(secrets.token_urlsafe(32))
@@ -359,6 +379,8 @@ class Auth:
         u["role"] = role
         u["tenant"] = tenant
         u["email"] = email
+        if external_id:
+            u["external_id"] = external_id
         u["disabled"] = not active
         u["source"] = "scim"
         self._credentials[username] = (
@@ -382,6 +404,7 @@ class Auth:
             "tenant": u.get("tenant", "default"),
             "active": not bool(u.get("disabled")),
             "email": u.get("email"),
+            "external_id": u.get("external_id"),
         }
 
     def enable_mfa(self, username: str) -> tuple[str, str, list[str]]:
@@ -525,6 +548,14 @@ class Auth:
         self.save_users()
         return token
 
+    def _enabled_admins(self, excluding: str | None = None) -> int:
+        return sum(
+            1 for name, candidate in self._users.items()
+            if name != excluding
+            and candidate.get("role") == "admin"
+            and not candidate.get("disabled")
+        )
+
     def update_user(self, username: str, *, role: str | None = None,
                     tenant: str | None = None, email: str | None = None,
                     display_name: str | None = None,
@@ -533,8 +564,15 @@ class Auth:
         u = self._users.get(username)
         if not u:
             raise ValueError(f"no such user: {username}")
+        new_role = validate_role(role) if role is not None else u.get("role")
+        new_disabled = bool(disabled) if disabled is not None else bool(
+            u.get("disabled"))
+        if (u.get("role") == "admin" and not u.get("disabled")
+                and (new_role != "admin" or new_disabled)
+                and self._enabled_admins(excluding=username) == 0):
+            raise ValueError("cannot remove the last enabled admin")
         if role is not None:
-            u["role"] = validate_role(role)
+            u["role"] = new_role
         if tenant is not None:
             u["tenant"] = validate_tenant(tenant)
         if email is not None:
@@ -542,8 +580,10 @@ class Auth:
         if display_name is not None:
             u["display_name"] = str(display_name).strip()[:200]
         if disabled is not None:
-            u["disabled"] = bool(disabled)
-            if disabled:
+            u["disabled"] = new_disabled
+            if new_disabled:
+                if u.get("external_id"):
+                    self.logout_external(subject=str(u["external_id"]))
                 self._clear_sessions(username)
         self.save_users()
         return self.scim_user(username)
@@ -559,6 +599,8 @@ class Auth:
         # A password change invalidates existing browser sessions for that
         # user.  Persistent agent/integration tokens are explicit credentials;
         # an operator can revoke them too when responding to compromise.
+        if u.get("external_id"):
+            self.logout_external(subject=str(u["external_id"]))
         self._clear_sessions(username)
         if revoke_tokens:
             u["tokens"] = []
@@ -577,8 +619,13 @@ class Auth:
         u = self._users.get(username)
         if not u:
             raise ValueError(f"no such user: {username}")
+        if (disabled and u.get("role") == "admin" and not u.get("disabled")
+                and self._enabled_admins(excluding=username) == 0):
+            raise ValueError("cannot disable the last enabled admin")
         u["disabled"] = bool(disabled)
         if disabled:
+            if u.get("external_id"):
+                self.logout_external(subject=str(u["external_id"]))
             self._clear_sessions(username)
             u["tokens"] = []
         self.save_users()
@@ -664,10 +711,19 @@ class Auth:
         ]
 
     def add_user(self, username: str, password: str, role: str = "viewer",
-                 tenant: str = "default") -> None:
+                 tenant: str = "default", *, replace: bool = False) -> None:
         username = validate_username(username)
         role = validate_role(role)
         tenant = validate_tenant(tenant)
+        existing = self._users.get(username)
+        if existing is not None and not replace:
+            raise ValueError(f"user already exists: {username}")
+        if (existing is not None
+                and existing.get("role") == "admin"
+                and not existing.get("disabled")
+                and role != "admin"
+                and self._enabled_admins(excluding=username) == 0):
+            raise ValueError("cannot remove the last enabled admin")
         digest, salt = hash_password(password)
         self._users[username] = {
             "username": username, "hash": digest, "salt": salt,

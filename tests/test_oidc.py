@@ -5,6 +5,7 @@ import base64
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -15,7 +16,8 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from ocelli.auth import Auth
 from ocelli.correlate import Correlator
 from ocelli.oidc import OIDCClient, OIDCError
-from ocelli.server import _build_handler
+from ocelli.server import (_build_handler, _client_is_loopback,
+                           _safe_idp_path, _safe_next_path)
 from ocelli.storage import Storage
 
 
@@ -286,8 +288,9 @@ def test_idp_proxy_keeps_one_origin(tmp_path: Path):
 
     class Upstream(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
-            body = (f"{self.path}|{self.headers.get('X-Forwarded-Proto')}"
-                    .encode())
+            body = (f"{self.path}|{self.headers.get('X-Forwarded-Proto')}|"
+                    f"{self.headers.get('Cookie', '')}|"
+                    f"{self.headers.get('Authorization', '')}").encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
             self.send_header("Content-Length", str(len(body)))
@@ -312,11 +315,26 @@ def test_idp_proxy_keeps_one_origin(tmp_path: Path):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
         with urllib.request.urlopen(
-                f"http://127.0.0.1:{server.server_address[1]}"
-                "/signin/realms/ocelli?x=1", timeout=5) as resp:
+                base + "/signin/realms/ocelli?x=1", timeout=5) as resp:
             assert resp.status == 200
-            assert resp.read() == b"/signin/realms/ocelli?x=1|http"
+            assert resp.read() == b"/signin/realms/ocelli?x=1|http||"
+        req = urllib.request.Request(
+            base + "/signin/resources/theme.css",
+            headers={"Cookie": "ocelli_session=secret; KEYCLOAK_SESSION=keep",
+                     "Authorization": "Bearer app-token"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.read() == (
+                b"/signin/resources/theme.css|http|KEYCLOAK_SESSION=keep|")
+        for blocked in (
+            "/signin/realms/master/protocol/openid-connect/token",
+            "/signin/admin/realms/master",
+            "/signin/realms/other/protocol/openid-connect/auth",
+        ):
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(base + blocked, timeout=5)
+            assert exc.value.code == 404
     finally:
         server.shutdown()
         server.server_close()
@@ -370,3 +388,39 @@ def test_oidc_password_grant_is_opt_in_and_uses_keycloak_direct_grant():
     assert calls[-2][1]["username"] == "alice"
     assert calls[-2][1]["otp"] == "123456"
     assert calls[-1][0].endswith("/jwks")
+
+
+def test_safe_next_path_rejects_header_and_absolute_injection():
+    for value in ("/", "/events", "/events?range=24h", "/cases/42"):
+        assert _safe_next_path(value) == value
+    for value in (
+        "//evil.example", "/\\evil.example", "https://evil.example",
+        "/\r\nX-Audit: yes", "/%0d%0aX-Audit:%20yes", "/ok\nSet-Cookie: x=y",
+        "", None, "events",
+    ):
+        assert _safe_next_path(value) == "/"
+
+
+def test_safe_idp_path_only_publishes_the_ocelli_realm():
+    assert _safe_idp_path("/signin/realms/ocelli") == "/signin/realms/ocelli"
+    assert (_safe_idp_path("/signin/realms/ocelli/protocol/openid-connect/auth")
+            == "/signin/realms/ocelli/protocol/openid-connect/auth")
+    assert (_safe_idp_path("/signin/resources/abc/theme.css")
+            == "/signin/resources/abc/theme.css")
+    for value in (
+        "/signin/realms/master/.well-known/openid-configuration",
+        "/signin/admin/realms/master",
+        "/signin/realms/other/protocol/openid-connect/auth",
+        "/signin/realms/ocelli/../../admin/realms/master",
+        "/signin/realms/ocelli/%2e%2e/%2e%2e/admin",
+        "/signin/resources/../admin",
+        "/signin/realms/ocelli\\..\\admin",
+    ):
+        assert _safe_idp_path(value) is None
+
+
+def test_client_loopback_classification():
+    assert _client_is_loopback("127.0.0.1")
+    assert _client_is_loopback("::1")
+    assert not _client_is_loopback("10.0.0.5")
+    assert not _client_is_loopback("")

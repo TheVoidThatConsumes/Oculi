@@ -20,7 +20,11 @@ SKIP_NAMES = {
     "backup.env", "recovery-passphrase", "release-gnupg",
     "admin-credentials.txt", "up.log", "spool",
 }
-SKIP_SUFFIXES = {".key", ".pem", ".log", ".jsonl", ".txt"}
+SKIP_SUFFIXES = {
+    ".key", ".pem", ".log", ".jsonl", ".txt",
+    # Seal/TPM PINs and service credentials commonly live in these files.
+    ".hcl", ".conf", ".ini", ".env",
+}
 SKIP_PREFIXES = ("server.json.", "rotation-", "tail-state", "nss-backup-")
 SKIP_MARKERS = (
     "password", "passphrase", "private", "secret", "token", "credential",
@@ -119,6 +123,8 @@ def sanitize_users(path: Path) -> None:
 def _skip(path: Path) -> bool:
     name = path.name.lower()
     if name in SKIP_NAMES:
+        return True
+    if name == ".env" or name.startswith(".env."):
         return True
     if path.suffix.lower() in SKIP_SUFFIXES:
         return True

@@ -308,7 +308,7 @@ def test_disabled_user_loses_login_sessions_and_tokens(tmp_path: Path):
     from ocelli.auth import Auth
 
     a = Auth(tmp_path / "users.json")
-    a.add_user("alice", "pw", role="admin")
+    a.add_user("alice", "pw", role="analyst")
     token = a.issue_token("alice")
     session = a.authenticate("alice", "pw")
     assert session and a.session(token) and a.session(session)
@@ -717,6 +717,8 @@ def test_cli_user_changes_are_audited_without_secrets(tmp_path: Path):
     assert _cmd_user(SimpleNamespace(action="mfa", **base)) == 0
     assert _cmd_user(SimpleNamespace(
         action="mfa", **{**base, "disable_mfa": True})) == 0
+    assert _cmd_user(SimpleNamespace(
+        action="add", **{**base, "username": "backup-admin"})) == 0
     assert _cmd_user(SimpleNamespace(action="disable", **base)) == 0
     assert _cmd_user(SimpleNamespace(action="enable", **base)) == 0
     audit = tmp_path / "user-audit.jsonl"
