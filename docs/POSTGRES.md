@@ -95,6 +95,11 @@ ALTER INDEX events_source_type_ts
   ATTACH PARTITION events_2026_12_source_type_ts_idx;
 ```
 
+On the live 3.2M-event partition, the collector/event-type count fell from
+42s to about 1.1s for a one-hour window and about 5.7s for 24 hours after the
+index and a non-parallel `VACUUM (ANALYZE)`.  The `dashboard_daily` rollup
+remains the fast path for all-time and multi-day dashboard totals.
+
 ## Bare-metal/HA
 
 `enterprise/ha/` contains the disposable Patroni/etcd failover drill and the

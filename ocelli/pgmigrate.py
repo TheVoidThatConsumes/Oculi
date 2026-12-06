@@ -68,6 +68,8 @@ def ensure_event_partition(cur, dt: datetime.datetime,
     cur.execute(
         f"CREATE TABLE IF NOT EXISTS {name} PARTITION OF events "
         f"FOR VALUES FROM ('{start}') TO ('{end}')")
+    cur.execute(
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON {name} TO ocelli_app")
     created.add(name)
 
 

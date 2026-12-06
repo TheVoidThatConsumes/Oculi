@@ -975,12 +975,28 @@ class PostgresStorage(Storage):
                 return [dict(row) for row in cached[1]]
         with self._cur(tenant) as cur:
             if self._rollup_available():
+                # The daily rollup has no sensor_id column.  Pull the latest
+                # raw sensor_id for each source/host via the existing
+                # (source, host, ts) index, while keeping counts from the
+                # rollup.  A NULL sensor_id here was making a live Wi-Fi
+                # sensor look anonymous in the health panel.
                 cur.execute(
-                    "SELECT source, host, NULL::text AS sensor_id, "
-                    "sum(hits) AS n, "
-                    "COALESCE(max(last_ts), max(day)::timestamptz) AS last "
-                    "FROM dashboard_daily GROUP BY source,host "
-                    "ORDER BY last DESC LIMIT %s",
+                    "SELECT d.source, d.host, "
+                    "COALESCE(e.sensor_id,'') AS sensor_id, "
+                    "d.n, d.last "
+                    "FROM ("
+                    "  SELECT source, host, sum(hits) AS n, "
+                    "         COALESCE(max(last_ts), max(day)::timestamptz) AS last "
+                    "  FROM dashboard_daily GROUP BY source,host "
+                    "  ORDER BY last DESC LIMIT %s"
+                    ") d "
+                    "LEFT JOIN LATERAL ("
+                    "  SELECT e.payload_meta->>'sensor_id' AS sensor_id "
+                    "  FROM events e "
+                    "  WHERE e.source=d.source AND e.host=d.host "
+                    "  ORDER BY e.ts DESC LIMIT 1"
+                    ") e ON true "
+                    "ORDER BY d.last DESC",
                     (max(1, min(int(limit), 1000)),))
             else:
                 cur.execute(
@@ -1971,5 +1987,10 @@ def ensure_partitions(dsn: str, months_ahead: int = 3) -> list[str]:
                 f"CREATE TABLE IF NOT EXISTS {name} PARTITION OF events "
                 f"FOR VALUES FROM ('{cur.date().isoformat()}') "
                 f"TO ('{end.date().isoformat()}')")
+            # Parent-table grants do not automatically propagate to a new
+            # partition.  Without this, direct partition reads as the login
+            # role fail even though app queries through the parent succeed.
+            con.execute(
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON {name} TO ocelli_app")
             created.append(name)
     return created

@@ -133,6 +133,7 @@ function edgeSection(state) {
         <div class="edgesub">Wyrmwood wireless, RF, VPN and honeypot telemetry with sensor and capture health.</div></div>
       <div class="edgestate ${health && (health.stale || healthHistorical) ? 'bad' : ''}">
         <span class="sysdot"></span>${health ? (healthHistorical ? 'no live heartbeat' : health.stale ? 'sensor stale' : 'sensor live') : 'no heartbeat'}
+        ${health && health.sensor_id ? `<span class="edgestate-sensor">${C.esc(health.sensor_id)}</span>` : ''}
         ${inactive ? `<span class="edgestate-note">${inactive} historical</span>` : ''}
       </div>
     </div>
