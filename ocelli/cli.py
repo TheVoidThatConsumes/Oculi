@@ -179,8 +179,10 @@ def _cmd_user(args) -> int:
                 saml = (cfg.get("auth") or {}).get("saml") or {}
                 if (oidc.get("enabled") and oidc.get("disable_local")) or \
                         (saml.get("enabled") and saml.get("disable_local")):
-                    print("local auth is disabled; use --sso", file=sys.stderr)
-                    return 2
+                    # When local login is disabled, `user passwd` can only
+                    # mean the federated account.  Do the right thing instead
+                    # of making the operator discover --sso.
+                    args.sso = True
             except Exception:
                 pass
 
