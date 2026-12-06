@@ -177,6 +177,7 @@ async function loadWyrmwood(force = false) {
   const devicesQ = {
     size: 200, offset: 0, event_type: 'inventory', sort: 'ts', order: 'desc',
     filters: [{ field: 'source', op: 'eq', value: 'wyrm-devices' }],
+    aggs: [{ name: 'unique', type: 'cardinality', field: 'data.device.mac' }],
   };
   const since = sinceISO(s().range); if (since) {
     q.since = since; healthQ.since = since; devicesQ.since = since;

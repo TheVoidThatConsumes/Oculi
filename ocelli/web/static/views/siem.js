@@ -54,8 +54,16 @@ function edgeSection(state) {
   const rf = B_('rf_events');
   const hosts = B_('hosts');
   const deviceHits = ((edge.devices || {}).hits) || [];
-  const deviceTotal = (edge.devices || {}).total || 0;
+  const deviceAgg = (edge.devices || {}).aggregations || {};
+  const deviceTotal = (deviceAgg.unique && deviceAgg.unique.value) || 0;
   const devicesLoading = !edge.devices;
+  const seenDeviceMacs = new Set();
+  const uniqueDeviceHits = deviceHits.filter((ev) => {
+    const mac = ((ev.data || {}).device || {}).mac;
+    if (!mac || seenDeviceMacs.has(mac)) return false;
+    seenDeviceMacs.add(mac);
+    return true;
+  });
   const healthData = (edge.health && edge.health.data) || {};
   const hh = healthData.health || {};
   const sink = hh.sink || {};
@@ -130,7 +138,7 @@ function edgeSection(state) {
       </div>
     </details>`;
   }).join('') || '<div class="empty">no recent edge alerts</div>';
-  const deviceRows = deviceHits.slice(0, 10).map((ev) => {
+  const deviceRows = uniqueDeviceHits.slice(0, 10).map((ev) => {
     const d = (ev.data || {}).device || {};
     const seen = d.last_seen ? new Date(d.last_seen).toLocaleString(
       undefined, { dateStyle: 'short', timeStyle: 'short' }) : '—';
