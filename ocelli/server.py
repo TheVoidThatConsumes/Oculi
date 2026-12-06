@@ -1750,10 +1750,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 except ValidationError:
                     pass
 
-            # Sigma detection rules -> generated alerts
+            # Sigma detection rules -> generated alerts.  Flatten once per
+            # event; otherwise every rule repeats the same nested traversal.
+            flat = sigma_engine.flatten(ev)
             for rule in (self.sigma_rules or []):
                 try:
-                    if self.sigma_agg.matches(rule, ev):
+                    if self.sigma_agg.matches(rule, ev, flat=flat):
                         sa = sigma_engine.to_alert(rule, ev)
                         if suppressions.match(sa):
                             suppressed += 1

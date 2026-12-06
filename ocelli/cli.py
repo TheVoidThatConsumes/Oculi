@@ -742,8 +742,9 @@ def _cmd_rules(args) -> int:
     try:
         for ev in event_iter:
             replayed += 1
+            flat = sigma_engine.flatten(ev)
             for rule in sigma_rules:
-                if sigma_engine_agg.matches(rule, ev):
+                if sigma_engine_agg.matches(rule, ev, flat=flat):
                     rid = rule.get("id") or rule.get("title") or "sigma"
                     note(str(rid), str(rule.get("title", rid)), "sigma")
             for alert in correlator.evaluate(ev, now=epoch(ev)):

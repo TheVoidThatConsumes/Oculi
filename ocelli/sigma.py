@@ -222,7 +222,7 @@ class _ConditionParser:
         return self._selection(tok)
 
 
-def evaluate(rule: dict, event: dict) -> bool:
+def evaluate(rule: dict, event: dict, flat: dict | None = None) -> bool:
     det = rule.get("detection", {})
     # Sigma aggregation/timeframe rules need a stateful window. Evaluating
     # them per event would be wrong, so leave them to the threshold/sequence
@@ -230,7 +230,8 @@ def evaluate(rule: dict, event: dict) -> bool:
     if det.get("timeframe"):
         return False
     cond = str(det.get("condition", "")).strip()
-    flat = flatten(event)
+    if flat is None:
+        flat = flatten(event)
 
     if not cond:
         for k, value in det.items():
@@ -397,11 +398,13 @@ class AggregationEngine:
             "timeframe": timeframe,
         }
 
-    def matches(self, rule: dict, event: dict, now: float | None = None) -> bool:
+    def matches(self, rule: dict, event: dict, now: float | None = None,
+                flat: dict | None = None) -> bool:
         agg = self.parse(rule)
         if not agg:
-            return evaluate(rule, event)
-        flat = flatten(event)
+            return evaluate(rule, event, flat=flat)
+        if flat is None:
+            flat = flatten(event)
         sel = agg["selection"]
         if isinstance(sel, list):
             hit = any(_match_selection(x, flat) for x in sel
