@@ -35,6 +35,35 @@ If a user exists in `users.json` (for example, provisioned by SCIM), its role,
 tenant, and disabled state are authoritative at login. Deprovisioning therefore
 takes effect even if the IdP still issues a token.
 
+### In-console password changes
+
+The account menu (**Change password**) and **Settings → Identity** can manage
+Keycloak passwords when a dedicated service account is configured. Ocelli never
+stores the master-realm admin password for this. Create a confidential client
+with service accounts enabled (for example `ocelli-control`), grant its service
+account the realm-management roles `view-users`, `query-users`, and
+`manage-users`, then configure:
+
+```json
+"auth": {
+  "oidc": {
+    "admin": {
+      "enabled": true,
+      "client_id": "ocelli-control",
+      "client_secret_file": "/etc/ocelli/keycloak-control-secret",
+      "base_url": "http://127.0.0.1:18080/signin",
+      "cafile": "/etc/ocelli/ca.crt"
+    }
+  }
+}
+```
+
+`base_url` is optional; it is the internal Keycloak root used for Admin REST
+writes. Use an internal loopback/private URL where a public reverse proxy only
+forwards the login surface. The secret file must be mode `0600` and outside the
+repository. With the admin block absent, the change-password action is hidden
+and the endpoint returns `501`; login and ingest are unaffected.
+
 ## SCIM 2.0
 
 ```json

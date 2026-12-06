@@ -200,6 +200,21 @@ function normalizeUsers(data) {
   }));
 }
 
+function normalizeSsoUsers(data) {
+  const rows = Array.isArray(data) ? data
+    : Array.isArray(data && data.users) ? data.users : [];
+  return rows.map((u) => ({
+    id: u.id ?? u.user_id ?? u.username ?? '',
+    username: u.username || u.name || u.login || '',
+    email: u.email || '',
+    enabled: u.enabled !== false && u.disabled !== true,
+  })).filter((u) => u.id || u.username);
+}
+
+function ssoUsers() {
+  return (store.state.identity && store.state.identity.sso && store.state.identity.sso.users) || [];
+}
+
 function roleBadge(role) {
   const r = String(role || '').toLowerCase();
   const cls = r === 'admin' ? 'role-admin' : r === 'analyst' ? 'role-analyst' : 'role-viewer';
@@ -236,18 +251,35 @@ function identityPage(state) {
         ? `<button type="button" class="btn" data-identity-mfa-disable="${i}">Disable MFA</button><button type="button" class="btn" data-identity-mfa-recovery="${i}">Reset recovery codes</button>`
         : `<button type="button" class="btn" data-identity-mfa-enable="${i}">Enable MFA</button>`}<button type="button" class="btn" data-identity-disable="${i}"${u.enabled ? '' : ' disabled'}>Disable</button><button type="button" class="btn danger" data-identity-delete="${i}">Delete</button></td>
     </tr>`).join('');
-    body = `<div class="kpis">
+    const sso = ident.sso || {};
+    const ssoRows = (sso.users || []).map((u, i) => `<tr>
+      <td class="ti">${C.esc(u.username || '—')}<div class="row-sub">${C.esc(u.email || '')}</div></td>
+      <td>${u.enabled ? C.statusPill('yes', 'enabled') : C.statusPill('no', 'disabled')}</td>
+      <td class="row-actions"><button type="button" class="btn" data-sso-reset="${i}">Reset password</button></td>
+    </tr>`).join('');
+    const ssoPanel = sso.status === 'ok'
+      ? `<div class="panel">
+          <div class="huntbar"><h3 style="margin:0">SSO sign-in accounts</h3><span class="spacer"></span><span class="table-hint">Managed by Keycloak</span></div>
+          ${ssoRows ? `<table><thead><tr><th>User</th><th>Status</th><th></th></tr></thead><tbody>${ssoRows}</tbody></table>` : '<div class="empty">No Keycloak accounts returned.</div>'}
+          <div class="mnote">These are the identities that can use the SIGN IN form. Resetting a password applies in Keycloak immediately; existing sessions may remain valid until they expire.</div>
+        </div>`
+      : (sso.status === 'unavailable' ? C.callout('warn', 'SSO account directory unavailable',
+        'The Keycloak admin client is not configured or the directory could not be read. Password changes from this page are disabled.') : '');
+    body = `${C.callout('info', 'SIGN IN is handled by Keycloak',
+      'Use <b>Change my password</b> for your SSO credentials. The local accounts below are breakglass, agent, and service identities; editing them does not change the Keycloak password while local auth is disabled.')}
+      ${ssoPanel}
+      <div class="kpis">
         ${C.stat('Identities', users.length, { accent: true })}
         ${C.stat('Admins', admins, { cls: admins ? '' : 'crit' })}
         ${C.stat('MFA enrolled', mfa, { sub: users.length ? `${Math.round((mfa / users.length) * 100)}%` : '' })}
       </div>
       <div class="panel">
-        <div class="huntbar"><h3 style="margin:0">Accounts</h3><span class="spacer"></span><button type="button" class="btn pri" data-identity-new>Add user</button></div>
+        <div class="huntbar"><h3 style="margin:0">Local breakglass &amp; service accounts</h3><span class="spacer"></span><button type="button" class="btn pri" data-identity-new>Add local user</button></div>
         ${users.length ? `<table><thead><tr><th>User</th><th>Role</th><th>MFA</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No identities returned by the control plane.</div>'}
-        <div class="mnote">Role, password, MFA, and status changes are applied by Ocelli. This UI sends re-authentication fields with every destructive or MFA request; the server must verify them before applying a change. One-time MFA secrets and recovery codes are shown once and removed from the page after acknowledgement; Web never writes them to local storage.</div>
+        <div class="mnote">These are local breakglass and agent identities. They do not control the Keycloak SIGN IN form while local auth is disabled. Role, password, MFA, and status changes are applied by Ocelli; one-time MFA secrets and recovery codes are shown once and removed after acknowledgement.</div>
       </div>`;
   }
-  return `${pageHead(meta.title, meta.sub, refreshAction())}
+  return `${pageHead(meta.title, meta.sub, `${refreshAction()}<button type="button" class="btn pri" data-settings-password>Change my password</button>`)}
     ${settingsSubnav('identity')}
     ${controlPlaneBanner(state)}
     ${body}`;
@@ -512,13 +544,20 @@ export async function loadIdentity(force = false) {
   if (identityPromise) return identityPromise;
   store.set({ identity: { ...current, status: 'loading', error: '' } });
   identityPromise = (async () => {
-    const res = await api.identityUsers();
+    const [res, ssoRes] = await Promise.all([
+      api.identityUsers(),
+      api.identitySsoUsers().catch(() => null),
+    ]);
+    const sso = !ssoRes ? { status: 'unavailable', users: [], error: 'request failed' }
+      : ssoRes.ok ? { status: 'ok', users: normalizeSsoUsers(ssoRes.data) }
+        : { status: ssoRes.status === 404 || ssoRes.status === 501 ? 'unavailable' : 'error',
+            users: [], error: ssoRes.error, http: ssoRes.status };
     if (res.ok) {
-      store.set({ identity: { status: 'ok', users: normalizeUsers(res.data), error: '', http: res.status } });
+      store.set({ identity: { status: 'ok', users: normalizeUsers(res.data), sso, error: '', http: res.status } });
     } else {
       const status = res.status === 404 || res.status === 501 ? 'unavailable'
         : res.status === 401 || res.status === 403 ? 'forbidden' : 'error';
-      store.set({ identity: { ...(store.state.identity || {}), status, users: [], error: res.error, http: res.status } });
+      store.set({ identity: { ...(store.state.identity || {}), status, users: [], sso, error: res.error, http: res.status } });
     }
   })().finally(() => { identityPromise = null; });
   return identityPromise;
@@ -684,6 +723,52 @@ function openDisableDialog(user) {
     } else {
       formError('disableError', res.error || 'The control plane rejected the change.');
       btn.disabled = false; btn.textContent = 'Disable account';
+    }
+  });
+}
+
+function openSsoResetDialog(user) {
+  if (!user || !user.id) return;
+  const body = `<p>Set a new Keycloak password for <b>${C.esc(user.username)}</b>. Existing sessions may remain valid until they expire.</p>
+    <form id="ssoResetForm" class="dialog-form" novalidate>
+      <div class="form-grid">
+        ${C.field({ id: 'ssoNew', label: 'New password', type: 'password', required: true, autocomplete: 'new-password', help: 'At least 12 characters.' })}
+        ${C.field({ id: 'ssoConfirm', label: 'Confirm password', type: 'password', required: true, autocomplete: 'new-password' })}
+      </div>
+      <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
+        <div class="form-grid">
+          ${C.field({ id: 'reauthPassword', label: 'Your current password', type: 'password', optional: true, autocomplete: 'current-password', help: 'Required when the admin session is older than 15 minutes.' })}
+          ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
+        </div>
+      </fieldset>
+      <div id="ssoResetError" class="form-error" role="alert"></div>
+    </form>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'ssoResetDialog',
+    title: `Reset ${user.username || 'SSO'} password`,
+    eyebrow: 'Identity & Access',
+    body,
+    actions: '<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn pri" id="ssoResetSubmit">Reset password</button>',
+  });
+  C.openDialog('ssoResetDialog');
+  const btn = document.getElementById('ssoResetSubmit');
+  if (btn) btn.addEventListener('click', async () => {
+    formError('ssoResetError', '');
+    const password = (document.getElementById('ssoNew').value || '');
+    const confirm = (document.getElementById('ssoConfirm').value || '');
+    if (password.length < 12) { formError('ssoResetError', 'Password must be at least 12 characters.'); return; }
+    if (password !== confirm) { formError('ssoResetError', 'Passwords do not match.'); return; }
+    btn.disabled = true; btn.textContent = 'Resetting…';
+    const res = await api.identitySsoResetPassword(user.id, password, readReauth());
+    if (res.ok) {
+      C.closeDialog('ssoResetDialog');
+      C.toast(`Reset the password for ${user.username}.`, 'ok');
+      await loadIdentity(true);
+    } else {
+      formError('ssoResetError', res.status === 403
+        ? 'Re-authentication failed; enter your current administrator password or code.'
+        : res.error || 'Keycloak rejected the password reset.');
+      btn.disabled = false; btn.textContent = 'Reset password';
     }
   });
 }
@@ -911,6 +996,11 @@ function openMfaMaterialDialog(user, material, mode) {
 }
 
 export function wireSettings() {
+  document.querySelectorAll('[data-settings-password]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => window.dispatchEvent(new Event('ocelli:change-password')));
+  });
   document.querySelectorAll('[data-settings-refresh]').forEach((b) => {
     if (b._wired) return;
     b._wired = true;
@@ -918,6 +1008,14 @@ export function wireSettings() {
       loadSettings(true).then(() => {
         C.toast('Control plane state refreshed.', 'ok');
       });
+    });
+  });
+  document.querySelectorAll('[data-sso-reset]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => {
+      const u = ssoUsers()[parseInt(b.dataset.ssoReset, 10)];
+      if (u) openSsoResetDialog(u);
     });
   });
   document.querySelectorAll('[data-identity-new]').forEach((b) => {

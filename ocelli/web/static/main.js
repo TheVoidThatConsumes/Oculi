@@ -761,7 +761,59 @@ function dialogBase(id, opts) {
   return document.getElementById(id);
 }
 
+function openPasswordDialog() {
+  const d = dialogBase('ocelliPasswordDialog', {
+    title: 'Change password',
+    eyebrow: 'Account',
+    body: `<form id="passwordForm" class="dialog-form" novalidate>
+      <p class="dim" style="margin-top:0">Password changes are applied to your Keycloak account. Your current password is verified first.</p>
+      <div class="form-grid">
+        ${C.field({ id: 'pwCurrent', label: 'Current password', type: 'password', required: true, autocomplete: 'current-password' })}
+        ${C.field({ id: 'pwNew', label: 'New password', type: 'password', required: true, autocomplete: 'new-password', help: 'At least 12 characters.' })}
+        ${C.field({ id: 'pwConfirm', label: 'Confirm new password', type: 'password', required: true, autocomplete: 'new-password' })}
+        ${C.field({ id: 'pwOtp', label: 'Authenticator code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', optional: true, help: 'Only if MFA is enabled on your account.' })}
+      </div>
+      <div id="pwError" class="form-error" role="alert"></div>
+    </form>`,
+    actions: '<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn pri" id="passwordSubmit">Change password</button>',
+  });
+  if (!d) return;
+  C.openDialog('ocelliPasswordDialog');
+  const form = d.querySelector('#passwordForm');
+  const btn = d.querySelector('#passwordSubmit');
+  const err = d.querySelector('#pwError');
+  const submit = async () => {
+    if (!form || !btn) return;
+    if (err) err.textContent = '';
+    const current = (form.querySelector('#pwCurrent').value || '');
+    const next = (form.querySelector('#pwNew').value || '');
+    const confirm = (form.querySelector('#pwConfirm').value || '');
+    const otp = (form.querySelector('#pwOtp').value || '').trim();
+    if (!current || !next) { if (err) err.textContent = 'Current and new password are required.'; return; }
+    if (next.length < 12) { if (err) err.textContent = 'New password must be at least 12 characters.'; return; }
+    if (next !== confirm) { if (err) err.textContent = 'New passwords do not match.'; return; }
+    btn.disabled = true; btn.textContent = 'Changing…';
+    const res = await api.changePassword(current, next, confirm, otp);
+    if (res.ok) {
+      C.closeDialog('ocelliPasswordDialog');
+      C.toast('Password changed. Signing you out…', 'ok');
+      try { await api.logout(); } catch (_) {}
+      setTimeout(() => location.reload(), 700);
+      return;
+    }
+    if (err) err.textContent = res.mfa_required
+      ? 'Enter your authenticator code and try again.'
+      : (res.status === 501 ? 'Password change is not configured on this server.'
+        : res.error || 'The password change was rejected.');
+    btn.disabled = false; btn.textContent = 'Change password';
+    if (res.mfa_required) { const otpEl = form.querySelector('#pwOtp'); if (otpEl) otpEl.focus(); }
+  };
+  if (btn) btn.addEventListener('click', submit);
+  if (form) form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+}
+
 function openNameDialog({ title, label, value = '', submit = 'Save' }) {
+
   return new Promise((resolve) => {
     const id = 'ocelliNameDialog';
     const d = dialogBase(id, {
@@ -1733,6 +1785,7 @@ async function boot() {
   store.subscribe(render);
   window.addEventListener('hashchange', applyHash);
   window.addEventListener('ocelli:unauthorized', onUnauthorized);
+  window.addEventListener('ocelli:change-password', openPasswordDialog);
   currentUser = await api.me();
   renderUser();
   const probe = await api.tabsProbe();
@@ -1839,7 +1892,10 @@ async function boot() {
     if (umenu.hidden) return;
     if (!currentUser) { showLogin(''); umenu.hidden = true; return; }
     umenu.innerHTML = `<div class="umhead">${esc(currentUser.username)} · ${esc(currentUser.role)} · tenant ${esc(currentUser.tenant || 'default')}</div>` +
+      (currentUser.external && currentUser.password_change ? '<button class="btn" data-account-password style="margin:4px 10px 8px">Change password</button>' : '') +
       '<button class="btn" data-logout style="margin:4px 10px 8px">Sign out</button>';
+    const pw = umenu.querySelector('[data-account-password]');
+    if (pw) pw.addEventListener('click', () => { umenu.hidden = true; openPasswordDialog(); });
     const out = umenu.querySelector('[data-logout]');
     if (out) out.addEventListener('click', async () => { await api.logout(); location.reload(); });
   });

@@ -61,6 +61,7 @@ from .envelope import EnvelopeCipher, EnvelopeError
 from .pgstorage import PostgresStorage, PostgresKeyStore
 from .auth import Auth, RateLimiter, TokenBucketLimiter
 from .oidc import OIDCClient, OIDCError
+from .keycloak_admin import KeycloakAdmin, KeycloakAdminError
 from .saml import SAMLClient, SAMLError
 from .scim import SCIM, SCIMError, BASE as SCIM_BASE
 from .correlate import Correlator
@@ -186,6 +187,7 @@ class _Handler(BaseHTTPRequestHandler):
     tenant_max_events: int = 0
     tenant_quotas: dict = {}
     oidc: OIDCClient | None = None
+    keycloak_admin: KeycloakAdmin | None = None
     saml: SAMLClient | None = None
     scim: SCIM | None = None
     last_reject_alert_at: float = 0.0
@@ -731,7 +733,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, {"username": session["username"],
                              "role": session["role"],
                              "tenant": session.get("tenant", "default"),
-                             "enforced": True})
+                             "enforced": True,
+                             "external": bool(session.get("external")),
+                             "provider": "oidc" if session.get("external") else "local",
+                             "password_change": bool(self.keycloak_admin)})
             return
 
         if path == "/tabs":
@@ -752,6 +757,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                         {"enabled": False},
                 "saml": self.saml.public_config() if self.saml else
                         {"enabled": False},
+                "password_change": bool(self.keycloak_admin),
             })
             return
         elif path == "/auth/saml/metadata":
@@ -1176,6 +1182,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/auth/login":
             self._login()
+            return
+        if path == "/auth/password":
+            self._change_password()
             return
         if path == "/auth/logout":
             self._audit("logout")
@@ -1633,6 +1642,69 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                            + ("; Secure" if self.tls else "")},
         )
 
+    def _change_password(self) -> None:
+        """Change the signed-in SSO user's Keycloak password.
+
+        The current password is verified by a Direct Access Grant (including
+        OTP when enrolled).  The actual reset uses the dedicated Keycloak
+        service account, never the master-realm admin password.
+        """
+        session = self._session()
+        if not session:
+            self._json(401, {"error": "unauthorized"}); return
+        if not session.get("external"):
+            self._json(403, {"error": "password change is managed by the identity provider"}); return
+        if not self.keycloak_admin or not self.oidc:
+            self._json(501, {"error": "password change is not configured"}); return
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            self._json(400, {"error": "invalid JSON"}); return
+        if not isinstance(body, dict):
+            self._json(400, {"error": "JSON object required"}); return
+        current = str(body.get("current_password") or "")
+        new = str(body.get("new_password") or "")
+        confirm = str(body.get("confirm_password") or body.get("confirmation") or "")
+        otp = str(body.get("otp") or "").strip() or None
+        if not current or not new:
+            self._json(400, {"error": "current and new password are required"}); return
+        if len(new) < 12:
+            self._json(400, {"error": "new password must be at least 12 characters"}); return
+        if new != confirm:
+            self._json(400, {"error": "new passwords do not match"}); return
+        username = str(session.get("username") or "")
+        try:
+            claims = self.oidc.password_grant(username, current, otp)
+        except OIDCError as exc:
+            message = str(exc)
+            lowered = message.lower()
+            self._audit("password_change_failed", target=username,
+                        detail={"error": message[:200]})
+            if ("otp" in lowered or "one-time" in lowered
+                    or "fully set up" in lowered or "mfa" in lowered):
+                self._json(403, {"error": "authenticator code required",
+                                 "mfa_required": True}); return
+            self._json(403, {"error": "current password or code is invalid"}); return
+        subject = str(claims.get("sub") or session.get("subject") or "")
+        if session.get("subject") and subject and subject != session["subject"]:
+            self._json(403, {"error": "identity mismatch"}); return
+        try:
+            user = self.keycloak_admin.get_user(subject) if subject else None
+            if not user:
+                user = self.keycloak_admin.find_user(username)
+            if not user:
+                self._json(404, {"error": "identity not found in Keycloak"}); return
+            self.keycloak_admin.reset_password(user["id"], new)
+        except KeycloakAdminError as exc:
+            self._audit("password_change_failed", target=username,
+                        detail={"error": str(exc)[:200]})
+            status = 400 if exc.status in (400, 409) else 502
+            self._json(status, {"error": "Keycloak rejected the password change",
+                                "detail": str(exc)[:200]}); return
+        self._audit("password_change", target=username, critical=True)
+        self._json(200, {"changed": True, "username": username})
+
     def _oidc_password_login(self, body: dict, username: str, ip: str,
                              keys: tuple[str, str], limiter) -> None:
         """Authenticate through Keycloak's Direct Access Grant.
@@ -1936,6 +2008,20 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, control.protection()); return
         if path == "/api/v1/admin/identity/users":
             self._json(200, {"users": self.auth.list_users()}); return
+        if path == "/api/v1/admin/identity/sso-users":
+            if not self.keycloak_admin:
+                self._json(501, {"error": "Keycloak user management is not configured"}); return
+            try:
+                users = self.keycloak_admin.list_users(200)
+            except KeycloakAdminError as exc:
+                self._json(502, {"error": "Keycloak user directory unavailable",
+                                 "detail": str(exc)[:200]}); return
+            self._json(200, {"users": [{
+                "id": str(u.get("id") or ""),
+                "username": str(u.get("username") or ""),
+                "email": str(u.get("email") or ""),
+                "enabled": u.get("enabled") is True,
+            } for u in users if isinstance(u, dict)]}); return
         if path == "/api/v1/admin/detections/suppressions":
             try:
                 self._json(200, {"suppressions": suppressions.list_all()})
@@ -2025,7 +2111,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                      or path == "/api/v1/admin/protection/credentials"
                      or path == "/api/v1/admin/detections/suppressions"
                      or live_cutover
-                     or "/identity/users/" in path)
+                     or "/identity/users/" in path
+                     or "/identity/sso-users/" in path)
         if sensitive and not self._step_up_ok(
                 body, fresh_seconds=300 if live_cutover else 900):
             self._json(403, {"error": "step-up authentication required",
@@ -2039,6 +2126,21 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             except (OSError, FileNotFoundError) as exc:
                 self._json(404, {"error": str(exc)})
             return
+        if path.startswith("/api/v1/admin/identity/sso-users/") and path.endswith("/password"):
+            if not self.keycloak_admin:
+                self._json(501, {"error": "Keycloak user management is not configured"}); return
+            user_id = path[len("/api/v1/admin/identity/sso-users/"):-len("/password")].strip("/")[:200]
+            password = str(body.get("password") or "")
+            if not user_id or len(password) < 12:
+                self._json(400, {"error": "a user id and a 12+ character password are required"}); return
+            try:
+                self.keycloak_admin.reset_password(user_id, password)
+            except KeycloakAdminError as exc:
+                status = 400 if exc.status in (400, 409) else 502
+                self._json(status, {"error": "Keycloak rejected the password reset",
+                                    "detail": str(exc)[:200]}); return
+            self._audit("identity_sso_password_reset", target=user_id, critical=True)
+            self._json(200, {"ok": True}); return
         if path == "/api/v1/admin/protection/live-restore/preflight":
             try:
                 result = control.live_restore_preflight(
@@ -2382,7 +2484,7 @@ def _clone_handler(source, tls_enabled: bool,
     for name in (
         "storage", "auth", "correlator", "geoip_db", "cors",
         "alerting_cfg", "alerting_dir", "sigma_rules", "sigma_agg",
-        "case_window_seconds", "oidc", "saml", "scim",
+        "case_window_seconds", "oidc", "keycloak_admin", "saml", "scim",
         "tenancy_enabled", "tenant_max_events", "tenant_quotas",
         "request_limiter", "ingest_limiter", "health_stale_after", "mitre_map",
         "started_at", "ingest_stats", "recent_rejects", "login_limiter", "hsts",
@@ -2398,6 +2500,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    alerting_cfg: dict | None = None, alerting_dir=None,
                    sigma_rules=None, case_window_seconds: int = 86400,
                    oidc: OIDCClient | None = None,
+                   keycloak_admin: KeycloakAdmin | None = None,
                    saml: SAMLClient | None = None,
                    tenancy_enabled: bool = False,
                    scim: SCIM | None = None,
@@ -2416,6 +2519,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.risk_engine = risk.RiskEngine(risk_path)
     Handler.case_window_seconds = max(0, min(int(case_window_seconds), 30 * 86400))
     Handler.oidc = oidc
+    Handler.keycloak_admin = keycloak_admin
     Handler.saml = saml
     Handler.scim = scim
     Handler.tenancy_enabled = bool(tenancy_enabled)
@@ -2586,6 +2690,13 @@ def run(config_path: str) -> None:
             oidc_client = OIDCClient(oidc_cfg)
         except OIDCError as exc:
             raise SystemExit(f"ocelli: invalid OIDC configuration: {exc}")
+    keycloak_admin = None
+    if oidc_client and (oidc_cfg.get("admin") or {}).get("enabled"):
+        try:
+            keycloak_admin = KeycloakAdmin(oidc_cfg)
+        except KeycloakAdminError as exc:
+            raise SystemExit(
+                f"ocelli: invalid Keycloak admin configuration: {exc}")
     saml_client = None
     saml_cfg = auth_cfg.get("saml") or {}
     if saml_cfg.get("enabled"):
@@ -2701,7 +2812,8 @@ def run(config_path: str) -> None:
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
                              alerting_cfg, alerting_dir, sigma_rules,
                              case_window_seconds=case_window,
-                             oidc=oidc_client, saml=saml_client,
+                             oidc=oidc_client, keycloak_admin=keycloak_admin,
+                             saml=saml_client,
                              tenancy_enabled=tenancy_enabled,
                              scim=scim_client,
                              risk_path=control.STATE / "risk.json")

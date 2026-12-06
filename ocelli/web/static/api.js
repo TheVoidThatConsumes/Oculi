@@ -143,6 +143,16 @@ export async function identityUsers() {
   return apiFetch('/api/v1/admin/identity/users');
 }
 
+export async function identitySsoUsers() {
+  return apiFetch('/api/v1/admin/identity/sso-users');
+}
+
+export async function identitySsoResetPassword(id, password, reauth) {
+  return apiFetch(`/api/v1/admin/identity/sso-users/${encodeURIComponent(id)}/password`, {
+    method: 'POST', body: { password, reauth },
+  });
+}
+
 // Upsert one user. The server is expected to validate `reauth` before applying
 // a role/status/password change; it is never persisted by the browser.
 export async function identitySaveUser(user, reauth) {
@@ -508,6 +518,22 @@ export async function login(username, password, otp) {
     const data = await r.json().catch(() => ({}));
     return { ok: r.ok, error: data.error || '', ...data };
   } catch (_) { return { ok: false, error: 'network' }; }
+}
+
+export async function changePassword(currentPassword, newPassword, confirmPassword, otp) {
+  try {
+    const r = await req('/auth/password', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+        confirm_password: confirmPassword,
+        otp: otp || undefined,
+      }),
+    });
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, error: data.error || '', ...data };
+  } catch (_) { return { ok: false, status: 0, error: 'network' }; }
 }
 
 export async function logout() {
