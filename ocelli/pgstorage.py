@@ -178,6 +178,12 @@ class PostgresStorage(Storage):
         conn = self._psycopg.connect(
             self.dsn, row_factory=self._row_factory)
         conn.autocommit = False
+        # Do not let a client disconnect or a slow dashboard query hold a
+        # transaction forever and block ingest.  The initial backfill/rollup
+        # can override this locally when an operator explicitly requests it.
+        conn.execute("SET idle_in_transaction_session_timeout = '60s'")
+        conn.execute("SET statement_timeout = '30s'")
+        conn.commit()
         with self._connections_lock:
             self._connections.add(conn)
         return conn
@@ -212,6 +218,11 @@ class PostgresStorage(Storage):
             self._discard(conn)
             return
         try:
+            conn.rollback()
+        except Exception:
+            self._discard(conn)
+            return
+        try:
             self._pool.put_nowait(conn)
         except Exception:
             self._discard(conn)
@@ -230,6 +241,10 @@ class PostgresStorage(Storage):
         conn = self._acquire()
         broken = False
         try:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
             with conn.transaction():
                 conn.execute(
                     "SELECT set_config('ocelli.tenant_id', %s, true)",
@@ -539,6 +554,7 @@ class PostgresStorage(Storage):
         total = 0
         for kind, expr in statements:
             with self._cur() as cur:
+                cur.execute("SET LOCAL statement_timeout = 0")
                 cur.execute(
                     "INSERT INTO dashboard_entities"
                     "(tenant_id,day,kind,value,hits) "
