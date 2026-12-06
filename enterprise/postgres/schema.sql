@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS dashboard_daily (
     source     TEXT NOT NULL,
     host       TEXT NOT NULL,
     hits       BIGINT NOT NULL DEFAULT 0,
+    last_ts    TIMESTAMPTZ,
     PRIMARY KEY (tenant_id, day, event_type, source, host)
 );
 CREATE INDEX IF NOT EXISTS dashboard_daily_day

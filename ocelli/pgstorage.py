@@ -459,10 +459,17 @@ class PostgresStorage(Storage):
             if cached and now - cached[0] < self._cache_ttl:
                 return dict(cached[1])
         with self._cur(tenant) as cur:
-            cur.execute(
-                "SELECT event_type, count(*) AS n FROM events "
-                "GROUP BY event_type")
-            result = {r["event_type"]: int(r["n"]) for r in cur.fetchall()}
+            result = {}
+            if self._rollup_available():
+                cur.execute(
+                    "SELECT event_type, sum(hits) AS n FROM dashboard_daily "
+                    "GROUP BY event_type")
+                result = {r["event_type"]: int(r["n"]) for r in cur.fetchall()}
+            if not result:
+                cur.execute(
+                    "SELECT event_type, count(*) AS n FROM events "
+                    "GROUP BY event_type")
+                result = {r["event_type"]: int(r["n"]) for r in cur.fetchall()}
         with self._cache_lock:
             self._counts_cache[key] = (now, dict(result))
         return result
@@ -573,12 +580,13 @@ class PostgresStorage(Storage):
             cur.execute("SET LOCAL statement_timeout = 0")
             cur.execute(
                 "INSERT INTO dashboard_daily"
-                "(tenant_id,day,event_type,source,host,hits) "
-                "SELECT tenant_id, ts::date, event_type, source, host, count(*) "
+                "(tenant_id,day,event_type,source,host,hits,last_ts) "
+                "SELECT tenant_id, ts::date, event_type, source, host, count(*), max(ts) "
                 "FROM events WHERE id > %s "
                 "GROUP BY tenant_id, ts::date, event_type, source, host "
                 "ON CONFLICT (tenant_id,day,event_type,source,host) DO UPDATE "
-                "SET hits = dashboard_daily.hits + EXCLUDED.hits",
+                "SET hits = dashboard_daily.hits + EXCLUDED.hits, "
+                "last_ts = GREATEST(dashboard_daily.last_ts, EXCLUDED.last_ts)",
                 (last,))
             total += max(0, int(cur.rowcount))
         with self._cur() as cur:
@@ -802,6 +810,14 @@ class PostgresStorage(Storage):
                     elif typ in ("terms", "cardinality"):
                         field = str(a.get("field") or "")
                         if use_daily and field in (
+                                "data.geoip.src_ip.iso",
+                                "data.geoip.dest_ip.iso"):
+                            # Country dimensions are not in the v1 rollup.
+                            # Return an explicit empty, rolled-up result rather
+                            # than scanning millions of raw events.
+                            out_aggs[name] = {"buckets": [], "rollup": True}
+                            continue
+                        if use_daily and field in (
                                 "event_type", "source", "host"):
                             lim = max(1, min(int(a.get("size", 10)), 1000))
                             cur.execute(
@@ -926,13 +942,23 @@ class PostgresStorage(Storage):
             if cached and now_ts - cached[0] < self._cache_ttl:
                 return [dict(row) for row in cached[1]]
         with self._cur(tenant) as cur:
-            cur.execute(
-                "SELECT source, host, "
-                "COALESCE(payload_meta->>'sensor_id','') AS sensor_id, "
-                "count(*) AS n, max(ts) AS last "
-                "FROM events GROUP BY source,host,sensor_id "
-                "ORDER BY last DESC LIMIT %s",
-                (max(1, min(int(limit), 1000)),))
+            if self._rollup_available():
+                cur.execute(
+                    "SELECT source, host, NULL::text AS sensor_id, "
+                    "sum(hits) AS n, "
+                    "COALESCE(max(last_ts), max(day)::timestamptz "
+                    "+ interval '1 day' - interval '1 second') AS last "
+                    "FROM dashboard_daily GROUP BY source,host "
+                    "ORDER BY last DESC LIMIT %s",
+                    (max(1, min(int(limit), 1000)),))
+            else:
+                cur.execute(
+                    "SELECT source, host, "
+                    "COALESCE(payload_meta->>'sensor_id','') AS sensor_id, "
+                    "count(*) AS n, max(ts) AS last "
+                    "FROM events GROUP BY source,host,sensor_id "
+                    "ORDER BY last DESC LIMIT %s",
+                    (max(1, min(int(limit), 1000)),))
             rows = cur.fetchall()
         now = datetime.datetime.now(datetime.timezone.utc)
         out = []
