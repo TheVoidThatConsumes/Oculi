@@ -63,6 +63,11 @@ CREATE INDEX IF NOT EXISTS events_type_ts
     ON events (event_type, ts DESC);
 CREATE INDEX IF NOT EXISTS events_source_host_ts
     ON events (source, host, ts DESC);
+-- Collector + event-type counts and recent-range scans.  The query planner
+-- otherwise narrows by event_type and filters source, or scans the whole
+-- source's history.
+CREATE INDEX IF NOT EXISTS events_source_type_ts
+    ON events (source, event_type, ts DESC);
 CREATE INDEX IF NOT EXISTS events_meta_gin
     ON events USING GIN (payload_meta);
 -- Dashboard cardinality/grouping fields.  JSONB GIN does not help

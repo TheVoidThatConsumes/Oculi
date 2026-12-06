@@ -123,11 +123,14 @@ function buildFlowModel(hits, alertHits) {
   const dstKeys = new Set(dstTop.map((x) => x.key));
   const shownPairs = topPairs.filter((p) => srcKeys.has(p.src) && dstKeys.has(p.dst));
 
+  const displayed = shownPairs.slice(0, 8);
+  const usedSources = new Set(displayed.map((p) => p.src));
+  const usedDests = new Set(displayed.map((p) => p.dst));
   return {
-    sources: srcTop,
-    dests: dstTop,
-    pairs: shownPairs,
-    tablePairs: allPairs.slice(0, 8),
+    sources: srcTop.filter((s) => usedSources.has(s.key)),
+    dests: dstTop.filter((d) => usedDests.has(d.key)),
+    pairs: displayed,
+    tablePairs: displayed,
     allPairs,
     omittedPairs: Math.max(0, allPairs.length - shownPairs.length),
     totalPairs: allPairs.length,
@@ -158,7 +161,7 @@ function destSub(d) {
   return `${internal(d.key) ? 'internal' : 'external'} · ${label}${port ? '/' + port[0] : ''}`;
 }
 
-function flowNode(n, side, attack) {
+function flowNode(n, side) {
   const kind = side === 'src' ? 'source' : 'dest';
   const key = `${side === 'src' ? 's' : 'd'}:${n.key}`;
   const display = {
@@ -167,13 +170,13 @@ function flowNode(n, side, attack) {
       ? `${internal(n.key) ? 'internal' : 'external'} · source`
       : destSub(n),
   };
-  return `<button type="button" class="flow-node ${kind}${attack ? ' attack' : ''}"
+  return `<button type="button" class="flow-node ${kind}"
     data-flow-node data-flow-key="${C.esc(key)}"
     data-net-node="1" data-net-kind="${side === 'src' ? 'endpoint' : 'service'}"
     data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(display.label)}"
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(display.sub)}"
     aria-label="${C.esc(display.label)}, ${C.esc(n.count)} events">
-    <span class="flow-node-art">${iconSvg(attack ? 'attack' : kind)}</span>
+    <span class="flow-node-art">${iconSvg(kind)}</span>
     <span class="flow-node-copy"><b title="${C.esc(display.label)}">${C.esc(clip(display.label, 26))}</b><span>${C.esc(display.sub)}</span></span>
     <span class="flow-node-count">${C.esc(n.count)}</span>
   </button>`;
@@ -234,7 +237,7 @@ export function renderNetwork(state) {
 
   const agg = res.aggregations || {};
   const total = res.total || 0;
-  const hits = res.hits || [];
+  const hits = res.flowHits || res.hits || [];
   const alerts = (state.network && state.network.alerts) || { hits: [], total: 0, aggregations: {} };
   const alertTotal = alerts.total || 0;
   const types = B(agg.types);
@@ -260,10 +263,8 @@ export function renderNetwork(state) {
   const sni = sampleTop((ev) => ev.data && ev.data.tls && ev.data.tls.sni, 10);
   const ports = sampleTop((ev) => ev.data && ev.data.dest_port, 10);
 
-  const attackNodes = new Set();
-  model.pairs.filter((p) => p.attack).forEach((p) => { attackNodes.add(p.src); attackNodes.add(p.dst); });
-  const sourceNodes = model.sources.map((s) => flowNode(s, 'src', attackNodes.has(s.key))).join('');
-  const destNodes = model.dests.map((d) => flowNode(d, 'dst', attackNodes.has(d.key))).join('');
+  const sourceNodes = model.sources.map((s) => flowNode(s, 'src')).join('');
+  const destNodes = model.dests.map((d) => flowNode(d, 'dst')).join('');
   const rows = pairRows({ pairs: model.tablePairs || model.pairs }, sampled || 1);
 
   const alertPair = model.pairs.find((p) => p.attack) || model.allPairs.find((p) => p.attack);
@@ -302,7 +303,7 @@ export function renderNetwork(state) {
     <div class="kpis">
       ${C.stat('Network events', total, { accent: true, href: '#/events', sub: 'flow · DNS · HTTP · TLS · SSH' })}
       ${C.stat('Connected systems', hostCard, { sub: 'hosts in window' })}
-      ${C.stat('Observed sources', srcCard, { sub: `in latest ${sampled} events` })}
+      ${C.stat('Observed sources', srcCard, { sub: 'sampled across protocols' })}
       ${C.stat('Network alerts', alertTotal, { cls: alertTotal ? 'crit' : '', href: '#/alerts', sub: alertSev.length ? 'in selected window' : 'none in window' })}
     </div>
 
@@ -320,7 +321,7 @@ export function renderNetwork(state) {
         <button class="btn topology-expand" type="button" data-expand-topology aria-expanded="false">Expand</button>
       </div>
       <div class="flowmap" data-flowmap style="--flow-rows:${Math.max(1, model.dests.length)}">
-        <div class="flowmap-head"><span>Sources</span><span>${sampled} latest network events</span><span>Destinations</span></div>
+        <div class="flowmap-head"><span>Sources</span><span>${sampled} events · protocol-balanced sample</span><span>Destinations</span></div>
         <div class="flow-body">
           <svg class="flow-edges" aria-hidden="true"></svg>
           <div class="flow-col flow-src">${sourceNodes || '<span class="empty">No source IPs in sample</span>'}</div>

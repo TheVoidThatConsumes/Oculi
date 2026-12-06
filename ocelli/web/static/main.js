@@ -271,11 +271,36 @@ async function loadNetwork() {
     ],
   };
   if (s().q) { q.q = s().q; aq.q = s().q; }
-  const since = sinceISO(s().range); if (since) { q.since = since; aq.since = since; }
+  const since = sinceISO(s().range);
+  if (since) { q.since = since; aq.since = since; }
+
+  // A single "latest 500" sample is usually all DNS from one host, which
+  // makes the map look like a star and hides other protocols. Fetch a
+  // protocol-balanced sample instead; the main hits remain the fallback.
+  const sampleTypes = ['flow', 'dns', 'http', 'tls', 'ssh'];
+  const sampleBase = { size: 100, offset: 0, sort: 'ts', order: 'desc' };
+  if (s().q) sampleBase.q = s().q;
+  if (since) sampleBase.since = since;
+  const sampleQueries = sampleTypes.map((t) =>
+    api.search({ ...sampleBase, event_type: t }).catch(() => null));
+
   try {
-    const data = await api.search(q);
-    let alerts = null;
-    try { alerts = await api.search(aq); } catch (_) { /* topology still renders */ }
+    const [data, alerts, samples] = await Promise.all([
+      api.search(q),
+      api.search(aq).catch(() => null),
+      Promise.all(sampleQueries),
+    ]);
+    const merged = [];
+    const seen = new Set();
+    for (const sample of samples) {
+      for (const ev of ((sample && sample.hits) || [])) {
+        const key = ev._eid != null ? `e:${ev._eid}` : `t:${ev.event_id || ''}|${ev.timestamp || ''}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(ev);
+      }
+    }
+    if (merged.length) data.flowHits = merged;
     store.set({ network: { data, alerts, error: null } });
   } catch (e) {
     store.set({ network: { data: undefined, alerts: undefined, error: e.message } });

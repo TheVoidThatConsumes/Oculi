@@ -43,7 +43,7 @@ for control_file in \
 done
 
 tar -C "$HOME_DIR" \
-    --exclude='*/.local/state/ocelli-free/openbao-raft*' \
+    --exclude='.local/state/ocelli-free/openbao-raft*' \
     --exclude='.config/ocelli/recovery-passphrase' \
     --exclude='*recovery-passphrase' \
     -czf - "${files[@]}" \

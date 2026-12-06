@@ -81,6 +81,20 @@ ocelli partitions ensure --dsn 'postgresql://ocelli_admin:…@db/ocelli' --month
 
 Application inserts fail closed if a partition is missing.
 
+The schema includes `events_source_type_ts` on `(source, event_type, ts DESC)`
+for collector-filtered counts and recent-window searches. On an existing
+multi-million-row partition, build the child index with `CREATE INDEX
+CONCURRENTLY`, then attach it to the parent partitioned index:
+
+```sql
+CREATE INDEX CONCURRENTLY events_2026_12_source_type_ts_idx
+  ON events_2026_12 (source, event_type, ts DESC);
+CREATE INDEX events_source_type_ts ON ONLY events
+  (source, event_type, ts DESC);
+ALTER INDEX events_source_type_ts
+  ATTACH PARTITION events_2026_12_source_type_ts_idx;
+```
+
 ## Bare-metal/HA
 
 `enterprise/ha/` contains the disposable Patroni/etcd failover drill and the
