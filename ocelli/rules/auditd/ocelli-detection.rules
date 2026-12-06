@@ -59,9 +59,10 @@
 -a always,exit -F arch=b64 -F dir=/root/.ssh/ -F perm=ra -k cred_access
 -a always,exit -F arch=b32 -F dir=/root/.ssh/ -F perm=ra -k cred_access
 
-# --- permission changes ----------------------------------------------------
--a always,exit -F arch=b64 -S chmod,fchmod,fchmodat,chown,fchown,fchownat -k perm_mod
--a always,exit -F arch=b32 -S chmod,fchmod,fchmodat,chown,fchown,fchownat -k perm_mod
+# Global chmod/chown syscall watches are deliberately omitted: they generate
+# self-noise from the agent's own 0600 checkpoint files and every package
+# manager chmod.  Use a path-scoped watch for a specific sensitive file when
+# an environment actually needs permission-change telemetry.
 
 # --- optional process execution telemetry ---------------------------------
 # Uncomment only when the host can afford the volume.  The EXECVE Sigma

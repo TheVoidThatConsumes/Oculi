@@ -39,7 +39,6 @@ The watches cover:
 - SSH config and root `authorized_keys`
 - shell profiles and rc/init scripts
 - shadow/gshadow/sudoers and root SSH access
-- permission changes (`perm_mod`)
 
 They do **not** enable `execve`.  The EXECVE Sigma rules therefore stay quiet
 until that watch is added.
