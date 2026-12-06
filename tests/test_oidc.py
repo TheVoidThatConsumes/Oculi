@@ -79,6 +79,7 @@ def test_oidc_start_consume_and_identity():
         "iss": "https://idp.example", "aud": "ocelli",
         "exp": now + 300, "iat": now, "nonce": "nonce-1",
         "preferred_username": "alice", "email": "admin@example.com",
+        "email_verified": True,
         "role": "analyst", "tenant": "tenant-a",
     }
     token = _signed(key, claims)
@@ -424,3 +425,31 @@ def test_client_loopback_classification():
     assert _client_is_loopback("::1")
     assert not _client_is_loopback("10.0.0.5")
     assert not _client_is_loopback("")
+
+
+def test_admin_email_mapping_requires_a_verified_email():
+    client = _client({})
+    base = {"sub": "s1", "preferred_username": "alice",
+            "email": "admin@example.com"}
+    assert client.identity(base)["role"] == "viewer"
+    assert client.identity({**base, "email_verified": False})["role"] == "viewer"
+    assert client.identity({**base, "email_verified": True})["role"] == "admin"
+
+
+def test_multi_audience_token_requires_matching_azp():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nums = key.public_key().public_numbers()
+    jwk = {"kty": "RSA", "kid": "k1",
+           "n": _int_b64(nums.n), "e": _int_b64(nums.e)}
+    now = time.time()
+    base = {"iss": "https://idp.example", "aud": ["ocelli", "other"],
+            "exp": now + 300, "iat": now, "sub": "s1",
+            "nonce": "nonce-1"}
+    client = _client(jwk)
+    with pytest.raises(OIDCError):
+        client.verify_id_token(_signed(key, base), "nonce-1")
+    with pytest.raises(OIDCError):
+        client.verify_id_token(_signed(key, {**base, "azp": "other"}), "nonce-1")
+    claims = client.verify_id_token(
+        _signed(key, {**base, "azp": "ocelli"}), "nonce-1")
+    assert claims["sub"] == "s1"

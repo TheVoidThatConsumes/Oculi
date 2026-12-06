@@ -57,6 +57,7 @@ def _response(key, pem: str, *, audience: str = "urn:ocelli:sp",
       <saml:AttributeStatement>
         <saml:Attribute Name="uid"><saml:AttributeValue>alice</saml:AttributeValue></saml:Attribute>
         <saml:Attribute Name="email"><saml:AttributeValue>admin@example.com</saml:AttributeValue></saml:Attribute>
+        <saml:Attribute Name="email_verified"><saml:AttributeValue>true</saml:AttributeValue></saml:Attribute>
         <saml:Attribute Name="role"><saml:AttributeValue>analyst</saml:AttributeValue></saml:Attribute>
         <saml:Attribute Name="tenant"><saml:AttributeValue>tenant-a</saml:AttributeValue></saml:Attribute>
       </saml:AttributeStatement>

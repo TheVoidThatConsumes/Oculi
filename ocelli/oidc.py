@@ -296,8 +296,14 @@ class OIDCClient:
             raise OIDCError("JWT issuer mismatch")
         aud = claims.get("aud")
         auds = aud if isinstance(aud, list) else [aud]
-        if self.client_id not in [str(x) for x in auds]:
+        aud_values = [str(x) for x in auds]
+        if self.client_id not in aud_values:
             raise OIDCError("JWT audience mismatch")
+        azp = claims.get("azp")
+        if azp is not None and str(azp) != self.client_id:
+            raise OIDCError("JWT authorized-party mismatch")
+        if len(set(aud_values)) > 1 and not azp:
+            raise OIDCError("JWT has multiple audiences without azp")
         try:
             if require_exp and claims.get("exp") is None:
                 raise OIDCError("JWT is missing exp")
@@ -352,7 +358,7 @@ class OIDCClient:
             raw_role = raw_role[0] if raw_role else None
         role = self.role_map.get(str(raw_role), self.default_role)
         if (email.lower() in self.admin_emails
-                and claims.get("email_verified", True) is not False):
+                and claims.get("email_verified") is True):
             role = "admin"
         if role not in ROLES:
             role = "viewer"

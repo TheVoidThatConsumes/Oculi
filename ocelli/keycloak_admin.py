@@ -224,7 +224,7 @@ class KeycloakAdmin:
             "username": username,
             "enabled": bool(enabled),
             "email": str(email or "").strip() or None,
-            "emailVerified": bool(email),
+            "emailVerified": False,
         }
         self._request("POST", "/users", payload)
         user = self.find_user(username)
