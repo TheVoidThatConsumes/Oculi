@@ -15,7 +15,6 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 CREATE TABLE IF NOT EXISTS tenants (
     id         TEXT PRIMARY KEY,
@@ -71,10 +70,6 @@ CREATE INDEX IF NOT EXISTS events_source_type_ts
     ON events (source, event_type, ts DESC);
 CREATE INDEX IF NOT EXISTS events_meta_gin
     ON events USING GIN (payload_meta);
--- Free-text search uses payload_meta::text ILIKE. The JSONB GIN index does
--- not serve that expression, so keep a trigram index for interactive search.
-CREATE INDEX IF NOT EXISTS events_meta_trgm
-    ON events USING GIN ((payload_meta::text) gin_trgm_ops);
 -- Dashboard cardinality/grouping fields.  JSONB GIN does not help
 -- COUNT(DISTINCT payload_meta->>'src_ip') or GROUP BY sensor_id.
 CREATE INDEX IF NOT EXISTS events_meta_src_ip

@@ -105,24 +105,6 @@ On the live 3.2M-event partition, the collector/event-type count fell from
 index and a non-parallel `VACUUM (ANALYZE)`.  The `dashboard_daily` rollup
 remains the fast path for all-time and multi-day dashboard totals.
 
-Free-text search uses `payload_meta::text ILIKE`; the JSONB GIN index does not
-serve that expression. New schemas create `events_meta_trgm` with `pg_trgm`.
-On an existing large partition, build the child index concurrently and attach
-it to the parent index rather than locking the table:
-
-```sql
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE INDEX CONCURRENTLY events_2026_12_meta_trgm
-  ON events_2026_12 USING GIN ((payload_meta::text) gin_trgm_ops);
-CREATE INDEX events_meta_trgm ON ONLY events
-  USING GIN ((payload_meta::text) gin_trgm_ops);
-ALTER INDEX events_meta_trgm
-  ATTACH PARTITION events_2026_12_meta_trgm;
-```
-
-The API caps search totals at 10,001 so a broad query does not pay for an
-exact count over millions of rows.
-
 ## Bare-metal/HA
 
 `enterprise/ha/` contains the disposable Patroni/etcd failover drill and the
