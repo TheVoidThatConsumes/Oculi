@@ -648,6 +648,10 @@ def capabilities(handler) -> dict[str, Any]:
         local_auth = False
     tpm = Path("/dev/tpmrm0").exists()
     offsite = _offsite_configured(_read_protection()["target"])
+    schedule_available = bool(
+        BACKUP_SCRIPT.is_file() and shutil.which("systemctl"))
+    restore_available = bool(
+        LIVE_RESTORE_HELPER.is_file() and shutil.which("systemd-run"))
     return {
         "api_version": "v1",
         "storage": {"backend": storage, "available": bool(storage)},
@@ -655,8 +659,9 @@ def capabilities(handler) -> dict[str, Any]:
             "local": REPO.exists(),
             "offsite": offsite,
             "targets": ["local", "usb", "smb", "s3"],
-            "schedule": True,
-            "restore": True,
+            "schedule": schedule_available,
+            "restore": restore_available,
+            "verify": bool(RESTIC.is_file()),
         },
         "seal": {"tpm2": tpm, "shamir": True, "hardware_backed": tpm},
         "identity": {

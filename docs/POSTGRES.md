@@ -86,6 +86,13 @@ ocelli partitions ensure --dsn 'postgresql://ocelli_admin:…@db/ocelli' --month
 
 Application inserts fail closed if a partition is missing.
 
+Free-text search uses `ocelli_search(pattern, limit)`, a `SECURITY DEFINER`
+function owned by `ocelli_admin`. PostgreSQL refuses GIN/trigram index scans
+under RLS because the operators are not leakproof; the function runs without
+RLS, derives the tenant from `current_setting('ocelli.tenant_id', true)`, and
+returns at most 10,001 candidates. It takes no tenant argument and is granted
+only to `ocelli_app`.
+
 The schema includes `events_source_type_ts` on `(source, event_type, ts DESC)`
 for collector-filtered counts and recent-window searches. On an existing
 multi-million-row partition, build the child index with `CREATE INDEX

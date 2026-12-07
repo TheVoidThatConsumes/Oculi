@@ -228,3 +228,15 @@ def test_live_restore_start_requires_phrase_and_helper(tmp_path, monkeypatch):
     monkeypatch.setattr(control, "LIVE_RESTORE_HELPER", tmp_path / "missing")
     with pytest.raises(RuntimeError):
         control.start_live_restore("admin", "abc123", "LIVE-RESTORE")
+
+
+def test_capabilities_do_not_overreport_missing_backup_helpers(tmp_path, monkeypatch):
+    monkeypatch.setattr(control, "BACKUP_SCRIPT", tmp_path / "missing-backup")
+    monkeypatch.setattr(control, "LIVE_RESTORE_HELPER", tmp_path / "missing-restore")
+    handler = SimpleNamespace(
+        storage=object(), auth=_Auth(), oidc=None, saml=None,
+        tls=True, geoip_db=None,
+    )
+    caps = control.capabilities(handler)
+    assert caps["backup"]["schedule"] is False
+    assert caps["backup"]["restore"] is False

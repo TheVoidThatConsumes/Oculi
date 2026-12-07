@@ -348,4 +348,25 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ocelli_ad
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ocelli_admin;
 GRANT SELECT, INSERT, UPDATE, DELETE ON tenant_keys TO ocelli_admin;
 
+-- RLS makes PostgreSQL refuse GIN/trigram index scans for free-text search.
+-- This narrowly scoped definer function runs without RLS, derives the tenant
+-- from the session setting, and returns at most 10,001 candidates. It takes no
+-- tenant argument and is executable only by the application role.
+CREATE OR REPLACE FUNCTION ocelli_search(p_pattern text, p_limit integer)
+RETURNS SETOF events
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+SET row_security = off
+AS $$
+  SELECT *
+  FROM events
+  WHERE tenant_id = current_setting('ocelli.tenant_id', true)
+    AND payload_meta::text ILIKE p_pattern
+  LIMIT LEAST(GREATEST(COALESCE(p_limit, 1000), 1), 10001)
+$$;
+ALTER FUNCTION ocelli_search(text, integer) OWNER TO ocelli_admin;
+REVOKE ALL ON FUNCTION ocelli_search(text, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ocelli_search(text, integer) TO ocelli_app;
+
 COMMIT;

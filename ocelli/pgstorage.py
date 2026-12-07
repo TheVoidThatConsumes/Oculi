@@ -675,9 +675,14 @@ class PostgresStorage(Storage):
             clauses.append("ts>=%s"); params.append(_dt(since))
         if until:
             clauses.append("ts<=%s"); params.append(_dt(until))
+        # Free-text uses the security-definer function because RLS makes
+        # PostgreSQL refuse GIN/trigram index scans. The function enforces the
+        # tenant from current_setting and returns at most 10,001 candidates.
+        prefix = ""
+        base_params: list = []
         if q:
-            clauses.append("payload_meta::text ILIKE %s")
-            params.append("%" + str(q).lower() + "%")
+            prefix = ("WITH events AS (SELECT * FROM ocelli_search(%s, 10001)) ")
+            base_params = ["%" + str(q).lower() + "%"]
         for f in (filters or []):
             if not isinstance(f, dict):
                 continue
@@ -723,6 +728,8 @@ class PostgresStorage(Storage):
                 clauses.append(f"CAST({expr} AS DOUBLE PRECISION) {sqlop} %s")
                 params.append(num)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        def run(cur, sql, values):
+            cur.execute(prefix + sql, [*base_params, *values])
         order_sql = "ASC" if str(order).lower() == "asc" else "DESC"
         sort_col = sort if sort in ("ts", "event_type", "source", "host") else "ts"
         # The daily rollup is exact at day granularity.  Use it for wide
@@ -754,7 +761,7 @@ class PostgresStorage(Storage):
         with self._cur(tenant) as cur:
             total = None
             if use_daily:
-                cur.execute(
+                run(cur, 
                     "SELECT COALESCE(sum(hits),0) AS n FROM dashboard_daily"
                     + daily_where, daily_params)
                 total = int(cur.fetchone()["n"])
@@ -763,12 +770,12 @@ class PostgresStorage(Storage):
             if total is None:
                 # Exact counts over millions of rows cost as much as the
                 # search itself. Stop at 10,001 so the UI can show "10,000+".
-                cur.execute(
+                run(cur, 
                     "SELECT count(*) AS n FROM ("
                     f"SELECT 1 FROM events{where} LIMIT 10001"
                     ") AS capped", params)
                 total = int(cur.fetchone()["n"])
-            cur.execute(
+            run(cur, 
                 f"SELECT id, tenant_id, payload_enc FROM events{where} "
                 f"ORDER BY {sort_col} {order_sql} LIMIT %s OFFSET %s",
                 [*params, size, offset])
@@ -787,7 +794,7 @@ class PostgresStorage(Storage):
                         if use_daily:
                             split = a.get("split")
                             if split:
-                                cur.execute(
+                                run(cur, 
                                     "SELECT (extract(epoch FROM day))::bigint AS b, "
                                     "event_type AS k, sum(hits) AS n "
                                     "FROM dashboard_daily" + daily_where +
@@ -808,7 +815,7 @@ class PostgresStorage(Storage):
                                      "count": e["count"], "series": e["series"]}
                                     for b, e in sorted(mapped.items())]
                             else:
-                                cur.execute(
+                                run(cur, 
                                     "SELECT (extract(epoch FROM day))::bigint AS b, "
                                     "sum(hits) AS n FROM dashboard_daily" +
                                     daily_where + " GROUP BY day ORDER BY b",
@@ -827,7 +834,7 @@ class PostgresStorage(Storage):
                         split = a.get("split")
                         if split:
                             expr = self._field_sql(split)
-                            cur.execute(
+                            run(cur, 
                                 f"SELECT (floor(extract(epoch FROM ts)/%s)*%s)"
                                 f"::bigint AS b, {expr} AS k, count(*) AS n "
                                 f"FROM events{where} GROUP BY b,k ORDER BY b",
@@ -847,7 +854,7 @@ class PostgresStorage(Storage):
                                  "count": e["count"], "series": e["series"]}
                                 for b, e in sorted(mapped.items())]}
                         else:
-                            cur.execute(
+                            run(cur, 
                                 f"SELECT (floor(extract(epoch FROM ts)/%s)*%s)"
                                 f"::bigint AS b, count(*) AS n FROM events{where} "
                                 "GROUP BY b ORDER BY b", [iv, iv, *params])
@@ -865,7 +872,7 @@ class PostgresStorage(Storage):
                                "ORDER BY ts DESC LIMIT %s")
                         if typ == "sample_terms":
                             lim = max(1, min(int(a.get("size", 10)), 1000))
-                            cur.execute(
+                            run(cur, 
                                 f"SELECT k, count(*) AS n FROM ({sub}) s "
                                 "WHERE k IS NOT NULL GROUP BY k "
                                 "ORDER BY n DESC LIMIT %s",
@@ -874,7 +881,7 @@ class PostgresStorage(Storage):
                                 {"key": r["k"], "count": int(r["n"])}
                                 for r in cur.fetchall()]}
                         else:
-                            cur.execute(
+                            run(cur, 
                                 f"SELECT count(DISTINCT k) AS n FROM ({sub}) s "
                                 "WHERE k IS NOT NULL", [*params, sample])
                             out_aggs[name] = {
@@ -893,7 +900,7 @@ class PostgresStorage(Storage):
                         if use_daily and field in (
                                 "event_type", "source", "host"):
                             if typ == "cardinality":
-                                cur.execute(
+                                run(cur, 
                                     f"SELECT count(DISTINCT {field}) AS n "
                                     "FROM dashboard_daily" + daily_where,
                                     daily_params)
@@ -902,7 +909,7 @@ class PostgresStorage(Storage):
                                     "rollup": True}
                                 continue
                             lim = max(1, min(int(a.get("size", 10)), 1000))
-                            cur.execute(
+                            run(cur, 
                                 f"SELECT {field} AS k, sum(hits) AS n "
                                 "FROM dashboard_daily" + daily_where +
                                 f" GROUP BY {field} HAVING {field} IS NOT NULL "
@@ -936,7 +943,7 @@ class PostgresStorage(Storage):
                                 where_day = (" AND " + " AND ".join(day_sql)) \
                                     if day_sql else ""
                                 if typ == "cardinality":
-                                    cur.execute(
+                                    run(cur, 
                                         "SELECT count(DISTINCT value) AS n "
                                         "FROM dashboard_entities WHERE kind=%s"
                                         + where_day, [kind, *day_params])
@@ -947,7 +954,7 @@ class PostgresStorage(Storage):
                                         continue
                                 else:
                                     lim = max(1, min(int(a.get("size", 10)), 1000))
-                                    cur.execute(
+                                    run(cur, 
                                         "SELECT value AS k, sum(hits) AS n "
                                         "FROM dashboard_entities WHERE kind=%s"
                                         + where_day +
@@ -964,7 +971,7 @@ class PostgresStorage(Storage):
                         lim = max(1, min(int(a.get("size", 10)), 1000))
                         if typ == "terms":
                             extra_where = (where + " AND " if where else " WHERE ")
-                            cur.execute(
+                            run(cur, 
                                 f"SELECT {expr} AS k, count(*) AS n FROM events"
                                 f"{extra_where}{expr} IS NOT NULL "
                                 "GROUP BY k ORDER BY n DESC LIMIT %s",
@@ -973,7 +980,7 @@ class PostgresStorage(Storage):
                                 {"key": r["k"], "count": int(r["n"])}
                                 for r in cur.fetchall()]}
                         else:
-                            cur.execute(
+                            run(cur, 
                                 f"SELECT count(DISTINCT {expr}) AS n FROM events{where}",
                                 params)
                             out_aggs[name] = {"value": int(cur.fetchone()["n"])}
@@ -981,7 +988,7 @@ class PostgresStorage(Storage):
                     out_aggs[name] = {"error": str(exc)}
             eids = [h["_eid"] for h in hits if h.get("event_type") == "alert"]
             if eids:
-                cur.execute(
+                run(cur, 
                     "SELECT eid, status, assignee, note FROM alert_state "
                     "WHERE eid = ANY(%s)", (eids,))
                 states = {int(r["eid"]): r for r in cur.fetchall()}
