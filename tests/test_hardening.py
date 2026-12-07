@@ -114,6 +114,77 @@ def test_wyrm_contract_accepts_legacy_and_new_ids_source():
         validate_event_contract({**base, "source": source})
 
 
+def test_wyrm_nids_nsm_contract_accepts_all_event_types():
+    for source in ("wyrm-nids", "wyrm-nsm"):
+        for event_type in ("alert", "flow", "dns", "tls", "http"):
+            data = {
+                "nids": {
+                    "engine": "suricata" if source == "wyrm-nids" else "zeek",
+                    "eve_event_type": event_type,
+                },
+            }
+            if event_type == "alert":
+                data["alert"] = {
+                    "signature": "NIDS TEST",
+                    "category": "network-threat",
+                    "severity": 2,
+                }
+            else:
+                data["flow"] = {"src_ip": "192.0.2.1"}
+            validate_event_contract({
+                "event_type": event_type,
+                "timestamp": "2026-12-01T00:00:00Z",
+                "source": source,
+                "host": "sensor",
+                "id": f"{source}-{event_type}",
+                "data": data,
+            })
+
+
+def test_wyrm_nids_contract_rejects_mismatched_or_missing_shape():
+    base = {
+        "event_type": "flow",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "source": "wyrm-nids",
+        "host": "sensor",
+        "id": "nids-1",
+        "data": {
+            "nids": {"engine": "suricata", "eve_event_type": "flow"},
+            "flow": {"src_ip": "192.0.2.1"},
+        },
+    }
+    validate_event_contract(base)
+    bad = {**base, "event_type": "unknown"}
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+    bad = json.loads(json.dumps(base))
+    bad["data"]["nids"]["eve_event_type"] = "dns"
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+    bad = json.loads(json.dumps(base))
+    bad["data"].pop("nids")
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+    bad = json.loads(json.dumps(base))
+    bad["data"].pop("flow")
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+    alert = {
+        **base,
+        "event_type": "alert",
+        "data": {
+            "nids": {"engine": "suricata", "eve_event_type": "alert"},
+            "alert": {"signature": "x", "category": "network-threat",
+                      "severity": 2},
+        },
+    }
+    validate_event_contract(alert)
+    bad = json.loads(json.dumps(alert))
+    bad["data"]["alert"]["severity"] = 9
+    with pytest.raises(ValidationError):
+        validate_event_contract(bad)
+
+
 def test_wyrm_contract_requires_id_and_shape():
     base = {
         "event_type": "alert",

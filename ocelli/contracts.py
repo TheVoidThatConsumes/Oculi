@@ -18,10 +18,12 @@ from .schema import ValidationError, validate_event
 # Legacy ``wyrm`` is the pre-1.0 IDS source name.  It is accepted alongside
 # ``wyrm-ids`` during the migration window.
 WYRM_IDS_SOURCES = {"wyrm", "wyrm-ids"}
-WYRM_SOURCES = WYRM_IDS_SOURCES | {
+WYRM_NIDS_SOURCES = {"wyrm-nids", "wyrm-nsm"}
+WYRM_SOURCES = WYRM_IDS_SOURCES | WYRM_NIDS_SOURCES | {
     "wyrm-vpn", "wyrm-honeypot", "wyrm-health", "wyrm-rf",
     "wyrm-devices",
 }
+NIDS_EVENT_TYPES = {"alert", "flow", "dns", "tls", "http"}
 
 
 def _require_dict(value: Any, label: str) -> dict:
@@ -103,6 +105,28 @@ def validate_event_contract(event: dict[str, Any]) -> None:
         wifi = data.get("wifi")
         if wifi is not None:
             _require_dict(wifi, "data.wifi")
+    elif source in WYRM_NIDS_SOURCES:
+        event_type = event.get("event_type")
+        if event_type not in NIDS_EVENT_TYPES:
+            raise ValidationError(
+                "wyrm NIDS/NSM events must have event_type in "
+                "alert, flow, dns, tls, or http")
+        nids = _require_dict(data.get("nids"), "data.nids")
+        _require_string(nids.get("engine"), "data.nids.engine")
+        _require_string(nids.get("eve_event_type"),
+                        "data.nids.eve_event_type")
+        if nids.get("eve_event_type") != event_type:
+            raise ValidationError(
+                "data.nids.eve_event_type must match event_type")
+        if event_type == "alert":
+            alert = _require_dict(data.get("alert"), "data.alert")
+            _require_string(alert.get("signature"),
+                            "data.alert.signature")
+            _require_string(alert.get("category"),
+                            "data.alert.category")
+            _require_int(alert.get("severity"), "data.alert.severity", 1, 5)
+        else:
+            _require_dict(data.get("flow"), "data.flow")
     elif source == "wyrm-vpn":
         if event.get("event_type") != "alert":
             raise ValidationError("wyrm VPN events must have event_type='alert'")
