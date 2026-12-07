@@ -70,6 +70,8 @@ CREATE INDEX IF NOT EXISTS events_ts_cover
     ON events (tenant_id, ts DESC, event_type, source, host);
 CREATE INDEX IF NOT EXISTS events_source_host_ts
     ON events (source, host, ts DESC);
+CREATE INDEX IF NOT EXISTS events_tenant_source_host_ts
+    ON events (tenant_id, source, host, ts DESC);
 -- Collector + event-type counts and recent-range scans.  The query planner
 -- otherwise narrows by event_type and filters source, or scans the whole
 -- source's history.

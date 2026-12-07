@@ -2140,15 +2140,20 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         ingest = self.storage.ingest_stats()
         ingest["recent_rejects"] = self.storage.recent_rejects(
             100, tenant=self._tenant_filter())
+        try:
+            sources = self.storage.source_health(
+                stale_after=self.health_stale_after,
+                tenant=self._tenant_filter())
+        except Exception:
+            # A slow source-health query must not fail the entire status
+            # response used by the shell and the alerts/case headers.
+            sources = []
         return {
             "version": __version__,
             "status": "ok",
             "uptime_seconds": int(time.time() - self.started_at) if self.started_at else 0,
             "counts": self.storage.counts(tenant=self._tenant_filter()),
-            "sources": self.storage.source_health(
-                stale_after=self.health_stale_after,
-                tenant=self._tenant_filter(),
-            ),
+            "sources": sources,
             "ingest": ingest,
             "risk": self.risk_engine.snapshot(8) if self.risk_engine else
                     {"entities": [], "total_alerts": 0, "scope": "process"},

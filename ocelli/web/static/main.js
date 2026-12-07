@@ -85,19 +85,19 @@ function query() {
   const filtered = !!(s().eventType || s().q);
   q.aggs = [
     { name: 'over_time', type: 'date_histogram', interval: q.interval, split: 'event_type' },
-    { name: 'collectors', type: 'terms', field: 'source', size: 12 },
-    { name: 'collectors_card', type: 'sample_cardinality', field: 'source', sample: 30000 },
-    { name: 'hosts_card', type: 'sample_cardinality', field: 'host', sample: 30000 },
+    { name: 'collectors', type: 'sample_terms', field: 'source', size: 12, sample: 10000 },
+    { name: 'collectors_card', type: 'sample_cardinality', field: 'source', sample: 10000 },
+    { name: 'hosts_card', type: 'sample_cardinality', field: 'host', sample: 10000 },
   ];
   // Event-type totals come from the histogram buckets, so the dashboard does
   // not scan the same window twice. Source IPs use a bounded recent sample:
   // exact grouping over millions of rows is what made the 24h view stall.
   if (!filtered) {
     q.aggs.push(
-      { name: 'sources', type: 'sample_terms', field: (s().groupField || 'data.src_ip'), size: 12, sample: 30000 },
-      { name: 'src_card', type: 'sample_cardinality', field: 'data.src_ip', sample: 30000 },
-      { name: 'countries', type: 'terms', field: (s().geoField || 'data.geoip.src_ip.iso'), size: 60 },
-      { name: 'countries_dst', type: 'terms', field: 'data.geoip.dest_ip.iso', size: 60 },
+      { name: 'sources', type: 'sample_terms', field: (s().groupField || 'data.src_ip'), size: 12, sample: 10000 },
+      { name: 'src_card', type: 'sample_cardinality', field: 'data.src_ip', sample: 10000 },
+      { name: 'countries', type: 'sample_terms', field: (s().geoField || 'data.geoip.src_ip.iso'), size: 60, sample: 10000 },
+      { name: 'countries_dst', type: 'sample_terms', field: 'data.geoip.dest_ip.iso', size: 60, sample: 10000 },
     );
   }
   return q;

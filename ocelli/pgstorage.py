@@ -1111,9 +1111,11 @@ class PostgresStorage(Storage):
                                 "WHERE k IS NOT NULL GROUP BY k "
                                 "ORDER BY n DESC LIMIT %s",
                                 [*params, sample, lim])
-                            out_aggs[name] = {"buckets": [
-                                {"key": r["k"], "count": int(r["n"])}
-                                for r in cur.fetchall()]}
+                            out_aggs[name] = {
+                                "buckets": [
+                                    {"key": r["k"], "count": int(r["n"])}
+                                    for r in cur.fetchall()],
+                                "sampled": sample}
                         else:
                             run(cur,
                                 f"SELECT count(DISTINCT k) AS n FROM ({sub}) s "

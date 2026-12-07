@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import shutil
+import socket
 import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -24,7 +25,9 @@ def pg():
     if subprocess.run(["docker", "info"], capture_output=True).returncode:
         pytest.skip("docker daemon unavailable")
     name = "ocelli-pgstorage-" + uuid.uuid4().hex[:8]
-    port = 15441
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
     subprocess.run(
         ["docker", "run", "-d", "--name", name,
          "-e", "POSTGRES_PASSWORD=ocelli-test",
