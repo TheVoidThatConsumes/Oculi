@@ -104,8 +104,11 @@ const wyrmHtml = renderWyrmwood({
     status: { sources: [] }, health: null, devices: null,
   },
 });
-assert.ok(wyrmHtml.includes('Sensors &amp; edge telemetry'));
-assert.ok(wyrmHtml.includes('Recent edge alerts'));
+assert.ok(wyrmHtml.includes('Edge operations'));
+assert.ok(wyrmHtml.includes('Attention queue'));
+assert.ok(wyrmHtml.includes('Diagnostics'));
+assert.ok(wyrmHtml.includes('No Wyrmwood heartbeat received'));
+assert.ok(!wyrmHtml.includes('wyrm-verdict ok'), 'missing heartbeat rendered healthy');
 
 // Keep the known local prototype-map sinks visible to reviewers. They are
 // local key-confusion cases, not global prototype pollution.

@@ -201,8 +201,22 @@ async function loadWyrmwood(force = false) {
                { field: 'data.device.stable', op: 'eq', value: true }],
     aggs: [{ name: 'unique', type: 'cardinality', field: 'data.device.mac' }],
   };
+  const networkQ = s().view === 'wyrmwood' ? {
+    size: 1, offset: 0, sort: 'ts', order: 'desc',
+    event_types: ['flow', 'dns', 'tls', 'http'],
+    filters: [{ field: 'source', op: 'in',
+                value: ['wyrm-nids', 'wyrm-nsm'] }],
+    interval: intervalFor(s().range),
+    aggs: [
+      { name: 'by_source', type: 'terms', field: 'source', size: 4 },
+      { name: 'by_type', type: 'terms', field: 'event_type', size: 8 },
+      { name: 'app_proto', type: 'terms', field: 'data.nids.app_proto', size: 12 },
+      { name: 'over_time', type: 'date_histogram', interval: intervalFor(s().range), split: 'event_type' },
+    ],
+  } : null;
   const since = sinceISO(s().range); if (since) {
     q.since = since; healthQ.since = since; devicesQ.since = since;
+    if (networkQ) networkQ.since = since;
   }
   wyrmPromise = (async () => {
     try {
@@ -210,8 +224,16 @@ async function loadWyrmwood(force = false) {
         api.search(q), api.status(), api.search(healthQ)]);
       wyrmCache = {
         alerts, status, health: (health.hits || [])[0] || null,
+        network: wyrmCache ? wyrmCache.network : null,
         devices: wyrmCache ? wyrmCache.devices : null,
       };
+      if (networkQ) {
+        api.search(networkQ).then((network) => {
+          if (!wyrmCache) return;
+          wyrmCache.network = network;
+          if (s().wyrm) store.set({ wyrm: { ...s().wyrm, network } });
+        }).catch(() => {});
+      }
       wyrmAt = Date.now();
       const sources = ((status || {}).sources || []).filter(
         (src) => String(src.source || '').startsWith('wyrm'));
@@ -229,6 +251,7 @@ async function loadWyrmwood(force = false) {
     } catch (e) {
       wyrmCache = {
         alerts: null, status: null, health: null, devices: null,
+        network: null,
         error: api.errorText(e, 'Wyrmwood telemetry is unavailable.'),
       };
       wyrmAt = Date.now();
