@@ -28,4 +28,14 @@ for path in \
     "$HOME_DIR/.local/state/ocelli/alerts.jsonl"; do
     cmd+=(--include "$path")
 done
-exec "${cmd[@]}"
+"${cmd[@]}"
+
+# A cancelled restic restore can leave a file with the right size but wrong
+# contents. Verify the backup manifest before the control plane treats the
+# restored staging directory as usable.
+STAGING="$TARGET$HOME_DIR/.local/state/ocelli-backup/staging"
+if [ ! -f "$STAGING/SHA256SUMS" ]; then
+    echo "restore checksum manifest missing: $STAGING/SHA256SUMS" >&2
+    exit 1
+fi
+(cd "$STAGING" && sha256sum -c SHA256SUMS)

@@ -580,7 +580,11 @@ export async function login(username, password, otp) {
     });
     const data = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, error: data.error || '', ...data };
-  } catch (_) { return { ok: false, status: 0, error: 'network' }; }
+  } catch (e) {
+    const timedOut = e && (e.name === 'AbortError'
+      || /took too long|timed out/i.test(e.message || ''));
+    return { ok: false, status: 0, error: timedOut ? 'timeout' : 'network' };
+  }
 }
 
 export async function changePassword(currentPassword, newPassword, confirmPassword, otp) {

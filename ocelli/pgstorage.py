@@ -13,6 +13,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -31,6 +32,59 @@ from .envelope import EnvelopeCipher, EnvelopeError
 
 def _dump(value, **kwargs):
     return json.dumps(sanitize.sanitize_json(value), **kwargs)
+
+
+def pg_restore_version(binary: str) -> int | None:
+    try:
+        result = subprocess.run(
+            [binary, "--version"], capture_output=True, text=True, timeout=5)
+        match = re.search(r"(\d+)\.", result.stdout)
+        return int(match.group(1)) if match else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def find_pg_restore(server_major: int | None = None) -> str:
+    """Return a pg_restore binary compatible with the server major version.
+
+    A newer client can emit settings the older server rejects, so matching the
+    major version is safer than always using whatever is first in PATH.
+    """
+    configured = str(os.environ.get("OCELLI_PG_RESTORE") or "").strip()
+    if configured:
+        configured = shutil.which(configured) or configured
+    candidates = [configured] if configured else []
+    candidates.append(shutil.which("pg_restore") or "")
+    if server_major:
+        candidates.extend([
+            shutil.which(f"pg_restore-{server_major}") or "",
+            f"/usr/lib/postgresql/{server_major}/bin/pg_restore",
+            f"/usr/pgsql-{server_major}/bin/pg_restore",
+        ])
+    seen = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if not os.path.isfile(candidate) or not os.access(candidate, os.X_OK):
+            continue
+        if server_major is None:
+            return candidate
+        if pg_restore_version(candidate) == int(server_major):
+            return candidate
+    if server_major:
+        raise RuntimeError(
+            f"no pg_restore for PostgreSQL {server_major} found. "
+            "Install the matching client or set OCELLI_PG_RESTORE to a "
+            "matching binary.")
+    return configured or "pg_restore"
+
+
+def postgres_server_major(dsn: str) -> int:
+    import psycopg
+    with psycopg.connect(dsn, connect_timeout=10) as conn:
+        row = conn.execute("SHOW server_version_num").fetchone()
+    return int(row[0]) // 10000
 
 
 def pg_connection_env(dsn: str) -> tuple[dict[str, str], str]:
@@ -539,8 +593,9 @@ class PostgresStorage(Storage):
         target.touch(mode=0o600, exist_ok=True)
         target.chmod(0o600)
         env, database = pg_connection_env(self.backup_dsn)
+        dump_bin = str(os.environ.get("OCELLI_PG_DUMP") or "pg_dump")
         result = subprocess.run(
-            ["pg_dump", "--format=custom", "--no-owner", "--no-acl",
+            [dump_bin, "--format=custom", "--no-owner", "--no-acl",
              "--file", str(target), database],
             capture_output=True, env=env)
         if result.returncode != 0:
@@ -558,7 +613,7 @@ class PostgresStorage(Storage):
         p = Path(path)
         if not p.is_file() or p.stat().st_size == 0:
             raise ValueError(f"backup not found or empty: {p}")
-        result = subprocess.run(["pg_restore", "--list", str(p)],
+        result = subprocess.run([find_pg_restore(), "--list", str(p)],
                                 capture_output=True)
         if result.returncode != 0:
             raise ValueError("backup is not a valid PostgreSQL archive")

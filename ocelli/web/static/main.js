@@ -1606,6 +1606,19 @@ function openCase(g) {
 }
 
 function onClick(e) {
+  const reveal = e.target.closest('[data-reveal-password]');
+  if (reveal) {
+    const input = reveal.parentElement && reveal.parentElement.querySelector('input');
+    if (input) {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      reveal.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      reveal.setAttribute('title', show ? 'Hide password' : 'Show password');
+      reveal.setAttribute('aria-pressed', show ? 'true' : 'false');
+      input.focus();
+    }
+    return;
+  }
   if (e.target.closest('#navToggle')) {
     setNavOpen(document.body.dataset.navOpen !== 'true');
     return;
@@ -2076,7 +2089,12 @@ async function boot() {
       tick();
       return;
     }
-    if (res.status === 0) { if (err) err.textContent = 'Ocelli server is unreachable. Check that the service is running.'; return; }
+    if (res.status === 0) {
+      if (err) err.textContent = res.error === 'timeout'
+        ? 'The sign-in request timed out. Try again.'
+        : 'Ocelli server is unreachable. Check that the service is running.';
+      return;
+    }
     if (res.status === 403) { if (err) err.textContent = 'Sign-in is handled by your identity provider.'; return; }
     if (res.status >= 500) {
       if (err) err.textContent = 'The identity service is temporarily unavailable. Try again.';

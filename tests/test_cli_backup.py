@@ -52,6 +52,20 @@ def test_restore_keeps_a_safety_copy_of_a_corrupt_database(tmp_path: Path):
     assert Storage(target).counts() == {"flow": 1}
 
 
+def test_restore_binary_must_match_server_major(tmp_path: Path, monkeypatch):
+    import pytest
+    from ocelli.pgstorage import find_pg_restore
+
+    fake = tmp_path / "pg_restore-16"
+    fake.write_text("#!/bin/sh\necho 'pg_restore (PostgreSQL) 16.15'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("OCELLI_PG_RESTORE", raising=False)
+    assert find_pg_restore(16).endswith("pg_restore-16")
+    with pytest.raises(RuntimeError, match="PostgreSQL 15"):
+        find_pg_restore(15)
+
+
 def test_postgres_connection_env_keeps_password_out_of_argv():
     from ocelli.pgstorage import pg_connection_env
     env, database = pg_connection_env(

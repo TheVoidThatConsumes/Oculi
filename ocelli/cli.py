@@ -1175,7 +1175,8 @@ def _cmd_restore(args) -> int:
     import subprocess
     from pathlib import Path
     from . import config as config_mod
-    from .pgstorage import pg_connection_env
+    from .pgstorage import (find_pg_restore, pg_connection_env,
+                            postgres_server_major)
     from .storage import Storage
 
     try:
@@ -1200,13 +1201,19 @@ def _cmd_restore(args) -> int:
                   file=sys.stderr)
             return 2
         try:
+            major = postgres_server_major(dsn)
+            restore_bin = find_pg_restore(major)
+        except Exception as exc:
+            print(f"restore: {exc}", file=sys.stderr)
+            return 1
+        try:
             # Validate the archive before --clean drops any live objects.
-            subprocess.run(["pg_restore", "--list", str(archive)],
+            subprocess.run([restore_bin, "--list", str(archive)],
                            check=True, stdout=subprocess.DEVNULL,
                            stderr=subprocess.PIPE)
             env, database = pg_connection_env(dsn)
             subprocess.run(
-                ["pg_restore", "--clean", "--if-exists", "--no-owner",
+                [restore_bin, "--clean", "--if-exists", "--no-owner",
                  "--no-acl", "-d", database, str(archive)],
                 check=True, env=env)
         except (OSError, subprocess.CalledProcessError) as exc:

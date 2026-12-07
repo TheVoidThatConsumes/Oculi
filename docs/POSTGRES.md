@@ -121,6 +121,21 @@ predicate; a time-only index would still scan every tenant's events. After a
 bulk load, run `VACUUM (ANALYZE, PARALLEL 0) events_YYYY_MM` so index-only
 scans can use the visibility map.
 
+## Restore client version
+
+`pg_restore` must match the PostgreSQL server major version. A newer client
+can send settings the older server rejects, including
+`transaction_timeout` from PostgreSQL 18 clients against a PostgreSQL 16
+server. `ocelli restore` detects the server major version and uses a matching
+binary when one is installed. Set `OCELLI_PG_RESTORE` to an explicit path if
+the matching client is outside `PATH`. `OCELLI_PG_DUMP` does the same for
+backups. The Ocelli Free restore helper uses the client inside the PostgreSQL
+container, so it stays matched.
+
+The staging restore verifies the backup's `SHA256SUMS` manifest before the
+control plane uses the restored files. A cancelled restic restore can leave a
+file with the expected size but incorrect contents, so this check is required.
+
 ## GeoIP map backfill
 
 The overview map uses the clear `payload_meta` dimensions
