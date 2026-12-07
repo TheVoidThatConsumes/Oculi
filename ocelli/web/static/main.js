@@ -2049,9 +2049,20 @@ async function boot() {
     });
   }
   document.addEventListener('change', (e) => {
-    if (e.target && e.target.id === 'caseWindow') {
+    if (!e.target) return;
+    if (e.target.id === 'caseWindow') {
       store.set({ caseWindow: parseInt(e.target.value, 10) || 0, casePage: 0 });
       load();
+    } else if (e.target.id === 'caseStatus') {
+      store.set({ caseStatus: e.target.value, casePage: 0 });
+    } else if (e.target.id === 'caseSearch') {
+      store.set({ caseQ: e.target.value, casePage: 0 });
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.target && e.target.id === 'caseSearch' && e.key === 'Enter') {
+      e.preventDefault();
+      store.set({ caseQ: e.target.value, casePage: 0 });
     }
   });
   const loadBtn = $('#loadBtn');
