@@ -1,0 +1,302 @@
+"""Read-only verification for a Wyrmwood/Ocelli content pack.
+
+The pack is data, not executable code. This module checks the manifest,
+relative file paths, file hashes, rule and correlation identity, fixture
+coverage, deprecation records, and the pack digest. It does not evaluate Sigma
+rules or execute anything from the pack.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+SHA_RE = re.compile(r"^[a-f0-9]{64}$")
+TOP_LEVEL = {
+    "schema_version", "pack_id", "name", "version", "created",
+    "sigma_version", "event_schema_version", "content_owner",
+    "evaluation_owner", "duplicate_policy", "compatibility", "files",
+    "rules", "correlations", "fixtures", "fixtures_sha256", "deprecated",
+    "pack_sha256",
+}
+
+
+class ContentPackError(ValueError):
+    pass
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _sha_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _sha_file(path: Path) -> str:
+    return _sha_bytes(path.read_bytes())
+
+
+def _safe_relative(root: Path, value: Any, label: str,
+                   errors: list[str]) -> Path | None:
+    if not isinstance(value, str) or not value:
+        errors.append(f"{label} must be a non-empty relative path")
+        return None
+    pure = PurePosixPath(value)
+    if pure.is_absolute() or ".." in pure.parts:
+        errors.append(f"{label} must not be absolute or contain '..'")
+        return None
+    path = root.joinpath(*pure.parts)
+    if not path.is_file():
+        errors.append(f"{label} is missing: {value}")
+        return None
+    return path
+
+
+def _uuid(value: Any, label: str, errors: list[str]) -> str | None:
+    try:
+        parsed = uuid.UUID(str(value))
+    except (TypeError, ValueError):
+        errors.append(f"{label} must be a UUID")
+        return None
+    if parsed.version != 4:
+        errors.append(f"{label} must be a UUID4")
+        return None
+    return str(parsed)
+
+
+def _sha(value: Any, label: str, errors: list[str]) -> str | None:
+    text = str(value or "")
+    if not SHA_RE.fullmatch(text):
+        errors.append(f"{label} must be a lowercase SHA-256")
+        return None
+    return text
+
+
+def _dict(value: Any, label: str, errors: list[str]) -> dict:
+    if not isinstance(value, dict):
+        errors.append(f"{label} must be an object")
+        return {}
+    return value
+
+
+def _list(value: Any, label: str, errors: list[str]) -> list:
+    if not isinstance(value, list):
+        errors.append(f"{label} must be an array")
+        return []
+    return value
+
+
+def _text(value: Any, label: str, errors: list[str]) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        errors.append(f"{label} must be a non-empty string")
+        return None
+    return value.strip()
+
+
+def verify_pack(pack_dir: str | Path) -> dict:
+    """Return a verification result. Never raises for malformed packs."""
+    root = Path(pack_dir)
+    errors: list[str] = []
+    warnings: list[str] = []
+    result: dict[str, Any] = {
+        "ok": False,
+        "pack": str(root),
+        "pack_id": None,
+        "version": None,
+        "counts": {},
+        "errors": errors,
+        "warnings": warnings,
+    }
+    manifest_path = root / "pack.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        errors.append("missing pack.json")
+        return result
+    except (OSError, ValueError) as exc:
+        errors.append(f"cannot read pack.json: {exc}")
+        return result
+    if not isinstance(manifest, dict):
+        errors.append("pack.json must contain an object")
+        return result
+
+    missing = TOP_LEVEL - set(manifest)
+    if missing:
+        errors.append("missing fields: " + ", ".join(sorted(missing)))
+    if manifest.get("schema_version") != 1:
+        errors.append("schema_version must be 1")
+    pack_id = _uuid(manifest.get("pack_id"), "pack_id", errors)
+    result["pack_id"] = pack_id
+    version = manifest.get("version")
+    if not VERSION_RE.fullmatch(str(version or "")):
+        errors.append("version must be semver")
+    result["version"] = version
+    if manifest.get("event_schema_version") != 1:
+        errors.append("event_schema_version must be 1")
+    _text(manifest.get("sigma_version"), "sigma_version", errors)
+    _text(manifest.get("content_owner"), "content_owner", errors)
+    if manifest.get("evaluation_owner") != "ocelli":
+        errors.append("evaluation_owner must be ocelli")
+    _text(manifest.get("duplicate_policy"), "duplicate_policy", errors)
+    compatibility = _dict(manifest.get("compatibility"), "compatibility",
+                          errors)
+    if compatibility.get("ocelli_event_schema") != 1:
+        errors.append("compatibility.ocelli_event_schema must be 1")
+
+    files = {} if not isinstance(manifest.get("files"), list) else {}
+    file_entries: list[dict] = []
+    for index, entry in enumerate(_list(manifest.get("files"), "files",
+                                        errors)):
+        label = f"files[{index}]"
+        item = _dict(entry, label, errors)
+        path = _safe_relative(root, item.get("path"), f"{label}.path", errors)
+        digest = _sha(item.get("sha256"), f"{label}.sha256", errors)
+        if path is None or digest is None:
+            continue
+        actual = _sha_file(path)
+        if actual != digest:
+            errors.append(f"{label}.sha256 does not match {item.get('path')}")
+        rel = str(item.get("path"))
+        if rel in files:
+            errors.append(f"duplicate file entry: {rel}")
+        files[rel] = digest
+        file_entries.append({"path": rel, "sha256": digest})
+
+    rules: list[dict] = []
+    rule_ids: set[str] = set()
+    for index, entry in enumerate(_list(manifest.get("rules"), "rules",
+                                        errors)):
+        label = f"rules[{index}]"
+        item = _dict(entry, label, errors)
+        rid = _uuid(item.get("id"), f"{label}.id", errors)
+        if rid:
+            if rid in rule_ids:
+                errors.append(f"{label}.id is duplicated")
+            rule_ids.add(rid)
+        for field in ("name", "title", "level", "status", "source", "file",
+                      "owner", "fixture"):
+            _text(item.get(field), f"{label}.{field}", errors)
+        digest = _sha(item.get("sha256"), f"{label}.sha256", errors)
+        rel = str(item.get("file") or "")
+        if rel and rel not in files:
+            errors.append(f"{label}.file is not listed in files")
+        elif rel and digest and files.get(rel) != digest:
+            errors.append(f"{label}.sha256 does not match files entry")
+        _safe_relative(root, item.get("fixture"), f"{label}.fixture", errors)
+        rules.append(item)
+
+    correlations: list[dict] = []
+    correlation_ids: set[str] = set()
+    for index, entry in enumerate(_list(manifest.get("correlations"),
+                                        "correlations", errors)):
+        label = f"correlations[{index}]"
+        item = _dict(entry, label, errors)
+        cid = _uuid(item.get("id"), f"{label}.id", errors)
+        if cid:
+            if cid in correlation_ids:
+                errors.append(f"{label}.id is duplicated")
+            correlation_ids.add(cid)
+        for field in ("name", "title", "type", "file", "owner", "fixture"):
+            _text(item.get(field), f"{label}.{field}", errors)
+        digest = _sha(item.get("sha256"), f"{label}.sha256", errors)
+        rel = str(item.get("file") or "")
+        if rel and rel not in files:
+            errors.append(f"{label}.file is not listed in files")
+        elif rel and digest and files.get(rel) != digest:
+            errors.append(f"{label}.sha256 does not match files entry")
+        _safe_relative(root, item.get("fixture"), f"{label}.fixture", errors)
+        correlations.append(item)
+
+    fixtures_path = _safe_relative(root, manifest.get("fixtures"),
+                                   "fixtures", errors)
+    fixtures_sha = _sha(manifest.get("fixtures_sha256"),
+                        "fixtures_sha256", errors)
+    fixtures: dict = {}
+    if fixtures_path is not None:
+        if fixtures_sha is not None and _sha_file(fixtures_path) != fixtures_sha:
+            errors.append("fixtures_sha256 does not match fixtures file")
+        try:
+            fixtures = json.loads(fixtures_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            errors.append(f"cannot read fixtures: {exc}")
+            fixtures = {}
+        if not isinstance(fixtures, dict):
+            errors.append("fixtures must contain a JSON object")
+            fixtures = {}
+
+    if fixtures:
+        if fixtures.get("pack_id") != pack_id:
+            errors.append("fixtures.pack_id does not match pack_id")
+        fixture_rules = _dict(fixtures.get("fixtures"), "fixtures.fixtures",
+                              errors)
+        fixture_correlations = _dict(fixtures.get("correlations"),
+                                     "fixtures.correlations", errors)
+        for rid in rule_ids:
+            entry = fixture_rules.get(rid)
+            if not isinstance(entry, dict):
+                errors.append(f"missing rule fixture: {rid}")
+                continue
+            if not isinstance(entry.get("positive"), dict):
+                errors.append(f"rule fixture {rid} has no positive event")
+            if not isinstance(entry.get("negative"), dict):
+                errors.append(f"rule fixture {rid} has no negative event")
+        for cid in correlation_ids:
+            entry = fixture_correlations.get(cid)
+            if not isinstance(entry, dict):
+                errors.append(f"missing correlation fixture: {cid}")
+                continue
+            events = entry.get("events")
+            if not isinstance(events, list) or len(events) < 2:
+                errors.append(f"correlation fixture {cid} needs at least two events")
+        extra_rules = set(fixture_rules) - rule_ids
+        extra_correlations = set(fixture_correlations) - correlation_ids
+        if extra_rules:
+            warnings.append(
+                f"fixtures contain {len(extra_rules)} unused rule entries")
+        if extra_correlations:
+            warnings.append(
+                f"fixtures contain {len(extra_correlations)} unused correlation entries")
+
+    deprecated = _list(manifest.get("deprecated"), "deprecated", errors)
+    for index, entry in enumerate(deprecated):
+        label = f"deprecated[{index}]"
+        item = _dict(entry, label, errors)
+        did = _uuid(item.get("id"), f"{label}.id", errors)
+        _text(item.get("date"), f"{label}.date", errors)
+        _text(item.get("reason"), f"{label}.reason", errors)
+        if item.get("replaced_by") is not None:
+            _uuid(item.get("replaced_by"), f"{label}.replaced_by", errors)
+        if did and did not in rule_ids and did not in correlation_ids:
+            warnings.append(f"{label}.id does not name a current content item")
+
+    expected_pack_sha = _sha_bytes(_canonical({
+        "files": sorted(file_entries, key=lambda item: item["path"]),
+        "fixtures_sha256": fixtures_sha,
+        "rules": sorted(rule_ids),
+        "correlations": sorted(correlation_ids),
+    }).encode("utf-8"))
+    declared_pack_sha = _sha(manifest.get("pack_sha256"), "pack_sha256", errors)
+    if declared_pack_sha is not None and declared_pack_sha != expected_pack_sha:
+        errors.append("pack_sha256 does not match the manifest content")
+
+    result["counts"] = {
+        "files": len(files),
+        "rules": len(rule_ids),
+        "correlations": len(correlation_ids),
+        "deprecated": len(deprecated),
+    }
+    result["ok"] = not errors
+    return result
+
+
+def load_pack(path: str | Path) -> dict:
+    """Verify and return the manifest, or raise ContentPackError."""
+    result = verify_pack(path)
+    if not result["ok"]:
+        raise ContentPackError("; ".join(result["errors"][:5]))
+    return json.loads((Path(path) / "pack.json").read_text(encoding="utf-8"))

@@ -144,6 +144,7 @@ tested recovery runbook.
 | [Ingest contract](docs/INGEST-CONTRACT.md) | Event schema and validation |
 | [Normalization](docs/NORMALIZATION.md) | Collector field mappings |
 | [Detection content](docs/DETECTION-CONTENT.md) | Sigma, correlation, and ATT&CK coverage |
+| [Content registry](docs/CONTENT-REGISTRY.md) | Pack verification, ownership, and fixtures |
 | [Product research](docs/PRODUCT-RESEARCH.md) | Competitive and source-code research |
 | [Product comparison](docs/PRODUCT-COMPARISON.md) | 36-product source-level comparison |
 | [Wyrmwood recommendations](docs/WYRMWOOD-RECOMMENDATIONS.md) | Boundary contract and delivery recommendations |

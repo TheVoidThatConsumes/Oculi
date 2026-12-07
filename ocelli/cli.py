@@ -976,6 +976,29 @@ def _cmd_tls(args) -> int:
     return 2
 
 
+def _cmd_content(args) -> int:
+    """Verify a content pack without executing or importing it."""
+    import json
+    from .content import verify_pack
+
+    result = verify_pack(args.pack)
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        print(f"Content pack: {result['pack']}")
+        for error in result["errors"]:
+            print(f"  error: {error}")
+        for warning in result["warnings"]:
+            print(f"  warn:  {warning}")
+        counts = result["counts"]
+        print(
+            f"  {counts.get('rules', 0)} rules, "
+            f"{counts.get('correlations', 0)} correlations, "
+            f"{counts.get('files', 0)} files")
+        print("PACK OK" if result["ok"] else "PACK INVALID")
+    return 0 if result["ok"] else 1
+
+
 def _cmd_rules(args) -> int:
     """Replay stored events through the detection rules without writing."""
     import json
@@ -1698,6 +1721,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--config", default=_config_path(),
                           help="config to check (default: discovered)")
     p_status.set_defaults(func=_cmd_doctor)
+
+    p_content = sub.add_parser("content", help=argparse.SUPPRESS)
+    csub = p_content.add_subparsers(dest="content_action", required=True)
+    p_cverify = csub.add_parser("verify", help=argparse.SUPPRESS)
+    p_cverify.add_argument("--pack", required=True,
+                           help="directory containing pack.json")
+    p_cverify.add_argument("--json", action="store_true")
+    p_cverify.set_defaults(func=_cmd_content)
 
     p_rules = sub.add_parser("rules", help=argparse.SUPPRESS)
     rsub = p_rules.add_subparsers(dest="rules_action", required=True)
