@@ -1667,7 +1667,45 @@ function openCase(g) {
   });
 }
 
+async function verifyWyrmVpn(button) {
+  const out = document.getElementById('wyrmVpnVerifyResult');
+  if (!out) return;
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Verifying…';
+  out.className = 'table-hint';
+  out.textContent = 'Waiting for Wyrmwood…';
+  const res = await api.verifyWyrmVpn();
+  button.disabled = false;
+  button.textContent = original;
+  if (!res.ok || !res.data || res.data.supported === false) {
+    const unsupported = res.status === 501 && res.data
+      && res.data.supported === false;
+    out.className = 'table-hint ' + (unsupported ? 'warn' : 'bad');
+    out.textContent = (res.data && res.data.error)
+      || res.error || 'Live VPN verification failed.';
+    if (!unsupported) C.toast(out.textContent, 'bad', 9000);
+    return;
+  }
+  const state = String(res.data.live_state || res.data.state || 'unknown');
+  const peers = res.data.connected_peer_count ?? res.data.peer_count;
+  if (state === 'up') {
+    out.className = 'table-hint ok';
+    out.textContent = `Verified up${peers != null ? ` · ${peers} peer(s)` : ''} · ${res.data.checked_at || 'now'}`;
+    C.toast('Wyrmwood verified the VPN is up.', 'ok', 7000);
+  } else if (state === 'down') {
+    out.className = 'table-hint bad';
+    out.textContent = `Verified down · ${res.data.checked_at || 'now'}`;
+    C.toast('Wyrmwood verified the VPN is down.', 'bad', 9000);
+  } else {
+    out.className = 'table-hint warn';
+    out.textContent = `Wyrmwood returned ${state || 'unknown'} without a live up/down result.`;
+  }
+}
+
 function onClick(e) {
+  const vpnVerify = e.target.closest('[data-wyrm-vpn-verify]');
+  if (vpnVerify) { verifyWyrmVpn(vpnVerify); return; }
   const reveal = e.target.closest('[data-reveal-password]');
   if (reveal) {
     const input = reveal.parentElement && reveal.parentElement.querySelector('input');

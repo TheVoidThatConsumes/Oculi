@@ -2544,6 +2544,33 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                         detail={"status": case.get("status")})
             self._json(200, case); return
 
+        if path == "/api/v1/wyrm/vpn/verify":
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                self._json(501, {"supported": False,
+                                 "error": "Wyrmwood local control API is not configured"}); return
+            try:
+                result = client.verify_vpn()
+            except WyrmControlError as exc:
+                supported = exc.status not in (404, 405, 501)
+                self._json(501 if not supported else (exc.status or 503),
+                           {"supported": False,
+                            "error": ("Wyrmwood does not expose live VPN "
+                                      "verification yet" if not supported
+                                      else str(exc))}); return
+            state = str(result.get("live_state") or result.get("state") or "")
+            self._audit("wyrm_vpn_verify", target="vpn",
+                        detail={"live_state": state,
+                                "sa_count": result.get("sa_count"),
+                                "peer_count": result.get("peer_count")})
+            self._json(200, {"supported": True, **result,
+                             "verified": state == "up",
+                             "checked_at": result.get("checked_at") or
+                             time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            return
+
         if not self._ok("admin"):
             self._json(401, {"error": "unauthorized"}); return
         if path == "/api/v1/system/setup/draft":

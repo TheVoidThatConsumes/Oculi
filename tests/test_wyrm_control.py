@@ -109,6 +109,13 @@ class _Upstream(BaseHTTPRequestHandler):
             self.artifacts[pid] = (b"profile-artifact-bytes", "application/x-apple-aspen-config")
             self._reply(201, {"profile": profile})
             return
+        if self.path == "/api/v1/vpn/verify":
+            self._reply(200, {
+                "state": "up", "live_state": "up", "provider": "strongswan",
+                "peer_count": 2, "connected_peer_count": 1, "sa_count": 1,
+                "checked_at": "2026-12-07T18:00:00Z",
+            })
+            return
         if self.path.endswith("/rotate"):
             pid = self.path.split("/")[-2]
             current = self.profiles.get(pid)
@@ -301,6 +308,14 @@ def test_proxy_issues_lists_downloads_rotates_and_revokes(proxy):
                             token=admin)
     assert status == 200 and body["revoked"] is True
 
+    status, body = _request(base, "POST", "/api/v1/wyrm/vpn/verify",
+                            {}, admin)
+    assert status == 200, body
+    assert body["supported"] is True
+    assert body["verified"] is True
+    assert body["live_state"] == "up"
+    assert body["sa_count"] == 1
+
     status, body = _request(base, "GET", "/api/wyrm/profiles", token=viewer)
     assert status == 200
     status, body = _request(base, "POST", "/api/wyrm/profiles",
@@ -337,6 +352,10 @@ def test_proxy_reports_unconfigured_api(tmp_path: Path):
         assert status == 200
         assert body["configured"] is False
         assert body["profiles"] == []
+        status, body = _request(base, "POST", "/api/v1/wyrm/vpn/verify",
+                                {}, login["token"])
+        assert status == 501
+        assert body["supported"] is False
     finally:
         server.shutdown()
         server.server_close()

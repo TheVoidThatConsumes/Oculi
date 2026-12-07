@@ -207,5 +207,14 @@ class WyrmControl:
         profile_id = self._profile_id(profile_id)
         return self._request("GET", f"/vpn/profiles/{profile_id}/artifact")
 
+    def verify_vpn(self) -> dict:
+        """Ask the local Wyrmwood control API to prove VPN liveness."""
+        payload = self._json("POST", "/vpn/verify", {})
+        if not isinstance(payload, dict):
+            raise WyrmControlError("Wyrmwood returned invalid VPN verification", 502)
+        fields = ("state", "live_state", "provider", "peer_count",
+                  "connected_peer_count", "sa_count", "checked_at", "error")
+        return {key: payload.get(key) for key in fields}
+
     def health(self) -> dict:
         return self._json("GET", "/health")

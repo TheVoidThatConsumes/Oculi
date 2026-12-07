@@ -148,6 +148,12 @@ export async function fetchVpnProfileArtifact(id) {
   });
 }
 
+export async function verifyWyrmVpn() {
+  return apiFetch('/api/v1/wyrm/vpn/verify', {
+    method: 'POST', body: {}, timeout: 60000,
+  });
+}
+
 export async function setupState() {
   return apiFetch('/api/v1/system/setup');
 }

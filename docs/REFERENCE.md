@@ -538,6 +538,7 @@ fetch only — nothing is downloaded automatically.
 | `GET/POST` | `/api/v1/cases` | list or create first-class cases |
 | `GET/POST` | `/api/v1/cases/<uuid>` | read or update a case |
 | `POST` | `/api/v1/cases/<uuid>/observables` | add a case observable |
+| `POST` | `/api/v1/wyrm/vpn/verify` | ask Wyrmwood for live VPN verification |
 | `GET/POST` | `/api/wyrm/profiles` | list or issue local VPN profile metadata |
 | `POST` | `/api/wyrm/profiles/<id>/rotate` | revoke and reissue a local VPN profile |
 | `DELETE` | `/api/wyrm/profiles/<id>` | revoke a local VPN profile |
