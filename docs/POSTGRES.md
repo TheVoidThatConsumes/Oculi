@@ -115,8 +115,11 @@ remains the fast path for all-time and multi-day dashboard totals.
 The dashboard also uses tenant-first covering indexes for its 24h and 7d
 views: `events_ts_cover` on
 `(tenant_id, ts DESC, event_type, source, host)`, plus
-`events_ts_src_ip`, `events_ts_dst_ip`, `events_ts_geoip_src` and
-`events_ts_geoip_dst`. The tenant must lead because RLS adds a tenant
+`events_ts_src_ip`, `events_ts_dst_ip`, `events_ts_geoip_src`,
+`events_ts_geoip_dst`, and `events_tenant_type_ts` on
+`(tenant_id, event_type, ts DESC)`. The alert and case views filter by tenant
+and event type first; without the tenant-first type index they scan the whole
+retention window. The tenant must lead because RLS adds a tenant
 predicate; a time-only index would still scan every tenant's events. After a
 bulk load, run `VACUUM (ANALYZE, PARALLEL 0) events_YYYY_MM` so index-only
 scans can use the visibility map.

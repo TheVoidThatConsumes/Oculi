@@ -61,6 +61,8 @@ CREATE INDEX IF NOT EXISTS events_ts
     ON events (ts DESC);
 CREATE INDEX IF NOT EXISTS events_type_ts
     ON events (event_type, ts DESC);
+CREATE INDEX IF NOT EXISTS events_tenant_type_ts
+    ON events (tenant_id, event_type, ts DESC);
 -- Tenant-first covering index for the dashboard. RLS adds a tenant predicate,
 -- so a time-only index would still scan every tenant's events and fetch heap
 -- tuples. Leading with tenant_id keeps the 24h overview index-only.
