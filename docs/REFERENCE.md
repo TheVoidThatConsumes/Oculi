@@ -202,7 +202,7 @@ signature-invalid assertions are rejected.
 
 ### Local VPN profiles
 
-Wyrmwood issues VPN profiles through a loopback-only local control API. Ocelli
+Wyrmwood issues VPN profiles through a loopback or private-LAN control API. Ocelli
 proxies profile metadata and one-time artifact downloads for administrators. It
 does not store, print, or log the artifact, and the control token stays on the
 Ocelli server.
