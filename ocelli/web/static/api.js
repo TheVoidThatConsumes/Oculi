@@ -115,6 +115,39 @@ export async function capabilities() {
   return apiFetch('/api/v1/system/capabilities');
 }
 
+// VPN profile control is proxied through Ocelli so the Wyrmwood control token
+// stays on the server. Metadata is JSON; the artifact is fetched only when the
+// user explicitly downloads it.
+export async function vpnProfiles() {
+  return apiFetch('/api/wyrm/profiles');
+}
+
+export async function issueVpnProfile(name, kind, ttlSeconds = 86400) {
+  return apiFetch('/api/wyrm/profiles', {
+    method: 'POST',
+    body: { name, kind, ttl_seconds: ttlSeconds },
+  });
+}
+
+export async function rotateVpnProfile(id, ttlSeconds = 86400) {
+  return apiFetch(`/api/wyrm/profiles/${encodeURIComponent(id)}/rotate`, {
+    method: 'POST',
+    body: { ttl_seconds: ttlSeconds },
+  });
+}
+
+export async function revokeVpnProfile(id) {
+  return apiFetch(`/api/wyrm/profiles/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchVpnProfileArtifact(id) {
+  return req(`/api/wyrm/profiles/${encodeURIComponent(id)}/artifact`, {
+    timeout: 60000,
+  });
+}
+
 export async function setupState() {
   return apiFetch('/api/v1/system/setup');
 }

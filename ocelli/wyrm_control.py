@@ -1,0 +1,211 @@
+"""Client for the Wyrmwood local profile control API.
+
+The API is loopback-only by default. Split deployments may use a private LAN
+address, but public addresses and redirects are refused. The bearer token is
+read from a file and is never logged or returned.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import socket
+import stat
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+
+_PROFILE_ID = re.compile(r"^[a-f0-9]{32}$")
+_PROFILE_NAME = re.compile(r"^[A-Za-z0-9_. -]{1,64}$")
+_KINDS = {"ikev2-psk", "wireguard"}
+_METADATA_FIELDS = (
+    "id", "name", "kind", "endpoint", "revision", "created_at",
+    "expires_at", "consumed_at", "revoked", "rotated_to",
+)
+
+
+def _public_profile(profile) -> dict:
+    """Project upstream metadata onto the agreed non-secret schema.
+
+    The upstream is trusted to follow the contract, but Ocelli still refuses to
+    relay fields outside the schema. A regression upstream must not turn this
+    proxy into a credential leak.
+    """
+    if not isinstance(profile, dict):
+        raise WyrmControlError("Wyrmwood returned invalid profile metadata", 502)
+    return {key: profile.get(key) for key in _METADATA_FIELDS}
+
+
+class WyrmControlError(Exception):
+    def __init__(self, message: str, status: int = 0):
+        super().__init__(message)
+        self.status = int(status or 0)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class WyrmControl:
+    def __init__(self, cfg: dict | None):
+        cfg = dict(cfg or {})
+        self.base_url = str(cfg.get("base_url") or
+                            "http://127.0.0.1:8787/api/v1").rstrip("/")
+        self.token_file = str(cfg.get("token_file") or "").strip()
+        self.timeout = max(2.0, min(float(cfg.get("timeout", 10)), 30.0))
+        self.enabled = bool(cfg.get("enabled", True))
+        self._validate_base()
+        self.token = ""
+        if self.token_file:
+            token_path = Path(os.path.expandvars(
+                os.path.expanduser(self.token_file)))
+            try:
+                info = token_path.stat()
+            except OSError:
+                info = None
+            if info is not None:
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("wyrm.token_file must be a regular file")
+                if os.name == "posix" and info.st_mode & 0o077:
+                    raise ValueError(
+                        "wyrm.token_file must not be readable or writable by "
+                        "group or others")
+                try:
+                    self.token = token_path.read_text(encoding="utf-8").strip()
+                except OSError:
+                    self.token = ""
+        self.configured = bool(self.enabled and self.token)
+        self.opener = urllib.request.build_opener(_NoRedirect)
+
+    def _validate_base(self) -> None:
+        parts = urlsplit(self.base_url)
+        if parts.scheme not in ("http", "https"):
+            raise ValueError("wyrm.base_url must be http or https")
+        if not parts.hostname or parts.username or parts.password:
+            raise ValueError("wyrm.base_url must not contain credentials")
+        host = parts.hostname
+        try:
+            addresses = {ipaddress.ip_address(host)}
+        except ValueError:
+            try:
+                addresses = {ipaddress.ip_address(info[4][0])
+                             for info in socket.getaddrinfo(
+                                 host, parts.port or 80,
+                                 type=socket.SOCK_STREAM)}
+            except (OSError, ValueError) as exc:
+                raise ValueError(
+                    f"wyrm.base_url host cannot be resolved: {host}") from exc
+        if not addresses:
+            raise ValueError("wyrm.base_url host has no address")
+        for address in addresses:
+            if not (address.is_loopback or address.is_private):
+                raise ValueError(
+                    "wyrm.base_url must be loopback or a private LAN address")
+
+    def _url(self, path: str) -> str:
+        return self.base_url + (path if path.startswith("/") else "/" + path)
+
+    def _request(self, method: str, path: str, body: dict | None = None):
+        if not self.configured:
+            raise WyrmControlError(
+                "Wyrmwood local control API is not configured", 501)
+        data = None
+        headers = {"Authorization": f"Bearer {self.token}",
+                   "Accept": "application/json"}
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(
+            self._url(path), data=data, headers=headers, method=method)
+        try:
+            return self.opener.open(req, timeout=self.timeout)
+        except urllib.error.HTTPError as exc:
+            message = "Wyrmwood rejected the request"
+            try:
+                payload = json.loads(exc.read(4096) or b"{}")
+                if isinstance(payload, dict) and payload.get("error"):
+                    message = str(payload["error"])[:500]
+            except (ValueError, OSError):
+                pass
+            if exc.code in (401, 403):
+                # An upstream token failure is not an Ocelli session failure.
+                # Returning 401 here would make the Web client sign the admin
+                # out instead of showing a configuration error.
+                message = "Wyrmwood rejected the local control token"
+                raise WyrmControlError(message, 502) from exc
+            raise WyrmControlError(message, exc.code) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise WyrmControlError(
+                "Wyrmwood local control API is unreachable", 503) from exc
+
+    def _json(self, method: str, path: str, body: dict | None = None):
+        with self._request(method, path, body) as response:
+            try:
+                return json.loads(response.read() or b"{}")
+            except ValueError as exc:
+                raise WyrmControlError(
+                    "Wyrmwood returned invalid JSON", 502) from exc
+
+    @staticmethod
+    def _profile_id(profile_id: str) -> str:
+        value = str(profile_id or "").strip().lower()
+        if not _PROFILE_ID.fullmatch(value):
+            raise WyrmControlError("invalid profile id", 400)
+        return value
+
+    def list_profiles(self) -> list[dict]:
+        payload = self._json("GET", "/vpn/profiles")
+        rows = payload.get("profiles") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            return []
+        return [_public_profile(row) for row in rows]
+
+    def issue_profile(self, name: str, kind: str,
+                      ttl_seconds: int = 86400) -> dict:
+        name = str(name or "").strip()
+        kind = str(kind or "").strip()
+        if not _PROFILE_NAME.fullmatch(name):
+            raise WyrmControlError("invalid profile name", 400)
+        if kind not in _KINDS:
+            raise WyrmControlError("invalid profile kind", 400)
+        ttl_seconds = max(60, min(int(ttl_seconds), 7 * 86400))
+        payload = self._json("POST", "/vpn/profiles", {
+            "name": name, "kind": kind, "ttl_seconds": ttl_seconds})
+        profile = payload.get("profile") if isinstance(payload, dict) else None
+        if not isinstance(profile, dict):
+            raise WyrmControlError("Wyrmwood returned no profile", 502)
+        return _public_profile(profile)
+
+    def rotate_profile(self, profile_id: str,
+                       ttl_seconds: int = 86400) -> dict:
+        profile_id = self._profile_id(profile_id)
+        ttl_seconds = max(60, min(int(ttl_seconds), 7 * 86400))
+        payload = self._json("POST", f"/vpn/profiles/{profile_id}/rotate", {
+            "ttl_seconds": ttl_seconds})
+        if not isinstance(payload, dict) or not isinstance(
+                payload.get("profile"), dict):
+            raise WyrmControlError("Wyrmwood returned no rotated profile", 502)
+        return {
+            "profile": _public_profile(payload["profile"]),
+            "rotated_from": payload.get("rotated_from"),
+        }
+
+    def delete_profile(self, profile_id: str) -> dict:
+        profile_id = self._profile_id(profile_id)
+        payload = self._json("DELETE", f"/vpn/profiles/{profile_id}")
+        if not isinstance(payload, dict):
+            raise WyrmControlError("Wyrmwood returned invalid revoke response", 502)
+        return {
+            "id": str(payload.get("id") or profile_id),
+            "revoked": bool(payload.get("revoked")),
+        }
+
+    def open_artifact(self, profile_id: str):
+        profile_id = self._profile_id(profile_id)
+        return self._request("GET", f"/vpn/profiles/{profile_id}/artifact")
+
+    def health(self) -> dict:
+        return self._json("GET", "/health")

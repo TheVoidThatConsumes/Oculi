@@ -59,6 +59,7 @@ path.
 | Detect | Sigma rules, threshold and sequence correlation, MITRE ATT&CK mapping, entity risk |
 | Investigate | Alerts, cases, event search, saved hunts, host and entity timelines, observed network flows |
 | Operate | Retention, backups, restore, source health, rejection visibility, audit log |
+| Connect | Local Wyrmwood VPN profile issuance with one-time, same-LAN artifact delivery |
 | Extend | OIDC, SAML, SCIM, JSON event contract, JSONL, OpenSearch bulk, and Parquet export |
 
 ## Architecture
@@ -144,6 +145,7 @@ tested recovery runbook.
 | [Normalization](docs/NORMALIZATION.md) | Collector field mappings |
 | [Detection content](docs/DETECTION-CONTENT.md) | Sigma, correlation, and ATT&CK coverage |
 | [Product research](docs/PRODUCT-RESEARCH.md) | Competitive and source-code research |
+| [UI audit](docs/UI-AUDIT.md) | Route, state, mobile, and profile delivery checks |
 | [Wyrmwood boundary](docs/WYRM-BOUNDARY.md) | Ownership, deployment modes, and 0.3.0 release gate |
 
 ## Project status

@@ -1,7 +1,7 @@
 // Runtime render-safety checks for the bundled Web views.
 // Run with: node --experimental-default-type=module tests/web_render_checks.mjs
 import assert from 'node:assert/strict';
-import { esc } from '../ocelli/web/static/components.js';
+import { esc, panel } from '../ocelli/web/static/components.js';
 import { errorText } from '../ocelli/web/static/api.js';
 import { renderDependencies } from '../ocelli/web/static/views/dependencies.js';
 import { renderSupply } from '../ocelli/web/static/views/supply.js';
@@ -25,6 +25,15 @@ assert.match(errorText(new Error('Failed to fetch')),
 assert.match(errorText(new Error('The server took too long to respond.')),
   /took too long/i);
 assert.equal(errorText(null, 'Fallback.'), 'Fallback.');
+
+// Panel actions must be emitted inside .panel-action, not merged into the
+// opening <section> tag. A misplaced action becomes a section-level handler.
+const panelHtml = panel('VPN profiles', '<div>body</div>', '',
+  '<button data-vpn-issue>Issue profile</button>');
+assert.ok(panelHtml.includes('<div class="panel-action"><button data-vpn-issue>'),
+  'panel action was not placed in .panel-action');
+assert.ok(!panelHtml.includes('<section class="panel" <button'),
+  'panel action leaked into the section start tag');
 
 // Supply-chain findings from an uploaded report must never become raw HTML.
 const supplyHtml = renderSupply({

@@ -58,6 +58,7 @@ from . import risk
 from . import sanitize
 from . import sbom
 from .init import secure_tls_permissions
+from .wyrm_control import WyrmControl, WyrmControlError
 from .schema import validate_event, ValidationError
 from .contracts import validate_event_contract
 from .storage import Storage, MAX_ATTACHMENT_BYTES
@@ -1203,6 +1204,70 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                              "coverage": coverage})
         elif path == "/api/status":
             self._json(200, self._status())
+        elif path == "/api/wyrm/profiles":
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                # Capability discovery, not a server failure: the Web UI can
+                # render an explicit not-configured state without a console
+                # error on every Settings visit.
+                self._json(200, {
+                    "profiles": [],
+                    "configured": False,
+                    "error": "Wyrmwood local control API is not configured",
+                }); return
+            try:
+                self._json(200, {"profiles": client.list_profiles(),
+                                 "configured": True})
+            except WyrmControlError as exc:
+                self._json(exc.status or 503, {"error": str(exc)})
+        elif path.startswith("/api/wyrm/profiles/") and path.endswith("/artifact"):
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            profile_id = path[len("/api/wyrm/profiles/"):-len("/artifact")]
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
+            # Audit the intent before the upstream one-time artifact is
+            # consumed.  If the audit write fails, no artifact is fetched.
+            try:
+                self._audit("wyrm_profile_download", target=profile_id,
+                            critical=True)
+            except Exception:
+                self._json(500, {"error": "audit write failed; artifact not fetched"})
+                return
+            try:
+                upstream = client.open_artifact(profile_id)
+            except WyrmControlError as exc:
+                self._json(exc.status or 503, {"error": str(exc)}); return
+            try:
+                ctype = upstream.headers.get("Content-Type") or "application/octet-stream"
+                suffix = (".mobileconfig"
+                          if ctype.startswith("application/x-apple-aspen-config")
+                          else ".conf" if ctype.startswith("text/plain") else ".txt")
+                length = upstream.headers.get("Content-Length")
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="wyrm-{profile_id[:8]}{suffix}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Pragma", "no-cache")
+                self._security_headers()
+                self._cors()
+                if length:
+                    self.send_header("Content-Length", length)
+                self.end_headers()
+                while True:
+                    chunk = upstream.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                upstream.close()
         elif path == "/api/audit":
             if not self._ok("audit"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -1526,6 +1591,57 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._audit("alert_state", target=str(eid), detail=state)
             self._json(200, state); return
 
+        if path == "/api/wyrm/profiles":
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            if not isinstance(body, dict):
+                self._json(400, {"error": "invalid JSON"}); return
+            try:
+                profile = client.issue_profile(
+                    body.get("name"), body.get("kind"),
+                    int(body.get("ttl_seconds", 86400)))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "invalid ttl_seconds"}); return
+            except WyrmControlError as exc:
+                self._json(exc.status or 503, {"error": str(exc)}); return
+            self._audit("wyrm_profile_issue", target=str(profile.get("id") or ""),
+                        detail={"name": profile.get("name"),
+                                "kind": profile.get("kind")})
+            self._json(201, {"profile": profile}); return
+
+        if path.startswith("/api/wyrm/profiles/") and path.endswith("/rotate"):
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            profile_id = path[len("/api/wyrm/profiles/"):-len("/rotate")]
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            if not isinstance(body, dict):
+                self._json(400, {"error": "invalid JSON"}); return
+            try:
+                result = client.rotate_profile(
+                    profile_id, int(body.get("ttl_seconds", 86400)))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "invalid ttl_seconds"}); return
+            except WyrmControlError as exc:
+                self._json(exc.status or 503, {"error": str(exc)}); return
+            self._audit("wyrm_profile_rotate", target=profile_id,
+                        detail={"new_id": (result.get("profile") or {}).get("id")})
+            self._json(201, result); return
+
         if path == "/api/reports":
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -1640,6 +1756,19 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if path.startswith(SCIM_BASE):
             self._scim("DELETE")
             return
+        if path.startswith("/api/wyrm/profiles/"):
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            profile_id = path.rsplit("/", 1)[-1]
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
+            try:
+                result = client.delete_profile(profile_id)
+            except WyrmControlError as exc:
+                self._json(exc.status or 503, {"error": str(exc)}); return
+            self._audit("wyrm_profile_revoke", target=profile_id)
+            self._json(200, result); return
         if path.startswith("/api/objects/"):
             if not self._ok("save_search"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -2761,7 +2890,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    saml: SAMLClient | None = None,
                    tenancy_enabled: bool = False,
                    scim: SCIM | None = None,
-                   risk_path=None):
+                   risk_path=None, wyrm_control=None):
     class Handler(_Handler):
         pass
     Handler.storage = storage
@@ -2780,6 +2909,7 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.saml = saml
     Handler.scim = scim
     Handler.tenancy_enabled = bool(tenancy_enabled)
+    Handler.wyrm_control = wyrm_control
     return Handler
 
 
@@ -3066,6 +3196,15 @@ def run(config_path: str) -> None:
             tenant_quotas[str(name)[:64]] = max(0, int(value))
         except (TypeError, ValueError):
             continue
+    try:
+        wyrm_cfg = cfg.get("wyrm")
+        wyrm_control = WyrmControl(wyrm_cfg or {})
+        if wyrm_cfg and wyrm_control.enabled and not wyrm_control.configured:
+            print("ocelli: Wyrmwood control API is enabled but no readable "
+                  "token file is configured")
+    except ValueError as exc:
+        print(f"ocelli: Wyrmwood control API disabled: {exc}")
+        wyrm_control = None
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
                              alerting_cfg, alerting_dir, sigma_rules,
                              case_window_seconds=case_window,
@@ -3073,7 +3212,8 @@ def run(config_path: str) -> None:
                              saml=saml_client,
                              tenancy_enabled=tenancy_enabled,
                              scim=scim_client,
-                             risk_path=control.STATE / "risk.json")
+                             risk_path=control.STATE / "risk.json",
+                             wyrm_control=wyrm_control)
     handler.tenant_max_events = tenant_max_events
     handler.tenant_quotas = tenant_quotas
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}

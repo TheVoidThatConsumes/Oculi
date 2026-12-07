@@ -200,6 +200,41 @@ then checks issuer, audience, destination, recipient, `InResponseTo`, and
 NotOnOrAfter conditions before creating a session. Unsigned or
 signature-invalid assertions are rejected.
 
+### Local VPN profiles
+
+Wyrmwood issues VPN profiles through a loopback-only local control API. Ocelli
+proxies profile metadata and one-time artifact downloads for administrators. It
+does not store, print, or log the artifact, and the control token stays on the
+Ocelli server.
+
+Add this to `server.json`:
+
+```json
+"wyrm": {
+  "enabled": true,
+  "base_url": "http://127.0.0.1:8787/api/v1",
+  "token_file": "/etc/ocelli/wyrm-control.token",
+  "timeout": 10
+}
+```
+
+- `base_url` must resolve to loopback or a private LAN address. A public
+  address is refused at startup.
+- `token_file` is mode `0600`. The token is write-only configuration: it is
+  never returned by the API and never written to logs. Restart Ocelli after
+  changing the token file.
+- For a split private-LAN deployment, bind Wyrmwood to a private address and
+  firewall it to the Ocelli host. No public ingress, relay, or cloud dependency
+  is supported.
+- The endpoint is always a stable LAN name. There is no IP fallback.
+- A profile download is one time. After the first successful fetch, Wyrmwood
+  removes the artifact and later requests return `410`.
+- Rotation revokes the old profile and issues a replacement. It does not rotate
+  the underlying server credential.
+
+The Web UI exposes these actions under **Settings → Sensors → VPN profiles**.
+Only administrators can issue, rotate, revoke, or download a profile.
+
 ### Tenancy
 
 `tenancy.enabled` (off for a plain single-host install; on by default when
@@ -496,6 +531,10 @@ fetch only — nothing is downloaded automatically.
 | `GET` | `/api/cases/<id>/export` | JSON export of case + comments + evidence + attachment metadata |
 | `GET/POST/DELETE` | `/api/searches` | saved searches |
 | `GET` | `/api/status` | counts, source health/staleness, ingest quality |
+| `GET/POST` | `/api/wyrm/profiles` | list or issue local VPN profile metadata |
+| `POST` | `/api/wyrm/profiles/<id>/rotate` | revoke and reissue a local VPN profile |
+| `DELETE` | `/api/wyrm/profiles/<id>` | revoke a local VPN profile |
+| `GET` | `/api/wyrm/profiles/<id>/artifact` | one-time profile artifact download; admin only |
 | `GET` | `/api/cases?window_seconds=` | grouped alert cases (bounded window) |
 | `POST` | `/api/cases/<id>` | case status/assignee/note (audited) |
 | `GET` | `/api/audit?limit=` | audit trail (admin only) |

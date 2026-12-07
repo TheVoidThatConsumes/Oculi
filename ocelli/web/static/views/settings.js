@@ -4,7 +4,7 @@
 import * as C from '../components.js';
 import * as api from '../api.js';
 import * as store from '../store.js';
-import { normalizeCapabilities, capState, fmtDuration, timeAgo, firstDefined, exactConfirm, normalizeMfaEnrollment, buildOtpauthUri, nodeState } from '../lib/format.js';
+import { normalizeCapabilities, capState, fmtDate, fmtDuration, timeAgo, firstDefined, exactConfirm, normalizeMfaEnrollment, buildOtpauthUri, nodeState } from '../lib/format.js';
 import { renderHealthPanels } from './status.js';
 
 const PAGE_META = {
@@ -42,6 +42,7 @@ const SUBNAV = [
 let capsPromise = null;
 let identityPromise = null;
 let statusPromise = null;
+let vpnPromise = null;
 
 function capsOf(state) {
   return normalizeCapabilities((state.capabilities && state.capabilities.data) || {});
@@ -357,6 +358,59 @@ function dataPage(state) {
 
 /* ===== Sensors & Integrations ===== */
 
+function vpnProfileState(profile) {
+  if (profile.revoked) return ['no', 'revoked'];
+  if (profile.consumed_at) return ['yes', 'downloaded'];
+  const expires = profile.expires_at ? new Date(profile.expires_at).getTime() : NaN;
+  if (Number.isFinite(expires) && expires <= Date.now()) return ['warn', 'expired'];
+  return ['yes', 'active'];
+}
+
+function vpnProfileRows(profiles) {
+  return profiles.map((p, i) => {
+    const [state, label] = vpnProfileState(p);
+    const active = state === 'yes' && label === 'active';
+    const kind = p.kind === 'wireguard' ? 'WireGuard'
+      : p.kind === 'ikev2-psk' ? 'IKEv2 (PSK)' : String(p.kind || 'not reported');
+    const id = String(p.id || '');
+    return `<tr>
+      <td class="ti">${C.esc(p.name || 'unnamed')}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}</div></td>
+      <td>${C.esc(kind)}</td>
+      <td class="mono dim">${C.esc(p.endpoint || 'not reported')}</td>
+      <td>${C.statusPill(state, label)}</td>
+      <td class="dim">${C.esc(fmtDate(p.created_at, 'not reported'))}</td>
+      <td class="dim">${C.esc(fmtDate(p.expires_at, 'not reported'))}</td>
+      <td class="row-actions">
+        ${active ? `<button type="button" class="btn" data-vpn-download="${i}">Download</button>` : ''}
+        ${p.revoked ? '' : `<button type="button" class="btn" data-vpn-rotate="${i}">Rotate</button><button type="button" class="btn danger" data-vpn-revoke="${i}">Revoke</button>`}
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function vpnPanel(state) {
+  const vpn = state.vpn || {};
+  const profiles = vpn.profiles || [];
+  if (vpn.status === 'loading' || vpn.status === 'idle') {
+    return C.panel('VPN profiles', C.loading('Loading VPN profiles…'));
+  }
+  if (vpn.status === 'unavailable') {
+    return C.panel('VPN profiles', C.callout('warn', 'Local profile API not connected',
+      'Wyrmwood profile issuance is not configured on this Ocelli server. Profiles are issued locally on the same LAN. No public relay or cloud service is used.'));
+  }
+  if (vpn.status === 'error') {
+    return C.panel('VPN profiles', C.callout('bad', 'VPN profiles unavailable',
+      C.esc(vpn.error || 'The profile request failed.'), refreshAction()));
+  }
+  return C.panel('VPN profiles', `
+    ${profiles.length
+      ? `<table><thead><tr><th>Profile</th><th>Type</th><th>Endpoint</th><th>Status</th><th>Issued</th><th>Expires</th><th></th></tr></thead><tbody>${vpnProfileRows(profiles)}</tbody></table>`
+      : C.empty('No VPN profiles have been issued.')}
+    <div class="mnote">Profiles are issued and rotated on this LAN. A download is one time: Ocelli streams the artifact, does not store or log it, and Wyrmwood removes it after the first successful fetch. No PSKs are printed or sent through chat.</div>`,
+    '',
+    `<button type="button" class="btn pri" data-vpn-issue>Issue profile</button>`);
+}
+
 function sensorsPage(state) {
   const meta = PAGE_META.sensors;
   if (isBlocked(state)) return blockedPage(state, meta);
@@ -391,7 +445,8 @@ function sensorsPage(state) {
     <div class="panel"><h3>Collector health</h3>
       <table><thead><tr><th>Source</th><th>Host</th><th>Events</th><th>Last seen</th></tr></thead><tbody>${srcRows}</tbody></table>
       <div class="mnote">A green dot means the source delivered an event in the last five minutes. Stale sources are not counted as healthy.</div>
-    </div>`;
+    </div>
+    ${vpnPanel(state)}`;
 }
 
 /* ===== System ===== */
@@ -589,6 +644,40 @@ export async function loadStatusData(force = false) {
   return statusPromise;
 }
 
+function loadVpnProfiles(force = false) {
+  const current = store.state.vpn || {};
+  if (vpnPromise) return vpnPromise;
+  if (!force && current.status === 'ok' && Date.now() - (current.at || 0) < 30000) {
+    return Promise.resolve(current);
+  }
+  store.set({
+    vpn: { ...current, status: current.status === 'ok' ? 'ok' : 'loading', error: '' },
+  });
+  vpnPromise = (async () => {
+    const res = await api.vpnProfiles();
+    if (res.ok && res.data && res.data.configured === false) {
+      store.set({
+        vpn: {
+          status: 'unavailable', http: res.status, profiles: [], at: Date.now(),
+          error: res.data.error || 'Wyrmwood profile issuance is not configured.',
+        },
+      });
+    } else if (res.ok) {
+      const profiles = (res.data && Array.isArray(res.data.profiles)) ? res.data.profiles : [];
+      store.set({ vpn: { status: 'ok', http: res.status, profiles, error: '', at: Date.now() } });
+    } else {
+      const status = res.status === 501 || res.status === 404 ? 'unavailable' : 'error';
+      store.set({
+        vpn: {
+          status, http: res.status, profiles: [], at: Date.now(),
+          error: res.error || 'The VPN profile request failed.',
+        },
+      });
+    }
+  })().finally(() => { vpnPromise = null; });
+  return vpnPromise;
+}
+
 export async function loadSettings(force = false) {
   const state = store.state;
   const sub = state.settingsSub || '';
@@ -598,6 +687,7 @@ export async function loadSettings(force = false) {
   if (hasCaps(store.state) && ['system', 'sensors', 'data', 'danger'].includes(sub)) {
     await loadStatusData(force);
   }
+  if (hasCaps(store.state) && sub === 'sensors') await loadVpnProfiles(force);
 }
 
 /* ===== interaction ===== */
@@ -1088,6 +1178,197 @@ function openMfaMaterialDialog(user, material, mode) {
   if (dismiss) dismiss.addEventListener('click', () => C.closeDialog('mfaMaterialDialog'));
 }
 
+function vpnProfileList() {
+  return (store.state.vpn && store.state.vpn.profiles) || [];
+}
+
+async function vpnResponseError(res) {
+  try {
+    const payload = await res.clone().json();
+    if (payload && payload.error) return String(payload.error);
+  } catch (_) { /* fall through */ }
+  if (res.status === 410) return 'This profile artifact was already downloaded or removed.';
+  return `The profile request failed (HTTP ${res.status}).`;
+}
+
+async function downloadVpnProfile(profile) {
+  if (!profile || !profile.id) return;
+  let res;
+  try {
+    res = await api.fetchVpnProfileArtifact(profile.id);
+  } catch (e) {
+    C.toast(api.errorText(e, 'The profile download failed.'), 'bad');
+    return;
+  }
+  if (!res.ok) {
+    const text = await vpnResponseError(res);
+    C.toast(text, 'bad', 9000);
+    if (res.status === 410 || res.status === 404) loadVpnProfiles(true);
+    return;
+  }
+  let blob;
+  try {
+    blob = await res.blob();
+  } catch (_) {
+    C.toast('The profile artifact could not be read. Try again before rotating.', 'bad');
+    return;
+  }
+  if (!blob.size) {
+    C.toast('The profile artifact was empty. No file was saved.', 'bad');
+    return;
+  }
+  const type = String(res.headers.get('content-type') || '');
+  const safe = String(profile.name || 'profile')
+    .replace(/[^A-Za-z0-9_.-]+/g, '-').slice(0, 48) || 'profile';
+  const suffix = type.includes('apple-aspen-config') ? '.mobileconfig'
+    : type.startsWith('text/plain') ? '.conf' : '.txt';
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `wyrm-${safe}${suffix}`;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  C.toast('Profile downloaded. It will not be offered again.', 'ok', 9000);
+  await loadVpnProfiles(true);
+}
+
+function openVpnIssueDialog() {
+  const body = `<form id="vpnIssueForm" class="dialog-form" novalidate>
+    <div class="form-grid">
+      ${C.field({ id: 'vpnName', label: 'Profile name', value: 'tablet', required: true, maxlength: 64, autocomplete: 'off', help: 'Identifies the device. Not used as a secret.' })}
+      ${C.field({ id: 'vpnKind', label: 'Profile type', type: 'select', value: 'ikev2-psk', options: [{ value: 'ikev2-psk', label: 'IKEv2 (PSK)' }, { value: 'wireguard', label: 'WireGuard' }] })}
+      ${C.field({ id: 'vpnTtl', label: 'Valid for (hours)', type: 'number', value: '24', min: 1, max: 168, help: 'The one-time download expires after this window. Maximum 7 days.' })}
+    </div>
+    <div class="mnote">Wyrmwood issues this profile on the local control API. Ocelli never receives the credential material in its configuration or logs.</div>
+    <div id="vpnIssueError" class="form-error" role="alert"></div>
+  </form>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'vpnIssueDialog',
+    title: 'Issue VPN profile',
+    eyebrow: 'Sensors & Integrations',
+    body,
+    actions: '<button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" form="vpnIssueForm" class="btn pri" id="vpnIssueSubmit">Issue profile</button>',
+  });
+  C.openDialog('vpnIssueDialog');
+  const form = document.getElementById('vpnIssueForm');
+  if (!form) return;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formError('vpnIssueError', '');
+    const name = (document.getElementById('vpnName').value || '').trim();
+    const kind = document.getElementById('vpnKind').value || '';
+    const hours = Math.max(1, Math.min(168, parseInt(document.getElementById('vpnTtl').value, 10) || 24));
+    const btn = document.getElementById('vpnIssueSubmit');
+    btn.disabled = true;
+    btn.textContent = 'Issuing…';
+    const res = await api.issueVpnProfile(name, kind, hours * 3600);
+    if (!res.ok) {
+      formError('vpnIssueError', res.error || 'The profile could not be issued.');
+      btn.disabled = false;
+      btn.textContent = 'Issue profile';
+      return;
+    }
+    C.closeDialog('vpnIssueDialog');
+    C.toast(`Issued ${name}. Download it once and install it on the device.`, 'ok', 9000);
+    await loadVpnProfiles(true);
+  });
+}
+
+function openVpnRotateDialog(profile) {
+  const name = profile.name || 'this profile';
+  const body = `<p>Rotate <b>${C.esc(name)}</b>?</p>
+    <p>The current profile is revoked and its artifact is removed. The replacement must be downloaded once and installed on the device before it expires.</p>
+    <div class="mnote">Rotation reissues the profile. It does not rotate the underlying server credential.</div>
+    <div id="vpnRotateError" class="form-error" role="alert"></div>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'vpnRotateDialog',
+    title: 'Rotate VPN profile',
+    eyebrow: 'Sensors & Integrations',
+    body,
+    actions: '<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn pri" id="vpnRotateSubmit">Rotate profile</button>',
+  });
+  C.openDialog('vpnRotateDialog');
+  const btn = document.getElementById('vpnRotateSubmit');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    formError('vpnRotateError', '');
+    btn.disabled = true;
+    btn.textContent = 'Rotating…';
+    const res = await api.rotateVpnProfile(profile.id);
+    if (!res.ok) {
+      formError('vpnRotateError', res.error || 'The profile could not be rotated.');
+      btn.disabled = false;
+      btn.textContent = 'Rotate profile';
+      return;
+    }
+    C.closeDialog('vpnRotateDialog');
+    await loadVpnProfiles(true);
+    const replacement = res.data && res.data.profile;
+    if (replacement && replacement.id) openVpnReplacementDialog(replacement);
+    C.toast(`Rotated ${name}. Download the replacement now.`, 'ok', 9000);
+  });
+}
+
+function openVpnReplacementDialog(profile) {
+  const name = profile.name || 'the device';
+  const body = `<p>The replacement for <b>${C.esc(name)}</b> is ready.</p>
+    <p>Download it now. Wyrmwood removes the artifact after one successful fetch, and Ocelli does not store it.</p>
+    <div class="mnote">If you close this dialog, you can still download the replacement from the profile list until it expires.</div>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'vpnReplacementDialog',
+    title: 'Download replacement profile',
+    eyebrow: 'Sensors & Integrations',
+    body,
+    actions: '<button type="button" class="btn" data-dialog-close>Later</button><button type="button" class="btn pri" id="vpnReplacementDownload">Download replacement</button>',
+  });
+  C.openDialog('vpnReplacementDialog');
+  const btn = document.getElementById('vpnReplacementDownload');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.textContent = 'Downloading…';
+    await downloadVpnProfile(profile);
+    C.closeDialog('vpnReplacementDialog');
+    btn.disabled = false;
+    btn.textContent = 'Download replacement';
+  });
+}
+
+function openVpnRevokeDialog(profile) {
+  const name = profile.name || 'this profile';
+  const body = `<p>Revoke <b>${C.esc(name)}</b>?</p>
+    <p>The profile is revoked and its artifact is removed. The device cannot reconnect until a new profile is issued and installed.</p>
+    <div id="vpnRevokeError" class="form-error" role="alert"></div>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'vpnRevokeDialog',
+    title: 'Revoke VPN profile',
+    eyebrow: 'Sensors & Integrations',
+    body,
+    actions: '<button type="button" class="btn" data-dialog-close>Cancel</button><button type="button" class="btn danger" id="vpnRevokeSubmit">Revoke profile</button>',
+  });
+  C.openDialog('vpnRevokeDialog');
+  const btn = document.getElementById('vpnRevokeSubmit');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    formError('vpnRevokeError', '');
+    btn.disabled = true;
+    btn.textContent = 'Revoking…';
+    const res = await api.revokeVpnProfile(profile.id);
+    if (!res.ok) {
+      formError('vpnRevokeError', res.error || 'The profile could not be revoked.');
+      btn.disabled = false;
+      btn.textContent = 'Revoke profile';
+      return;
+    }
+    C.closeDialog('vpnRevokeDialog');
+    C.toast(`Revoked ${name}.`, 'ok');
+    await loadVpnProfiles(true);
+  });
+}
+
 export function wireSettings() {
   document.querySelectorAll('[data-settings-password]').forEach((b) => {
     if (b._wired) return;
@@ -1154,6 +1435,35 @@ export function wireSettings() {
         const u = roledUsers()[parseInt(b.dataset[datasetKey], 10)];
         if (u) openIdentityActionDialog(u, action);
       });
+    });
+  });
+  document.querySelectorAll('[data-vpn-issue]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', openVpnIssueDialog);
+  });
+  document.querySelectorAll('[data-vpn-download]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => {
+      const p = vpnProfileList()[parseInt(b.dataset.vpnDownload, 10)];
+      if (p) downloadVpnProfile(p);
+    });
+  });
+  document.querySelectorAll('[data-vpn-rotate]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => {
+      const p = vpnProfileList()[parseInt(b.dataset.vpnRotate, 10)];
+      if (p) openVpnRotateDialog(p);
+    });
+  });
+  document.querySelectorAll('[data-vpn-revoke]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => {
+      const p = vpnProfileList()[parseInt(b.dataset.vpnRevoke, 10)];
+      if (p) openVpnRevokeDialog(p);
     });
   });
 }

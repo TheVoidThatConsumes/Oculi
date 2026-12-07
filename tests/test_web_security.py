@@ -95,8 +95,9 @@ def test_dashboard_has_no_inline_script_or_event_handlers():
 def test_innerhtml_sinks_are_reviewed_and_localized():
     """Any new innerHTML sink should force a security review of this test.
 
-    All current sinks live in main.js and are either static markup or use the
-    shared esc() helper (the case dialog also formats hard-coded status values).
+    All current sinks are either static markup or use the shared esc() helper.
+    Settings and protection dialogs build their HTML through C.dialog/C.field,
+    which escape interpolated values.
     """
     counts: dict[str, int] = {}
     for path in sorted(STATIC.rglob("*.js")):
@@ -105,11 +106,12 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
         if count:
             counts[str(path.relative_to(STATIC))] = count
     # New settings/protection dialogs use C.dialog/C.field with escaped
-    # values. Keep this inventory narrow and reviewed.
+    # values. Keep this inventory narrow and reviewed. The VPN dialogs add
+    # four reviewed sinks for issue, rotate, replacement, and revoke.
     assert counts == {
         "main.js": 13,
         "views/protection.js": 6,
-        "views/settings.js": 7,
+        "views/settings.js": 11,
     }
 
 
