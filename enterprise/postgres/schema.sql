@@ -285,6 +285,68 @@ CREATE TABLE IF NOT EXISTS meta (
     PRIMARY KEY (tenant_id, key)
 );
 
+CREATE TABLE IF NOT EXISTS content_packs (
+    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    pack_id      TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    version      TEXT NOT NULL,
+    pack_sha256  TEXT NOT NULL,
+    manifest     JSONB NOT NULL,
+    active       BOOLEAN NOT NULL DEFAULT false,
+    installed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    installed_by TEXT NOT NULL DEFAULT '',
+    source       TEXT,
+    UNIQUE(pack_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS content_packs_name
+    ON content_packs(name, active);
+
+CREATE TABLE IF NOT EXISTS content_rules (
+    id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    pack_id    TEXT NOT NULL,
+    version    TEXT NOT NULL,
+    rule_id    TEXT NOT NULL,
+    name       TEXT,
+    title      TEXT,
+    source     TEXT,
+    owner      TEXT,
+    status     TEXT,
+    revision   TEXT,
+    file       TEXT,
+    fixture    TEXT,
+    UNIQUE(pack_id, version, rule_id)
+);
+
+CREATE TABLE IF NOT EXISTS content_correlations (
+    id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    pack_id        TEXT NOT NULL,
+    version        TEXT NOT NULL,
+    correlation_id TEXT NOT NULL,
+    name           TEXT,
+    title          TEXT,
+    type           TEXT,
+    owner          TEXT,
+    revision       TEXT,
+    file           TEXT,
+    fixture        TEXT,
+    UNIQUE(pack_id, version, correlation_id)
+);
+
+CREATE TABLE IF NOT EXISTS content_installs (
+    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    pack_id      TEXT NOT NULL,
+    version      TEXT NOT NULL,
+    pack_sha256  TEXT NOT NULL,
+    installed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    installed_by TEXT NOT NULL DEFAULT '',
+    source       TEXT,
+    action       TEXT NOT NULL DEFAULT 'install'
+);
+
+CREATE INDEX IF NOT EXISTS content_installs_pack
+    ON content_installs(pack_id, version, id);
+
 CREATE TABLE IF NOT EXISTS alert_state (
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
     eid       BIGINT NOT NULL,
@@ -416,7 +478,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE
     ON events, audit_log, alert_index, case_state, case_comments, ingest_rejects,
        case_evidence, case_attachments, case_activity, saved_objects, saved_searches,
        reports, meta, alert_state, tenant_keys, dashboard_entities,
-       dashboard_daily
+       dashboard_daily, content_packs, content_rules, content_correlations,
+       content_installs
     TO ocelli_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ocelli_app;
 GRANT SELECT, INSERT ON tenants TO ocelli_app;

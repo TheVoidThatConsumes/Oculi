@@ -977,26 +977,94 @@ def _cmd_tls(args) -> int:
 
 
 def _cmd_content(args) -> int:
-    """Verify a content pack without executing or importing it."""
+    """Verify, install, or inspect content pack state."""
+    import getpass
     import json
+    from . import config as config_mod
     from .content import verify_pack
+    from .pgstorage import open_storage
 
-    result = verify_pack(args.pack)
-    if args.json:
-        print(json.dumps(result, indent=2, sort_keys=True))
-    else:
-        print(f"Content pack: {result['pack']}")
-        for error in result["errors"]:
-            print(f"  error: {error}")
-        for warning in result["warnings"]:
-            print(f"  warn:  {warning}")
-        counts = result["counts"]
-        print(
-            f"  {counts.get('rules', 0)} rules, "
-            f"{counts.get('correlations', 0)} correlations, "
-            f"{counts.get('files', 0)} files")
-        print("PACK OK" if result["ok"] else "PACK INVALID")
-    return 0 if result["ok"] else 1
+    action = getattr(args, "content_action", "verify")
+    if action == "verify":
+        result = verify_pack(args.pack)
+        if args.json:
+            print(json.dumps(result, indent=2, sort_keys=True))
+        else:
+            print(f"Content pack: {result['pack']}")
+            for error in result["errors"]:
+                print(f"  error: {error}")
+            for warning in result["warnings"]:
+                print(f"  warn:  {warning}")
+            counts = result["counts"]
+            print(
+                f"  {counts.get('rules', 0)} rules, "
+                f"{counts.get('correlations', 0)} correlations, "
+                f"{counts.get('files', 0)} files")
+            print("PACK OK" if result["ok"] else "PACK INVALID")
+        return 0 if result["ok"] else 1
+
+    try:
+        cfg = config_mod.load(args.config)
+    except Exception as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        return 1
+    storage = open_storage(cfg)
+    try:
+        if action == "install":
+            result = verify_pack(args.pack)
+            if not result["ok"]:
+                if args.json:
+                    print(json.dumps(result, indent=2, sort_keys=True))
+                else:
+                    print(f"Content pack: {result['pack']}")
+                    for error in result["errors"]:
+                        print(f"  error: {error}")
+                    print("PACK INVALID")
+                return 1
+            manifest = json.loads(
+                (Path(args.pack) / "pack.json").read_text(encoding="utf-8"))
+            actor = args.actor or getpass.getuser()
+            try:
+                pack = storage.install_content_pack(
+                    manifest, actor=actor,
+                    source=str(Path(args.pack).resolve()))
+            except ValueError as exc:
+                print(f"content install: {exc}", file=sys.stderr)
+                return 1
+            storage.audit(
+                actor, "content_install", str(pack.get("pack_id") or ""),
+                detail={"version": pack.get("version"),
+                        "pack_sha256": pack.get("pack_sha256"),
+                        "active": pack.get("active")})
+            if args.json:
+                print(json.dumps(pack, indent=2, sort_keys=True))
+            else:
+                print(
+                    f"Installed {pack.get('name')} {pack.get('version')} "
+                    f"({len(pack.get('rules') or [])} rules, "
+                    f"{len(pack.get('correlations') or [])} correlations)")
+            return 0
+
+        registry = storage.content_registry()
+        if args.json:
+            print(json.dumps(registry, indent=2, sort_keys=True))
+        else:
+            active = registry.get("active")
+            if not active:
+                print("No content pack installed.")
+            else:
+                print(
+                    f"Active: {active.get('name')} {active.get('version')} "
+                    f"({len(active.get('rules') or [])} rules, "
+                    f"{len(active.get('correlations') or [])} correlations)")
+                print(f"Pack SHA-256: {active.get('pack_sha256')}")
+                print(f"Installed: {active.get('installed_at')}")
+                print(f"Installed by: {active.get('installed_by')}")
+            print(f"Installed pack versions: {len(registry.get('packs') or [])}")
+            print(f"Install records: {len(registry.get('installs') or [])}")
+        return 0
+    finally:
+        storage.close()
 
 
 def _cmd_rules(args) -> int:
@@ -1729,6 +1797,19 @@ def build_parser() -> argparse.ArgumentParser:
                            help="directory containing pack.json")
     p_cverify.add_argument("--json", action="store_true")
     p_cverify.set_defaults(func=_cmd_content)
+
+    p_cinstall = csub.add_parser("install", help=argparse.SUPPRESS)
+    p_cinstall.add_argument("--pack", required=True,
+                            help="directory containing pack.json")
+    p_cinstall.add_argument("--config", default=_config_path())
+    p_cinstall.add_argument("--actor", default=None)
+    p_cinstall.add_argument("--json", action="store_true")
+    p_cinstall.set_defaults(func=_cmd_content)
+
+    p_cstatus = csub.add_parser("status", help=argparse.SUPPRESS)
+    p_cstatus.add_argument("--config", default=_config_path())
+    p_cstatus.add_argument("--json", action="store_true")
+    p_cstatus.set_defaults(func=_cmd_content)
 
     p_rules = sub.add_parser("rules", help=argparse.SUPPRESS)
     rsub = p_rules.add_subparsers(dest="rules_action", required=True)

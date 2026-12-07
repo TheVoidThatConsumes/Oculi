@@ -318,6 +318,78 @@ class Storage:
             )
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS content_packs (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                pack_id      TEXT NOT NULL,
+                name         TEXT NOT NULL,
+                version      TEXT NOT NULL,
+                pack_sha256  TEXT NOT NULL,
+                manifest     TEXT NOT NULL,
+                active       INTEGER NOT NULL DEFAULT 0,
+                installed_at TEXT NOT NULL DEFAULT (datetime('now')),
+                installed_by TEXT NOT NULL DEFAULT '',
+                source       TEXT,
+                UNIQUE(pack_id, version)
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_content_packs_name "
+            "ON content_packs(name, active)"
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS content_rules (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                pack_id    TEXT NOT NULL,
+                version    TEXT NOT NULL,
+                rule_id    TEXT NOT NULL,
+                name       TEXT,
+                title      TEXT,
+                source     TEXT,
+                owner      TEXT,
+                status     TEXT,
+                revision   TEXT,
+                file       TEXT,
+                fixture    TEXT,
+                UNIQUE(pack_id, version, rule_id)
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS content_correlations (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                pack_id    TEXT NOT NULL,
+                version    TEXT NOT NULL,
+                correlation_id TEXT NOT NULL,
+                name       TEXT,
+                title      TEXT,
+                type       TEXT,
+                owner      TEXT,
+                revision   TEXT,
+                file       TEXT,
+                fixture    TEXT,
+                UNIQUE(pack_id, version, correlation_id)
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS content_installs (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                pack_id     TEXT NOT NULL,
+                version     TEXT NOT NULL,
+                pack_sha256 TEXT NOT NULL,
+                installed_at TEXT NOT NULL DEFAULT (datetime('now')),
+                installed_by TEXT NOT NULL DEFAULT '',
+                source      TEXT,
+                action      TEXT NOT NULL DEFAULT 'install'
+            )
+            """
+        )
         try:
             self._conn.execute("ALTER TABLE reports ADD COLUMN dependencies INTEGER NOT NULL DEFAULT 0")
         except sqlite3.OperationalError:
@@ -1268,6 +1340,152 @@ class Storage:
                 [*params, int(limit)],
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # ---- content registry -------------------------------------------------
+    @staticmethod
+    def _content_pack_fields(manifest: dict) -> tuple[str, str, str, str]:
+        if not isinstance(manifest, dict):
+            raise ValueError("content manifest must be an object")
+        pack_id = str(manifest.get("pack_id") or "").strip()
+        name = str(manifest.get("name") or "").strip()
+        version = str(manifest.get("version") or "").strip()
+        digest = str(manifest.get("pack_sha256") or "").strip()
+        if not pack_id or not name or not version or not digest:
+            raise ValueError(
+                "content manifest requires pack_id, name, version, and "
+                "pack_sha256")
+        return pack_id, name, version, digest
+
+    def install_content_pack(self, manifest: dict, *, actor: str = "system",
+                             source: str | None = None) -> dict:
+        """Install or activate a verified pack. Idempotent for same digest."""
+        pack_id, name, version, digest = self._content_pack_fields(manifest)
+        rules = manifest.get("rules") if isinstance(
+            manifest.get("rules"), list) else []
+        correlations = manifest.get("correlations") if isinstance(
+            manifest.get("correlations"), list) else []
+        body = json.dumps(manifest, sort_keys=True)
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT * FROM content_packs WHERE pack_id=? AND version=?",
+                (pack_id, version)).fetchone()
+            if existing:
+                if str(existing["pack_sha256"]) != digest:
+                    raise ValueError(
+                        "content pack version already exists with a different "
+                        "digest")
+                if existing["active"]:
+                    return self._content_pack_detail(existing)
+                with self._conn:
+                    self._conn.execute(
+                        "UPDATE content_packs SET active=0 WHERE name=?", (name,))
+                    self._conn.execute(
+                        "UPDATE content_packs SET active=1 "
+                        "WHERE pack_id=? AND version=?", (pack_id, version))
+                    self._conn.execute(
+                        "INSERT INTO content_installs "
+                        "(pack_id, version, pack_sha256, installed_by, source, "
+                        "action) VALUES (?,?,?,?,?,?)",
+                        (pack_id, version, digest, str(actor), source,
+                         "activate"))
+                reactivated = self._conn.execute(
+                    "SELECT * FROM content_packs "
+                    "WHERE pack_id=? AND version=?",
+                    (pack_id, version)).fetchone()
+                return self._content_pack_detail(reactivated)
+
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE content_packs SET active=0 WHERE name=?", (name,))
+                self._conn.execute(
+                    "INSERT INTO content_packs "
+                    "(pack_id, name, version, pack_sha256, manifest, active, "
+                    "installed_by, source) VALUES (?,?,?,?,?,1,?,?)",
+                    (pack_id, name, version, digest, body, str(actor), source))
+                self._conn.execute(
+                    "DELETE FROM content_rules WHERE pack_id=? AND version=?",
+                    (pack_id, version))
+                self._conn.execute(
+                    "DELETE FROM content_correlations "
+                    "WHERE pack_id=? AND version=?", (pack_id, version))
+                for item in rules:
+                    if not isinstance(item, dict):
+                        continue
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO content_rules "
+                        "(pack_id, version, rule_id, name, title, source, "
+                        "owner, status, revision, file, fixture) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (pack_id, version, str(item.get("id") or ""),
+                         item.get("name"), item.get("title"),
+                         item.get("source"), item.get("owner"),
+                         item.get("status"), item.get("sha256"),
+                         item.get("file"), item.get("fixture")))
+                for item in correlations:
+                    if not isinstance(item, dict):
+                        continue
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO content_correlations "
+                        "(pack_id, version, correlation_id, name, title, type, "
+                        "owner, revision, file, fixture) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (pack_id, version, str(item.get("id") or ""),
+                         item.get("name"), item.get("title"), item.get("type"),
+                         item.get("owner"), item.get("sha256"),
+                         item.get("file"), item.get("fixture")))
+                self._conn.execute(
+                    "INSERT INTO content_installs "
+                    "(pack_id, version, pack_sha256, installed_by, source, "
+                    "action) VALUES (?,?,?,?,?,?)",
+                    (pack_id, version, digest, str(actor), source, "install"))
+        return self.get_content_pack(pack_id, version) or {}
+
+    def get_content_pack(self, pack_id: str, version: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM content_packs WHERE pack_id=? AND version=?",
+                (str(pack_id), str(version))).fetchone()
+            if not row:
+                return None
+            return self._content_pack_detail(row)
+
+    def _content_pack_detail(self, row) -> dict:
+        item = dict(row)
+        try:
+            item["manifest"] = json.loads(item.pop("manifest") or "{}")
+        except (TypeError, ValueError):
+            item["manifest"] = {}
+        item["active"] = bool(item.get("active"))
+        item["rules"] = [dict(r) for r in self._conn.execute(
+            "SELECT rule_id, name, title, source, owner, status, revision, "
+            "file, fixture FROM content_rules WHERE pack_id=? AND version=? "
+            "ORDER BY rule_id", (item["pack_id"], item["version"])).fetchall()]
+        item["correlations"] = [dict(r) for r in self._conn.execute(
+            "SELECT correlation_id, name, title, type, owner, revision, file, "
+            "fixture FROM content_correlations WHERE pack_id=? AND version=? "
+            "ORDER BY correlation_id",
+            (item["pack_id"], item["version"])).fetchall()]
+        item["deprecated"] = item["manifest"].get("deprecated", [])
+        return item
+
+    def content_registry(self, limit: int = 50) -> dict:
+        limit = max(1, min(int(limit), 500))
+        with self._lock:
+            active_row = self._conn.execute(
+                "SELECT * FROM content_packs WHERE active=1 "
+                "ORDER BY id DESC LIMIT 1").fetchone()
+            packs = [dict(r) for r in self._conn.execute(
+                "SELECT id, pack_id, name, version, pack_sha256, active, "
+                "installed_at, installed_by, source FROM content_packs "
+                "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]
+            installs = [dict(r) for r in self._conn.execute(
+                "SELECT id, pack_id, version, pack_sha256, installed_at, "
+                "installed_by, source, action FROM content_installs "
+                "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]
+            active = self._content_pack_detail(active_row) if active_row else None
+        for item in packs:
+            item["active"] = bool(item.get("active"))
+        return {"active": active, "packs": packs, "installs": installs}
 
     # ---- audit trail ----
     def audit(self, actor: str, action: str, target: str | None = None,

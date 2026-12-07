@@ -531,6 +531,7 @@ fetch only — nothing is downloaded automatically.
 | `GET` | `/api/cases/<id>/export` | JSON export of case + comments + evidence + attachment metadata |
 | `GET/POST/DELETE` | `/api/searches` | saved searches |
 | `GET` | `/api/status` | counts, source health/staleness, ingest quality |
+| `GET` | `/api/v1/content/packs` | active content pack, rules, correlations, and install history |
 | `GET/POST` | `/api/wyrm/profiles` | list or issue local VPN profile metadata |
 | `POST` | `/api/wyrm/profiles/<id>/rotate` | revoke and reissue a local VPN profile |
 | `DELETE` | `/api/wyrm/profiles/<id>` | revoke a local VPN profile |

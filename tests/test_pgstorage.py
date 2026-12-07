@@ -142,6 +142,52 @@ def test_postgres_event_search_cases_and_metadata(pg, tmp_path: Path):
     assert any(n.startswith("events_") for n in names)
 
 
+def test_postgres_content_registry_install_and_idempotency(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path),
+                        tenant="tenant-a")
+    try:
+        pack = {
+            "pack_id": str(uuid.uuid4()),
+            "name": "test-pack",
+            "version": "1.0.0",
+            "pack_sha256": "a" * 64,
+            "rules": [{
+                "id": str(uuid.uuid4()),
+                "name": "test_rule",
+                "title": "Test rule",
+                "source": "wyrm-ids",
+                "owner": "wyrmwood",
+                "status": "test",
+                "sha256": "b" * 64,
+                "file": "rules/test.yml",
+                "fixture": "fixtures/events.json",
+            }],
+            "correlations": [{
+                "id": str(uuid.uuid4()),
+                "name": "test_corr",
+                "title": "Test correlation",
+                "type": "event_count",
+                "owner": "ocelli",
+                "sha256": "c" * 64,
+                "file": "correlations/test.yml",
+                "fixture": "fixtures/events.json",
+            }],
+            "deprecated": [],
+        }
+        first = s.install_content_pack(pack, actor="tester", source="test")
+        assert first["active"] is True
+        assert len(first["rules"]) == 1
+        again = s.install_content_pack(pack, actor="tester", source="test")
+        assert again["pack_sha256"] == first["pack_sha256"]
+        registry = s.content_registry()
+        assert registry["active"]["version"] == "1.0.0"
+        assert len(registry["packs"]) == 1
+        assert len(registry["installs"]) == 1
+    finally:
+        s.close()
+
+
 def test_postgres_geoip_backfill_updates_clear_metadata(pg, tmp_path: Path):
     assert PostgresStorage._field_sql(
         "data.geoip.src_ip.iso") == "payload_meta->>'geoip_src_iso'"

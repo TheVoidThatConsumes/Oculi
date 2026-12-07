@@ -163,6 +163,113 @@ def test_cli_verifies_pack(tmp_path: Path):
     assert main(["content", "verify", "--pack", str(root)]) == 0
 
 
+def test_cli_install_and_status(tmp_path: Path, capsys):
+    from types import SimpleNamespace
+    from ocelli.cli import _cmd_content
+
+    root = _make_pack(tmp_path)
+    cfg = tmp_path / "server.json"
+    cfg.write_text(json.dumps({
+        "role": "server",
+        "storage": {"backend": "sqlite", "path": str(tmp_path / "events.db")},
+    }))
+    assert _cmd_content(SimpleNamespace(
+        content_action="install", config=str(cfg), pack=str(root),
+        actor="tester", json=True)) == 0
+    out = capsys.readouterr().out
+    assert "test-pack" in out
+    assert _cmd_content(SimpleNamespace(
+        content_action="status", config=str(cfg), json=True)) == 0
+    out = capsys.readouterr().out
+    assert "1.0.0" in out
+    assert "test_rule" in out
+
+
+def test_storage_install_is_idempotent_and_keeps_history(tmp_path: Path):
+    from ocelli.storage import Storage
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    storage = Storage(tmp_path / "events.db")
+    try:
+        first = storage.install_content_pack(
+            manifest, actor="tester", source=str(root))
+        assert first["active"] is True
+        assert first["rules"][0]["rule_id"] == manifest["rules"][0]["id"]
+        again = storage.install_content_pack(
+            manifest, actor="tester", source=str(root))
+        assert again["pack_sha256"] == first["pack_sha256"]
+        registry = storage.content_registry()
+        assert len(registry["packs"]) == 1
+        assert len(registry["installs"]) == 1
+
+        second = json.loads(json.dumps(manifest))
+        second["version"] = "1.0.1"
+        second["pack_sha256"] = "b" * 64
+        installed = storage.install_content_pack(
+            second, actor="tester", source=str(root))
+        assert installed["active"] is True
+        registry = storage.content_registry()
+        assert len(registry["packs"]) == 2
+        assert len(registry["installs"]) == 2
+        assert registry["active"]["version"] == "1.0.1"
+        assert sum(1 for item in registry["packs"] if item["active"]) == 1
+    finally:
+        storage.close()
+
+
+def test_api_reads_content_registry(tmp_path: Path):
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from ocelli.auth import Auth
+    from ocelli.correlate import Correlator
+    from ocelli.server import _build_handler
+    from ocelli.storage import Storage
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    storage = Storage(tmp_path / "events.db")
+    storage.install_content_pack(manifest, actor="tester")
+    handler = _build_handler(
+        storage, Auth(tmp_path / "users.json"), Correlator(), None, [], {},
+        tmp_path)
+    handler.tls = True
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{server.server_address[1]}"
+                "/api/v1/content/packs", timeout=10) as response:
+            body = json.loads(response.read())
+        assert response.status == 200
+        assert body["active"]["version"] == "1.0.0"
+        assert len(body["active"]["rules"]) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
+
+
+def test_storage_rejects_changed_digest_for_same_version(tmp_path: Path):
+    from ocelli.storage import Storage
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    storage = Storage(tmp_path / "events.db")
+    try:
+        storage.install_content_pack(manifest, actor="tester")
+        changed = json.loads(json.dumps(manifest))
+        changed["pack_sha256"] = "c" * 64
+        with pytest.raises(ValueError, match="different digest"):
+            storage.install_content_pack(changed, actor="tester")
+    finally:
+        storage.close()
+
+
 def test_bundled_wyrm_pack_if_present():
     root = Path("/home/harbinger/Documents/GitHub/wyrm/packaging/sigma")
     if not (root / "pack.json").is_file():

@@ -2313,6 +2313,16 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                  "kind": "siem", "data": "/events"}]
 
     def _control_get(self, path: str) -> None:
+        if path == "/api/v1/content/packs":
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                limit = int(qs.get("limit", ["50"])[0])
+            except (TypeError, ValueError):
+                self._json(400, {"error": "limit must be an integer"}); return
+            self._json(200, self.storage.content_registry(limit))
+            return
         if path == "/api/v1/system/capabilities":
             self._json(200, {"capabilities": control.capabilities(self)})
             return

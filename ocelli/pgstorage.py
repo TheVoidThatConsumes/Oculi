@@ -1388,6 +1388,151 @@ class PostgresStorage(Storage):
                 "ON CONFLICT (tenant_id,key) DO UPDATE SET value=EXCLUDED.value",
                 (self.default_tenant, key, _dump(value)))
 
+    # ---- content registry -------------------------------------------------
+    def _content_pack_detail_pg(self, cur, pack_id: str, version: str):
+        cur.execute(
+            "SELECT * FROM content_packs WHERE pack_id=%s AND version=%s",
+            (str(pack_id), str(version)))
+        row = cur.fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        manifest = item.pop("manifest", {})
+        if isinstance(manifest, str):
+            try:
+                manifest = json.loads(manifest)
+            except ValueError:
+                manifest = {}
+        item["manifest"] = manifest if isinstance(manifest, dict) else {}
+        item["active"] = bool(item.get("active"))
+        item["installed_at"] = _iso(item.get("installed_at"))
+        cur.execute(
+            "SELECT rule_id, name, title, source, owner, status, revision, "
+            "file, fixture FROM content_rules "
+            "WHERE pack_id=%s AND version=%s ORDER BY rule_id",
+            (str(pack_id), str(version)))
+        item["rules"] = [dict(r) for r in cur.fetchall()]
+        cur.execute(
+            "SELECT correlation_id, name, title, type, owner, revision, file, "
+            "fixture FROM content_correlations "
+            "WHERE pack_id=%s AND version=%s ORDER BY correlation_id",
+            (str(pack_id), str(version)))
+        item["correlations"] = [dict(r) for r in cur.fetchall()]
+        item["deprecated"] = item["manifest"].get("deprecated", [])
+        return item
+
+    def install_content_pack(self, manifest: dict, *, actor: str = "system",
+                             source: str | None = None) -> dict:
+        pack_id, name, version, digest = self._content_pack_fields(manifest)
+        rules = manifest.get("rules") if isinstance(
+            manifest.get("rules"), list) else []
+        correlations = manifest.get("correlations") if isinstance(
+            manifest.get("correlations"), list) else []
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT pack_sha256, active FROM content_packs "
+                "WHERE pack_id=%s AND version=%s FOR UPDATE",
+                (pack_id, version))
+            existing = cur.fetchone()
+            if existing:
+                if str(existing["pack_sha256"]) != digest:
+                    raise ValueError(
+                        "content pack version already exists with a different "
+                        "digest")
+                if not existing["active"]:
+                    cur.execute(
+                        "UPDATE content_packs SET active=false WHERE name=%s",
+                        (name,))
+                    cur.execute(
+                        "UPDATE content_packs SET active=true "
+                        "WHERE pack_id=%s AND version=%s", (pack_id, version))
+                    cur.execute(
+                        "INSERT INTO content_installs "
+                        "(pack_id, version, pack_sha256, installed_by, source, "
+                        "action) VALUES (%s,%s,%s,%s,%s,%s)",
+                        (pack_id, version, digest, str(actor), source,
+                         "activate"))
+                return self._content_pack_detail_pg(cur, pack_id, version) or {}
+
+            cur.execute(
+                "UPDATE content_packs SET active=false WHERE name=%s", (name,))
+            cur.execute(
+                "INSERT INTO content_packs "
+                "(pack_id, name, version, pack_sha256, manifest, active, "
+                "installed_by, source) "
+                "VALUES (%s,%s,%s,%s,%s::jsonb,true,%s,%s)",
+                (pack_id, name, version, digest, _dump(manifest),
+                 str(actor), source))
+            cur.execute(
+                "DELETE FROM content_rules WHERE pack_id=%s AND version=%s",
+                (pack_id, version))
+            cur.execute(
+                "DELETE FROM content_correlations "
+                "WHERE pack_id=%s AND version=%s", (pack_id, version))
+            for item in rules:
+                if not isinstance(item, dict):
+                    continue
+                cur.execute(
+                    "INSERT INTO content_rules "
+                    "(pack_id, version, rule_id, name, title, source, owner, "
+                    "status, revision, file, fixture) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (pack_id, version, str(item.get("id") or ""),
+                     item.get("name"), item.get("title"), item.get("source"),
+                     item.get("owner"), item.get("status"),
+                     item.get("sha256"), item.get("file"),
+                     item.get("fixture")))
+            for item in correlations:
+                if not isinstance(item, dict):
+                    continue
+                cur.execute(
+                    "INSERT INTO content_correlations "
+                    "(pack_id, version, correlation_id, name, title, type, "
+                    "owner, revision, file, fixture) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (pack_id, version, str(item.get("id") or ""),
+                     item.get("name"), item.get("title"), item.get("type"),
+                     item.get("owner"), item.get("sha256"),
+                     item.get("file"), item.get("fixture")))
+            cur.execute(
+                "INSERT INTO content_installs "
+                "(pack_id, version, pack_sha256, installed_by, source, action) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (pack_id, version, digest, str(actor), source, "install"))
+            return self._content_pack_detail_pg(cur, pack_id, version) or {}
+
+    def get_content_pack(self, pack_id: str, version: str) -> dict | None:
+        with self._cur() as cur:
+            return self._content_pack_detail_pg(cur, pack_id, version)
+
+    def content_registry(self, limit: int = 50) -> dict:
+        limit = max(1, min(int(limit), 500))
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT * FROM content_packs WHERE active=true "
+                "ORDER BY id DESC LIMIT 1")
+            active_row = cur.fetchone()
+            cur.execute(
+                "SELECT id, pack_id, name, version, pack_sha256, active, "
+                "installed_at, installed_by, source FROM content_packs "
+                "ORDER BY id DESC LIMIT %s", (limit,))
+            packs = [dict(r) for r in cur.fetchall()]
+            for item in packs:
+                item["active"] = bool(item.get("active"))
+                item["installed_at"] = _iso(item.get("installed_at"))
+            cur.execute(
+                "SELECT id, pack_id, version, pack_sha256, installed_at, "
+                "installed_by, source, action FROM content_installs "
+                "ORDER BY id DESC LIMIT %s", (limit,))
+            installs = [dict(r) for r in cur.fetchall()]
+            for item in installs:
+                item["installed_at"] = _iso(item.get("installed_at"))
+            active = (
+                self._content_pack_detail_pg(
+                    cur, active_row["pack_id"], active_row["version"])
+                if active_row else None)
+        return {"active": active, "packs": packs, "installs": installs}
+
     def bump_ingest(self, accepted: int = 0, rejected: int = 0,
                     generated: int = 0, last_reject: str | None = None,
                     last_reject_at: str | None = None) -> None:
