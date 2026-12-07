@@ -1896,15 +1896,21 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._audit("password_recovery_logout_failed", target=username,
                         detail={"error": str(exc)[:200]}, actor=username)
         revoked = self.auth.logout_external(subject=str(user.get("id") or ""))
+        consumed = password_recovery.consume(recovery_file, username)
+        if not consumed:
+            self._audit("password_recovery_consume_failed", target=username,
+                        detail={"ip": ip}, actor=username, critical=True)
         for key in keys:
             limiter.reset(key)
         self._audit("password_recovered", target=username,
                     detail={"ip": ip, "sessions_revoked": revoked,
-                            "provider_sessions_revoked": provider_revoked},
+                            "provider_sessions_revoked": provider_revoked,
+                            "recovery_code_consumed": consumed},
                     actor=username, critical=True)
         self._json(200, {"status": "ok", "password_changed": True,
                          "sessions_revoked": revoked,
-                         "provider_sessions_revoked": provider_revoked})
+                         "provider_sessions_revoked": provider_revoked,
+                         "recovery_code_consumed": consumed})
 
     def _change_password(self) -> None:
         """Change the signed-in SSO user's Keycloak password.

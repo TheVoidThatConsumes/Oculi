@@ -43,6 +43,14 @@ def _key(username: str) -> str:
     return str(username or "").strip().lower()
 
 
+def _write(target: Path, data: dict) -> None:
+    temp = target.with_name(target.name + ".tmp")
+    temp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8")
+    os.chmod(temp, 0o600)
+    os.replace(temp, target)
+
+
 def status(path: str | Path | None = None,
            username: str | None = None) -> dict:
     data = _read(path)
@@ -82,11 +90,7 @@ def rotate(path: str | Path | None = None, username: str | None = None,
         "rotated": now,
     }
     data["version"] = 2
-    temp = target.with_name(target.name + ".tmp")
-    temp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8")
-    os.chmod(temp, 0o600)
-    os.replace(temp, target)
+    _write(target, data)
     return code, status(target, key)
 
 
@@ -122,9 +126,11 @@ def disable(path: str | Path | None = None,
             pass
         return True
     data["users"] = users
-    temp = target.with_name(target.name + ".tmp")
-    temp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8")
-    os.chmod(temp, 0o600)
-    os.replace(temp, target)
+    _write(target, data)
     return True
+
+
+def consume(path: str | Path | None = None,
+            username: str | None = None) -> bool:
+    """Invalidate one user's recovery code after a successful reset."""
+    return disable(path, username)

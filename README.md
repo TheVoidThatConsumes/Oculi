@@ -113,7 +113,9 @@ ocelli user recovery-code --username admin --disable
 SSO users can recover a forgotten password from the sign-in page with the
 per-user offline recovery code. The server stores only a SHA-256 hash of the
 code, rate-limits attempts, refuses disabled accounts, and revokes both Ocelli
-and Keycloak sessions. Generate a code while signed in and keep it offline; do
+and Keycloak sessions. A successful reset consumes the code, so generate a new
+one after signing in. `--status` reports only whether a code exists and when it
+was rotated; it never prints the code again. Generate a code while signed in and keep it offline; do
 not store it on the protected host. This is the no-SMTP breakglass path, not a
 replacement for identity-provider email recovery.
 

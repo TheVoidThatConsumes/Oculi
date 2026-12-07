@@ -2157,7 +2157,7 @@ async function boot() {
       const loginErr = document.getElementById('loginErr');
       if (loginErr) {
         loginErr.classList.add('ok');
-        loginErr.textContent = 'Password changed. Sign in with the new password.';
+        loginErr.textContent = 'Password changed. The recovery code was used and removed. Generate a new one after signing in.';
       }
       const pass = document.getElementById('loginPass');
       if (pass) pass.focus();

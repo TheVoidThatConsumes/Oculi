@@ -137,7 +137,8 @@ SSO recovery uses per-user offline codes. Generate one with
 Forgot password link on the Ocelli sign-in page. The recovery file keeps only a
 SHA-256 hash. `POST /auth/recover` requires the username and matching code,
 rate-limits attempts by IP and username, rejects disabled accounts, enforces
-the 12-character minimum, and revokes Ocelli and Keycloak sessions. Set
+the 12-character minimum, revokes Ocelli and Keycloak sessions, and consumes
+the code so it cannot be reused. Set
 `auth.recovery.enabled=false` to disable the flow, or `auth.recovery.file` to
 relocate the hash file.
 

@@ -32,8 +32,11 @@ def test_recovery_codes_are_independent(tmp_path: Path):
     assert not password_recovery.verify(path, "admin", analyst_code)
     assert password_recovery.verify(path, "analyst", analyst_code)
     assert password_recovery.status(path)["users"] == ["admin", "analyst"]
-    assert password_recovery.disable(path, "admin")
+    assert password_recovery.consume(path, "admin")
     assert not password_recovery.verify(path, "admin", admin_code)
     assert password_recovery.verify(path, "analyst", analyst_code)
-    assert password_recovery.disable(path)
+    assert not password_recovery.consume(path, "admin")
+    assert password_recovery.disable(path, "analyst")
+    assert not password_recovery.verify(path, "admin", admin_code)
+    assert not password_recovery.verify(path, "analyst", analyst_code)
     assert not path.exists()
