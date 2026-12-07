@@ -148,6 +148,7 @@ tested recovery runbook.
 | [Product comparison](docs/PRODUCT-COMPARISON.md) | 36-product source-level comparison |
 | [Wyrmwood recommendations](docs/WYRMWOOD-RECOMMENDATIONS.md) | Boundary contract and delivery recommendations |
 | [Fleet evidence](docs/FLEET-EVIDENCE.md) | Fleet gate contract and verifier |
+| [Deployment matrix](docs/DEPLOYMENT-MATRIX.md) | Modes, failure behavior, and drill status |
 | [UI audit](docs/UI-AUDIT.md) | Route, state, mobile, and profile delivery checks |
 | [Wyrmwood boundary](docs/WYRM-BOUNDARY.md) | Ownership, deployment modes, and 0.3.0 release gate |
 
