@@ -33,8 +33,7 @@ means the pack passed; exit code `1` means it is invalid.
 - `pack_sha256` matches the canonical digest of files, fixture hash, rule IDs,
   and correlation IDs.
 - Deprecation entries have an ID, date, reason, and optional replacement.
-- Secret-shaped content is not inspected as executable code; the pack remains
-  data.
+- Pack content is never executed; it is treated as data.
 
 ## Current result
 
