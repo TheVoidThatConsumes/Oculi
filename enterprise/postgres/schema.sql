@@ -156,6 +156,29 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail    JSONB
 );
 
+CREATE TABLE IF NOT EXISTS alert_index (
+    tenant_id     TEXT NOT NULL REFERENCES tenants(id),
+    eid           BIGINT NOT NULL,
+    ts            TIMESTAMPTZ NOT NULL,
+    signature     TEXT NOT NULL DEFAULT 'alert',
+    signature_id  BIGINT,
+    category      TEXT,
+    severity      SMALLINT,
+    severity_label TEXT,
+    host          TEXT,
+    source        TEXT,
+    src_ip        TEXT,
+    dest_ip       TEXT,
+    src_port      INTEGER,
+    dest_port     INTEGER,
+    proto         TEXT,
+    message       TEXT,
+    metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    PRIMARY KEY (tenant_id, eid)
+);
+CREATE INDEX IF NOT EXISTS alert_index_tenant_ts
+    ON alert_index (tenant_id, ts DESC);
+
 CREATE TABLE IF NOT EXISTS case_state (
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
     id        TEXT NOT NULL,
@@ -285,6 +308,7 @@ CREATE INDEX IF NOT EXISTS reports_tenant
 -- and tenant_id = NULL is false, so an unset context fails closed.
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE alert_index ENABLE ROW LEVEL SECURITY;
 ALTER TABLE case_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE case_comments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ingest_rejects ENABLE ROW LEVEL SECURITY;
@@ -305,6 +329,11 @@ CREATE POLICY tenant_isolation ON events
 
 DROP POLICY IF EXISTS tenant_isolation ON audit_log;
 CREATE POLICY tenant_isolation ON audit_log
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON alert_index;
+CREATE POLICY tenant_isolation ON alert_index
     USING (tenant_id = current_setting('ocelli.tenant_id', true))
     WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
 
@@ -382,7 +411,7 @@ $$;
 ALTER ROLE ocelli_admin BYPASSRLS;
 GRANT USAGE ON SCHEMA public TO ocelli_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
-    ON events, audit_log, case_state, case_comments, ingest_rejects,
+    ON events, audit_log, alert_index, case_state, case_comments, ingest_rejects,
        case_evidence, case_attachments, case_activity, saved_objects, saved_searches,
        reports, meta, alert_state, tenant_keys, dashboard_entities,
        dashboard_daily

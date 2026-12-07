@@ -422,7 +422,61 @@ class PostgresStorage(Storage):
              _dump(meta, sort_keys=True)),
         )
         row = cur.fetchone()
-        return int(row["id"]) if row else 0
+        rowid = int(row["id"]) if row else 0
+        if rowid and str(event.get("event_type") or "") == "alert":
+            self._index_alert(cur, tenant, rowid, ts, event, meta)
+        return rowid
+
+    def _alert_index_available(self) -> bool:
+        checked = getattr(self, "_alert_index_checked", None)
+        if checked is not None:
+            return bool(getattr(self, "_alert_index_ok", False))
+        try:
+            with self._cur() as cur:
+                cur.execute("SELECT to_regclass('alert_index') AS t")
+                self._alert_index_ok = bool(cur.fetchone()["t"])
+        except Exception:
+            self._alert_index_ok = False
+        self._alert_index_checked = True
+        return bool(self._alert_index_ok)
+
+    @staticmethod
+    def _int_or_none(value):
+        try:
+            return int(value) if value is not None and str(value) != "" else None
+        except (TypeError, ValueError):
+            return None
+
+    def _index_alert(self, cur, tenant: str, eid: int, ts,
+                     event: dict, meta: dict) -> None:
+        if not self._alert_index_available():
+            return
+        try:
+            cur.execute(
+                """INSERT INTO alert_index
+                     (tenant_id,eid,ts,signature,signature_id,category,
+                      severity,severity_label,host,source,src_ip,dest_ip,
+                      src_port,dest_port,proto,message,metadata)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                           %s,%s,%s::jsonb)
+                   ON CONFLICT (tenant_id,eid) DO NOTHING""",
+                (tenant, eid, ts, str(meta.get("signature") or "alert"),
+                 self._int_or_none(meta.get("signature_id")),
+                 str(meta.get("category") or "") or None,
+                 self._int_or_none(meta.get("alert_severity")),
+                 str(meta.get("severity_label") or "") or None,
+                 str(meta.get("host") or event.get("host") or "unknown"),
+                 str(meta.get("source") or event.get("source") or "unknown"),
+                 str(meta.get("src_ip") or "") or None,
+                 str(meta.get("dst_ip") or meta.get("dest_ip") or "") or None,
+                 self._int_or_none(meta.get("src_port")),
+                 self._int_or_none(meta.get("dst_port") or meta.get("dest_port")),
+                 str(meta.get("proto") or "") or None,
+                 str(meta.get("message") or "") or None,
+                 json.dumps({}, sort_keys=True)))
+        except Exception:
+            # Older databases without the projection must keep ingesting.
+            self._alert_index_ok = False
 
     def insert(self, event: dict[str, Any]) -> int:
         prepared = self._prepare_event(event)
@@ -574,16 +628,23 @@ class PostgresStorage(Storage):
             return int(cur.fetchone()["n"])
 
     def delete_events_before(self, before: str) -> int:
+        cutoff = _dt(before)
         with self._cur() as cur:
-            cur.execute("DELETE FROM events WHERE ts < %s", (_dt(before),))
-            return int(cur.rowcount)
+            cur.execute("DELETE FROM events WHERE ts < %s", (cutoff,))
+            deleted = int(cur.rowcount)
+            if self._alert_index_available():
+                cur.execute("DELETE FROM alert_index WHERE ts < %s", (cutoff,))
+            return deleted
 
     def prune(self) -> int:
         cutoff = (datetime.datetime.now(datetime.timezone.utc)
                   - datetime.timedelta(days=self.retention_days))
         with self._cur() as cur:
             cur.execute("DELETE FROM events WHERE ts < %s", (cutoff,))
-            return int(cur.rowcount)
+            deleted = int(cur.rowcount)
+            if self._alert_index_available():
+                cur.execute("DELETE FROM alert_index WHERE ts < %s", (cutoff,))
+            return deleted
 
     def backup(self, dest: str | Path) -> Path:
         target = Path(dest)
@@ -1390,20 +1451,61 @@ class PostgresStorage(Storage):
 
     def alert_meta_events(self, limit: int = 50000,
                           tenant: str | None = None) -> list[dict]:
-        """Fast alert projection from the clear payload_meta allowlist.
+        """Fast alert projection from the alert_index table.
 
-        Dashboards, cases, and ATT&CK aggregation only need the signature,
-        severity, host and network tuple. Decrypting every alert payload on
-        each page load made those views take 10+ seconds; this path never
-        touches ``payload_enc``.
+        Cases, dashboards, and ATT&CK aggregation only need the signature,
+        severity, host and network tuple. The projection is written at ingest
+        and backfilled, so these views never touch the event heap.
         """
         tenant_id = self._tenant(tenant)
+        limit = max(1, min(int(limit), 200000))
+        if self._alert_index_available():
+            with self._cur(tenant) as cur:
+                cur.execute(
+                    "SELECT tenant_id, ts, signature, signature_id, category, "
+                    "severity, severity_label, host, source, src_ip, dest_ip, "
+                    "src_port, dest_port, proto, message "
+                    "FROM alert_index WHERE tenant_id=%s "
+                    "ORDER BY ts DESC LIMIT %s", (tenant_id, limit))
+                rows = cur.fetchall()
+            out = []
+            for row in rows:
+                label = str(row["severity_label"] or "").strip().upper()
+                numeric = row["severity"]
+                if numeric is None:
+                    numeric = {"CRITICAL": 1, "HIGH": 2, "MAJOR": 2,
+                               "MEDIUM": 3, "MINOR": 3, "LOW": 4,
+                               "INFO": 5, "INFORMATIONAL": 5}.get(label, 3)
+                alert = {
+                    "signature": row["signature"] or "alert",
+                    "signature_id": row["signature_id"],
+                    "category": row["category"],
+                    "severity": int(numeric),
+                    "severity_label": label or None,
+                    "metadata": {},
+                }
+                out.append({
+                    "timestamp": _iso(row["ts"]),
+                    "host": row["host"] or "unknown",
+                    "source": row["source"] or "unknown",
+                    "tenant": row["tenant_id"],
+                    "data": {
+                        "alert": alert,
+                        "src_ip": row["src_ip"],
+                        "dest_ip": row["dest_ip"],
+                        "src_port": row["src_port"],
+                        "dest_port": row["dest_port"],
+                        "proto": row["proto"],
+                        "event_type": "alert",
+                        "message": row["message"],
+                    },
+                })
+            return out
         with self._cur(tenant) as cur:
             cur.execute(
                 "SELECT tenant_id, ts, host, source, payload_meta "
                 "FROM events WHERE event_type='alert' AND tenant_id=%s "
-                "ORDER BY ts DESC LIMIT %s",
-                (tenant_id, max(1, min(int(limit), 200000))))
+                "ORDER BY ts DESC LIMIT %s", (tenant_id, limit))
             rows = cur.fetchall()
         out = []
         for row in rows:
@@ -1450,26 +1552,53 @@ class PostgresStorage(Storage):
             })
         return out
 
-    def alert_events(self, limit: int = 50000,
-                     tenant: str | None = None) -> list[dict]:
-        with self._cur(tenant) as cur:
-            cur.execute(
-                "SELECT tenant_id,payload_enc FROM events "
-                "WHERE event_type='alert' ORDER BY ts DESC LIMIT %s",
-                (max(1, min(int(limit), 200000)),))
-            rows = cur.fetchall()
-        out = []
-        for row in rows:
-            ev = self._decode(row["payload_enc"], row["tenant_id"])
-            if ev is not None:
-                out.append(ev)
-        return out
-
     def alert_summary(self, limit: int = 5000,
                       tenant: str | None = None) -> dict:
         """Exact alert counts from indexed metadata, without decryption."""
         tenant_id = self._tenant(tenant)
         sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+        if self._alert_index_available():
+            with self._cur(tenant) as cur:
+                cur.execute(
+                    "SELECT count(*) AS n FROM alert_index "
+                    "WHERE tenant_id=%s", (tenant_id,))
+                total = int(cur.fetchone()["n"])
+                cur.execute(
+                    "SELECT severity_label AS label, severity AS numeric, "
+                    "count(*) AS n FROM alert_index WHERE tenant_id=%s "
+                    "GROUP BY 1,2", (tenant_id,))
+                for r in cur.fetchall():
+                    label = str(r["label"] or "").strip()
+                    a = {"severity": r["numeric"],
+                         "metadata": {"signature_severity": [label]}
+                         if label else {}}
+                    sev[self._sev(a)] += int(r["n"])
+                cur.execute(
+                    "SELECT signature, count(*) AS n FROM alert_index "
+                    "WHERE tenant_id=%s GROUP BY 1 ORDER BY n DESC LIMIT 50",
+                    (tenant_id,))
+                signatures = [{"signature": r["signature"],
+                               "count": int(r["n"])}
+                              for r in cur.fetchall()]
+                cur.execute(
+                    "SELECT host, count(*) AS n FROM alert_index "
+                    "WHERE tenant_id=%s GROUP BY 1 ORDER BY n DESC LIMIT 20",
+                    (tenant_id,))
+                hosts = [{"host": r["host"], "count": int(r["n"])}
+                         for r in cur.fetchall()]
+                cur.execute(
+                    "SELECT status, count(*) AS n FROM alert_state "
+                    "WHERE tenant_id=%s GROUP BY status", (tenant_id,))
+                ack = {"open": 0, "ack": 0, "closed": 0}
+                for r in cur.fetchall():
+                    if r["status"] in ack:
+                        ack[r["status"]] = int(r["n"])
+            return {
+                "total": total, "sampled": total,
+                "sample_limit": max(1, min(int(limit), 20000)),
+                "severity": sev, "ack": ack,
+                "signatures": signatures, "hosts": hosts,
+            }
         with self._cur(tenant) as cur:
             cur.execute(
                 "SELECT count(*) AS n FROM events "

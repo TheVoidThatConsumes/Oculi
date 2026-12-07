@@ -139,6 +139,39 @@ The staging restore verifies the backup's `SHA256SUMS` manifest before the
 control plane uses the restored files. A cancelled restic restore can leave a
 file with the expected size but incorrect contents, so this check is required.
 
+## Alert projection
+
+`alert_index` is a small tenant-scoped projection of alert fields written at
+ingest. Cases, alert counts, and ATT&CK views read it instead of the event heap,
+so they do not fetch `payload_meta` for thousands of rows. Backfill an existing
+database once:
+
+```sql
+INSERT INTO alert_index
+    (tenant_id,eid,ts,signature,signature_id,category,severity,
+     severity_label,host,source,src_ip,dest_ip,src_port,dest_port,
+     proto,message,metadata)
+SELECT tenant_id, id, ts,
+       COALESCE(NULLIF(payload_meta->>'signature',''),'alert'),
+       NULLIF(payload_meta->>'signature_id','')::bigint,
+       NULLIF(payload_meta->>'category',''),
+       NULLIF(payload_meta->>'alert_severity','')::smallint,
+       NULLIF(payload_meta->>'severity_label',''),
+       COALESCE(NULLIF(payload_meta->>'host',''),host),
+       COALESCE(NULLIF(payload_meta->>'source',''),source),
+       NULLIF(payload_meta->>'src_ip',''),
+       COALESCE(NULLIF(payload_meta->>'dst_ip',''),
+                NULLIF(payload_meta->>'dest_ip','')),
+       NULL::integer, NULL::integer,
+       NULLIF(payload_meta->>'proto',''),
+       NULLIF(payload_meta->>'message',''), '{}'::jsonb
+FROM events WHERE event_type='alert'
+ON CONFLICT (tenant_id,eid) DO NOTHING;
+```
+
+The application skips the projection when the table is absent, so older
+databases keep working until the migration is applied.
+
 ## GeoIP map backfill
 
 The overview map uses the clear `payload_meta` dimensions

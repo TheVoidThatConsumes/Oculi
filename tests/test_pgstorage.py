@@ -238,6 +238,33 @@ def test_postgres_dashboard_entity_rollup(pg, tmp_path: Path):
     assert out["aggregations"]["src_card"]["value"] >= 1
 
 
+def test_postgres_alert_projection_feeds_cases(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path), tenant="tenant-a")
+    event = {
+        "id": "alert-projection-1", "event_type": "alert",
+        "source": "test", "host": "sensor",
+        "timestamp": "2026-12-03T14:00:00Z", "tenant": "tenant-a",
+        "data": {
+            "src_ip": "203.0.113.9", "dest_ip": "192.0.2.5",
+            "src_port": 4444, "dest_port": 443, "proto": "TCP",
+            "alert": {"signature": "Projection test", "signature_id": 42,
+                      "category": "test", "severity": 2},
+        },
+    }
+    assert s.insert(event) > 0
+    alerts = s.alert_meta_events(tenant="tenant-a")
+    hit = next(a for a in alerts if a["data"]["alert"]["signature"] == "Projection test")
+    assert hit["data"]["src_ip"] == "203.0.113.9"
+    assert hit["data"]["alert"]["severity"] == 2
+    summary = s.alert_summary(tenant="tenant-a")
+    assert summary["total"] >= 1
+    assert any(row["signature"] == "Projection test"
+               for row in summary["signatures"])
+    grouped = s.cases(window_seconds=86400, tenant="tenant-a")
+    assert any(case["title"] == "Projection test" for case in grouped)
+
+
 def test_postgres_case_severity_category_and_activity(pg, tmp_path: Path):
     _, app_dsn = pg
     s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path), tenant="tenant-a")
