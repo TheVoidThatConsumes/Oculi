@@ -1309,6 +1309,10 @@ function openCase(g) {
       <label>Assignee<input id="caseAssignee" class="search" value="${esc(g.assignee || '')}" placeholder="analyst"></label>
       <label>Due<input type="date" id="caseDue" class="sel" value="${esc((g.due || '').slice(0, 10))}"></label>
     </div>
+    <div class="cfrow">
+      <label>Severity<select id="caseSeverity" class="sel">${['','CRITICAL','HIGH','MEDIUM','LOW','INFO'].map((v) => `<option value="${v}"${(g.case_severity || g.severity || '') === v ? ' selected' : ''}>${v || 'Use alert severity'}</option>`).join('')}</select></label>
+      <label>Category<input id="caseCategory" class="search" value="${esc(g.category || '')}" placeholder="phishing, malware, policy"></label>
+    </div>
     <label class="cfnote">Note<textarea id="caseNote" class="search" rows="3">${esc(g.note || '')}</textarea></label>
     <div class="cfactions"><button class="btn pri" id="caseSave">Save</button><button class="btn" id="caseExport">Export JSON</button><span id="caseMsg" class="loginerr"></span></div>
     <div class="cftl">${esc(members)}</div>
@@ -1326,6 +1330,7 @@ function openCase(g) {
     <div class="cfactions"><button class="btn" id="caseAttachmentAdd">Upload attachment</button><span id="caseAttachmentMsg" class="loginerr"></span></div>
     <div class="cfnote"><b>Host timeline</b><div id="caseTimeline">loading…</div></div>
     <div class="cfnote"><b>Entity graph</b><div id="caseGraph"></div></div>
+    <div class="cfnote"><b>Activity</b><div id="caseActivity">loading…</div></div>
     <div class="cfnote"><b>Related cases</b><div id="caseRelated">loading…</div></div>
     ${others.length ? `<div class="cfrow"><label>Merge into<select id="caseMergeTarget" class="sel">${mergeOptions}</select></label></div>
     <div class="cfactions"><button class="btn" id="caseMerge">Merge this case</button><span id="caseMergeMsg" class="loginerr"></span></div>` : ''}
@@ -1350,6 +1355,33 @@ function openCase(g) {
       box.appendChild(list);
     }
     renderAttachments((detail && detail.attachments) || []);
+    const actbox = document.getElementById('caseActivity');
+    if (actbox) {
+      actbox.textContent = '';
+      const acts = (detail && detail.activity) || [];
+      if (!acts.length) actbox.textContent = 'No activity recorded yet.';
+      else {
+        const list = document.createElement('div');
+        acts.forEach((a) => {
+          const row = document.createElement('div');
+          row.className = 'dim';
+          let summary = a.action || 'change';
+          const d = a.detail || {};
+          if (a.action === 'case.update' && d.changes) {
+            summary = Object.entries(d.changes).map(([k, v]) => `${k}: ${v.from == null ? 'none' : v.from} to ${v.to == null ? 'none' : v.to}`).join(', ');
+          } else if (a.action === 'case.create') {
+            summary = `created${d.severity ? ' as ' + d.severity : ''}${d.category ? ' (' + d.category + ')' : ''}`;
+          } else if (a.action === 'comment') summary = 'comment added';
+          else if (a.action === 'evidence') summary = `${d.kind || 'evidence'} added`;
+          else if (a.action === 'attachment') summary = `attachment ${d.filename || ''} added`;
+          else if (a.action === 'case.merge') summary = `merged ${d.source || 'another case'}`;
+          else if (a.action === 'case.merged') summary = `merged into ${d.target || 'another case'}`;
+          row.textContent = `${a.ts || ''} ${a.actor || ''}: ${summary}`;
+          list.appendChild(row);
+        });
+        actbox.appendChild(list);
+      }
+    }
     const evbox = document.getElementById('caseEvidence');
     if (!evbox) return;
     evbox.textContent = '';
@@ -1596,11 +1628,18 @@ function openCase(g) {
       assignee: document.getElementById('caseAssignee').value.trim(),
       note: document.getElementById('caseNote').value,
       due: document.getElementById('caseDue').value || null,
+      severity: document.getElementById('caseSeverity').value || null,
+      category: document.getElementById('caseCategory').value.trim(),
       title: g.title,
       host: g.host,
     };
     const r = await api.updateCase(g.id, payload);
-    if (r) { g.status = r.status; g.assignee = r.assignee; g.note = r.note; g.due = r.due; f.hidden = true; load(); }
+    if (r) {
+      g.status = r.status; g.assignee = r.assignee; g.note = r.note;
+      g.due = r.due; g.severity = r.severity || g.severity;
+      g.case_severity = r.severity; g.category = r.category;
+      f.hidden = true; load();
+    }
     else { const m = document.getElementById('caseMsg'); if (m) m.textContent = 'Not permitted or failed'; }
   });
 }

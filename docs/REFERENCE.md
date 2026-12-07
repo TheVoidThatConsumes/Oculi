@@ -302,15 +302,17 @@ ocelli rules test --config server.json --limit 20000 --json
   disables VACUUM).
 - **Cases** — alerts are grouped by signature + host inside
   `cases.window_seconds` (default 86400, `0` = all retained alerts). Cases
-  carry status, assignee, note, and an ISO due date; comments and structured
-  evidence (`link`, `hash`, `path`, `text`) are stored separately. Overdue
+  carry status, assignee, note, an ISO due date, severity, and category;
+  comments and structured evidence (`link`, `hash`, `path`, `text`) are
+  stored separately. Case creation, field changes, comments, evidence,
+  attachments, and merges are recorded in the case activity stream. Overdue
   open cases emit a throttled `CASE-SLA` alert, duplicate cases can be merged
   without losing history, the case flyout shows the host/entity timeline,
   related cases sharing entities, and bounded evidence attachments, and a
   case can be exported as JSON. All mutations are admin/analyst actions and
   are audited. Attachments are capped
-  at 8 MiB, stored in SQLite so `ocelli backup` includes them, and served only
-  as `application/octet-stream` downloads.
+  at 8 MiB, stored in the configured backend so `ocelli backup` includes them,
+  and served only as `application/octet-stream` downloads.
 
 ### Hunting, alert triage, SBOMs
 

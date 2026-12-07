@@ -163,6 +163,8 @@ CREATE TABLE IF NOT EXISTS case_state (
     host      TEXT,
     note      TEXT,
     due       DATE,
+    severity  TEXT,
+    category  TEXT,
     updated   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, id)
 );
@@ -209,6 +211,19 @@ CREATE TABLE IF NOT EXISTS case_attachments (
     note      TEXT,
     data      BYTEA NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS case_activity (
+    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    case_id   TEXT NOT NULL,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor     TEXT NOT NULL,
+    action    TEXT NOT NULL,
+    detail    JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS case_activity_case
+    ON case_activity (tenant_id, case_id, id);
 
 CREATE TABLE IF NOT EXISTS saved_objects (
     id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -273,6 +288,7 @@ ALTER TABLE case_comments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ingest_rejects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE case_evidence ENABLE ROW LEVEL SECURITY;
 ALTER TABLE case_attachments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_activity ENABLE ROW LEVEL SECURITY;
 ALTER TABLE saved_objects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE saved_searches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
@@ -312,6 +328,11 @@ CREATE POLICY tenant_isolation ON case_evidence
 
 DROP POLICY IF EXISTS tenant_isolation ON case_attachments;
 CREATE POLICY tenant_isolation ON case_attachments
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON case_activity;
+CREATE POLICY tenant_isolation ON case_activity
     USING (tenant_id = current_setting('ocelli.tenant_id', true))
     WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
 
@@ -360,7 +381,7 @@ ALTER ROLE ocelli_admin BYPASSRLS;
 GRANT USAGE ON SCHEMA public TO ocelli_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON events, audit_log, case_state, case_comments, ingest_rejects,
-       case_evidence, case_attachments, saved_objects, saved_searches,
+       case_evidence, case_attachments, case_activity, saved_objects, saved_searches,
        reports, meta, alert_state, tenant_keys, dashboard_entities,
        dashboard_daily
     TO ocelli_app;

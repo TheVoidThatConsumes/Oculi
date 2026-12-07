@@ -238,6 +238,31 @@ def test_postgres_dashboard_entity_rollup(pg, tmp_path: Path):
     assert out["aggregations"]["src_card"]["value"] >= 1
 
 
+def test_postgres_case_severity_category_and_activity(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path), tenant="tenant-a")
+    state = s.set_case_state(
+        "case-activity-1", status="open", title="Suspicious login",
+        host="sensor", tenant="tenant-a", severity="high",
+        category="credential-access", actor="alice")
+    assert state["severity"] == "HIGH"
+    assert state["category"] == "credential-access"
+    stored = s.get_case_state("case-activity-1", tenant="tenant-a")
+    assert stored["severity"] == "HIGH"
+    assert stored["category"] == "credential-access"
+
+    s.set_case_state("case-activity-1", status="ack", assignee="bob",
+                     tenant="tenant-a", actor="bob")
+    s.add_case_comment("case-activity-1", "bob", "Investigated", tenant="tenant-a")
+    acts = s.case_activity("case-activity-1", tenant="tenant-a")
+    assert acts[0]["action"] == "case.create"
+    assert any(a["action"] == "case.update" for a in acts)
+    assert any(a["action"] == "comment" for a in acts)
+    update = next(a for a in acts if a["action"] == "case.update")
+    assert update["actor"] == "bob"
+    assert update["detail"]["changes"]["status"]["to"] == "ack"
+
+
 def test_postgres_key_store(pg, tmp_path: Path):
     admin_dsn, app_dsn = pg
     store = PostgresKeyStore(app_dsn)

@@ -1524,9 +1524,20 @@ class PostgresStorage(Storage):
                        assignee: str | None = None, note: str | None = None,
                        due: str | None = None, title: str | None = None,
                        host: str | None = None,
-                       tenant: str | None = None) -> dict:
+                       tenant: str | None = None,
+                       severity: str | None = None,
+                       category: str | None = None,
+                       actor: str | None = None) -> dict:
         if status is not None and status not in ("open", "ack", "closed"):
             raise ValueError("status must be open, ack or closed")
+        if severity is not None:
+            severity = str(severity).strip().upper() or None
+            if severity and severity not in (
+                    "CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"):
+                raise ValueError(
+                    "severity must be CRITICAL, HIGH, MEDIUM, LOW or INFO")
+        if category is not None:
+            category = str(category).strip()[:80] or None
         if due is not None:
             due = str(due).strip() or None
             if due:
@@ -1538,22 +1549,26 @@ class PostgresStorage(Storage):
         with self._cur(tenant) as cur:
             self._ensure_tenant(cur, tenant)
             cur.execute(
-                "SELECT status,assignee,note,due,title,host,tenant_id "
-                "FROM case_state WHERE id=%s", (case_id,))
+                "SELECT status,assignee,note,due,title,host,severity,category,"
+                "tenant_id FROM case_state WHERE id=%s", (case_id,))
             row = cur.fetchone()
-            cur_state = {
+            created = row is None
+            old_state = {
                 "status": row["status"] if row else "open",
                 "assignee": row["assignee"] if row else None,
                 "note": row["note"] if row else None,
                 "due": row["due"].isoformat() if row and row["due"] else None,
                 "title": row["title"] if row else None,
                 "host": row["host"] if row else None,
+                "severity": row["severity"] if row else None,
+                "category": row["category"] if row else None,
                 "tenant": row["tenant_id"] if row else tenant,
             }
+            cur_state = dict(old_state)
             if status is not None:
                 cur_state["status"] = status
             if assignee is not None:
-                cur_state["assignee"] = str(assignee)[:200]
+                cur_state["assignee"] = str(assignee)[:200] or None
             if note is not None:
                 cur_state["note"] = str(note)[:10_000]
             if due is not None:
@@ -1562,28 +1577,64 @@ class PostgresStorage(Storage):
                 cur_state["title"] = str(title)[:500]
             if host is not None:
                 cur_state["host"] = str(host)[:200]
+            if severity is not None:
+                cur_state["severity"] = severity
+            if category is not None:
+                cur_state["category"] = category
             cur.execute(
                 """INSERT INTO case_state
-                     (tenant_id,id,status,assignee,note,due,title,host,updated)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now())
+                     (tenant_id,id,status,assignee,note,due,title,host,
+                      severity,category,updated)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now())
                    ON CONFLICT (tenant_id,id) DO UPDATE SET
                      status=EXCLUDED.status, assignee=EXCLUDED.assignee,
                      note=EXCLUDED.note, due=EXCLUDED.due,
                      title=EXCLUDED.title, host=EXCLUDED.host,
+                     severity=EXCLUDED.severity, category=EXCLUDED.category,
                      updated=now()""",
                 (tenant, case_id, cur_state["status"], cur_state["assignee"],
                  cur_state["note"],
                  (_dt(cur_state["due"]).date()
                   if cur_state["due"] else None),
-                 cur_state["title"], cur_state["host"]))
+                 cur_state["title"], cur_state["host"],
+                 cur_state["severity"], cur_state["category"]))
+            if actor:
+                fields = ("status", "assignee", "due", "title", "host",
+                          "severity", "category")
+                changes = {
+                    key: {"from": old_state.get(key),
+                          "to": cur_state.get(key)}
+                    for key in fields
+                    if old_state.get(key) != cur_state.get(key)
+                }
+                action = "case.create" if created else "case.update"
+                detail = {
+                    "status": cur_state["status"],
+                    "severity": cur_state["severity"],
+                    "category": cur_state["category"],
+                } if created else {"changes": changes}
+                if created or changes:
+                    self._record_case_activity(
+                        cur, tenant, case_id, actor, action, detail)
         return {"id": case_id, **cur_state}
+
+    def _record_case_activity(self, cur, tenant: str, case_id: str,
+                              actor: str, action: str,
+                              detail: dict | None = None) -> None:
+        cur.execute(
+            "INSERT INTO case_activity"
+            "(tenant_id,case_id,actor,action,detail) "
+            "VALUES (%s,%s,%s,%s,%s::jsonb)",
+            (tenant, str(case_id)[:64], str(actor)[:200], str(action)[:80],
+             json.dumps(detail or {}, sort_keys=True)))
 
     def get_case_state(self, case_id: str,
                        tenant: str | None = None) -> dict:
         with self._cur(tenant) as cur:
             cur.execute(
-                "SELECT status,assignee,note,due,title,host,tenant_id,updated "
-                "FROM case_state WHERE id=%s", (case_id,))
+                "SELECT status,assignee,note,due,title,host,severity,"
+                "category,tenant_id,updated FROM case_state WHERE id=%s",
+                (case_id,))
             row = cur.fetchone()
         return {
             "id": case_id,
@@ -1593,9 +1644,20 @@ class PostgresStorage(Storage):
             "due": row["due"].isoformat() if row and row["due"] else None,
             "title": row["title"] if row else None,
             "host": row["host"] if row else None,
+            "severity": row["severity"] if row else None,
+            "category": row["category"] if row else None,
             "tenant": row["tenant_id"] if row else None,
             "updated": _iso(row["updated"]) if row else None,
         }
+
+    def case_activity(self, case_id: str, limit: int = 500,
+                      tenant: str | None = None) -> list[dict]:
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,case_id,ts,actor,action,detail FROM case_activity "
+                "WHERE case_id=%s ORDER BY id ASC LIMIT %s",
+                (str(case_id)[:64], max(1, min(int(limit), 1000))))
+            return [_serialize(dict(r)) for r in cur.fetchall()]
 
     def add_case_comment(self, case_id: str, actor: str, body: str,
                          tenant: str | None = None) -> dict:
@@ -1609,7 +1671,11 @@ class PostgresStorage(Storage):
                 "INSERT INTO case_comments(tenant_id,case_id,actor,body) "
                 "VALUES (%s,%s,%s,%s) RETURNING id,case_id,ts,actor,body",
                 (tenant, str(case_id)[:64], str(actor)[:200], body[:10_000]))
-            return _serialize(dict(cur.fetchone()))
+            row = _serialize(dict(cur.fetchone()))
+            self._record_case_activity(
+                cur, tenant, case_id, actor, "comment",
+                {"comment_id": row["id"]})
+            return row
 
     def case_comments(self, case_id: str, limit: int = 200,
                       tenant: str | None = None) -> list[dict]:
@@ -1639,7 +1705,11 @@ class PostgresStorage(Storage):
                 "RETURNING id,case_id,ts,actor,kind,value,note",
                 (tenant, str(case_id)[:64], str(actor)[:200], kind,
                  value[:2000], (str(note)[:5000] if note else None)))
-            return _serialize(dict(cur.fetchone()))
+            row = _serialize(dict(cur.fetchone()))
+            self._record_case_activity(
+                cur, tenant, case_id, actor, "evidence",
+                {"evidence_id": row["id"], "kind": kind})
+            return row
 
     def case_evidence(self, case_id: str, limit: int = 200,
                       tenant: str | None = None) -> list[dict]:
@@ -1681,7 +1751,12 @@ class PostgresStorage(Storage):
                 "RETURNING id,case_id,ts,actor,filename,sha256,size,note",
                 (tenant, case_id, str(actor)[:200], filename, digest,
                  len(data), (str(note)[:5000] if note else None), stored))
-            return _serialize(dict(cur.fetchone()))
+            row = _serialize(dict(cur.fetchone()))
+            self._record_case_activity(
+                cur, tenant, case_id, actor, "attachment",
+                {"attachment_id": row["id"], "filename": filename,
+                 "sha256": digest, "size": len(data)})
+            return row
 
     def case_attachments(self, case_id: str, limit: int = 200,
                          tenant: str | None = None) -> list[dict]:
@@ -1718,7 +1793,8 @@ class PostgresStorage(Storage):
         return out
 
     def merge_cases(self, target: str, source: str,
-                    tenant: str | None = None) -> dict:
+                    tenant: str | None = None,
+                    actor: str | None = None) -> dict:
         target = str(target or "").strip()[:64]
         source = str(source or "").strip()[:64]
         if not target or not source:
@@ -1737,7 +1813,16 @@ class PostgresStorage(Storage):
                 "UPDATE case_attachments SET case_id=%s WHERE case_id=%s",
                 (target, source))
             attachments = cur.rowcount
-        self.set_case_state(source, status="closed", tenant=tenant)
+            if actor:
+                self._record_case_activity(
+                    cur, tenant, target, actor, "case.merge",
+                    {"source": source, "comments": comments,
+                     "evidence": evidence, "attachments": attachments})
+                self._record_case_activity(
+                    cur, tenant, source, actor, "case.merged",
+                    {"target": target})
+        self.set_case_state(source, status="closed", tenant=tenant,
+                            actor=actor)
         return {"target": target, "source": source, "comments": comments,
                 "evidence": evidence, "attachments": attachments,
                 "case": self.get_case_state(target, tenant=tenant)}
@@ -1799,8 +1884,8 @@ class PostgresStorage(Storage):
                         "sigma_rule") or [None])[0]})
         with self._cur(tenant) as cur:
             cur.execute(
-                "SELECT id,status,assignee,note,due,tenant_id,updated "
-                "FROM case_state")
+                "SELECT id,status,assignee,note,due,severity,category,"
+                "tenant_id,updated FROM case_state")
             states = {r["id"]: r for r in cur.fetchall()}
         for g in groups.values():
             g["id"] = self.case_key(g["title"], g["host"], g["bucket"],
@@ -1810,6 +1895,11 @@ class PostgresStorage(Storage):
             g["assignee"] = srow["assignee"] if srow else None
             g["note"] = srow["note"] if srow else None
             g["due"] = srow["due"].isoformat() if srow and srow["due"] else None
+            g["alert_severity"] = g["severity"]
+            if srow and srow["severity"] in order:
+                g["severity"] = srow["severity"]
+            g["category"] = srow["category"] if srow else None
+            g["case_severity"] = srow["severity"] if srow else None
             g["tenant"] = (srow["tenant_id"] if srow and srow["tenant_id"]
                            else self._tenant(tenant))
             g["updated"] = _iso(srow["updated"]) if srow else None

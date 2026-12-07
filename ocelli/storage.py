@@ -149,6 +149,8 @@ class Storage:
                 title    TEXT,
                 host     TEXT,
                 tenant   TEXT,
+                severity TEXT,
+                category TEXT,
                 updated  TEXT NOT NULL DEFAULT (datetime('now'))
             )
             """
@@ -204,7 +206,23 @@ class Storage:
             "CREATE INDEX IF NOT EXISTS idx_case_attachments_case "
             "ON case_attachments(case_id, id)"
         )
-        for column in ("due", "title", "host", "tenant"):
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS case_activity (
+                id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                case_id TEXT NOT NULL,
+                ts      TEXT NOT NULL DEFAULT (datetime('now')),
+                actor   TEXT NOT NULL,
+                action  TEXT NOT NULL,
+                detail  TEXT NOT NULL DEFAULT '{}'
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_case_activity_case "
+            "ON case_activity(case_id, id)"
+        )
+        for column in ("due", "title", "host", "tenant", "severity", "category"):
             try:
                 self._conn.execute(f"ALTER TABLE case_state ADD COLUMN {column} TEXT")
             except sqlite3.OperationalError:
@@ -1315,9 +1333,20 @@ class Storage:
                        assignee: str | None = None, note: str | None = None,
                        due: str | None = None, title: str | None = None,
                        host: str | None = None,
-                       tenant: str | None = None) -> dict:
+                       tenant: str | None = None,
+                       severity: str | None = None,
+                       category: str | None = None,
+                       actor: str | None = None) -> dict:
         if status is not None and status not in ("open", "ack", "closed"):
             raise ValueError("status must be open, ack or closed")
+        if severity is not None:
+            severity = str(severity).strip().upper() or None
+            if severity and severity not in (
+                    "CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"):
+                raise ValueError(
+                    "severity must be CRITICAL, HIGH, MEDIUM, LOW or INFO")
+        if category is not None:
+            category = str(category).strip()[:80] or None
         if due is not None:
             due = str(due).strip() or None
             if due:
@@ -1327,10 +1356,11 @@ class Storage:
                     raise ValueError("due must be an ISO date/datetime") from exc
         with self._lock:
             row = self._conn.execute(
-                "SELECT status, assignee, note, due, title, host, tenant "
-                "FROM case_state WHERE id=?", (case_id,)
+                "SELECT status, assignee, note, due, title, host, tenant, "
+                "severity, category FROM case_state WHERE id=?", (case_id,)
             ).fetchone()
-            cur = {
+            created = row is None
+            old = {
                 "status": row["status"] if row else "open",
                 "assignee": row["assignee"] if row else None,
                 "note": row["note"] if row else None,
@@ -1338,7 +1368,10 @@ class Storage:
                 "title": row["title"] if row else None,
                 "host": row["host"] if row else None,
                 "tenant": row["tenant"] if row else (tenant or "default"),
+                "severity": row["severity"] if row else None,
+                "category": row["category"] if row else None,
             }
+            cur = dict(old)
             if status is not None: cur["status"] = status
             if assignee is not None: cur["assignee"] = str(assignee)[:200]
             if note is not None: cur["note"] = str(note)[:10_000]
@@ -1346,29 +1379,55 @@ class Storage:
             if title is not None: cur["title"] = str(title)[:500]
             if host is not None: cur["host"] = str(host)[:200]
             if tenant is not None: cur["tenant"] = str(tenant)[:64] or "default"
+            if severity is not None: cur["severity"] = severity
+            if category is not None: cur["category"] = category
             self._conn.execute(
                 """INSERT INTO case_state
                      (id, status, assignee, note, due, title, host, tenant,
-                      updated)
-                   VALUES (?,?,?,?,?,?,?,?,datetime('now'))
+                      severity, category, updated)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,datetime('now'))
                    ON CONFLICT(id) DO UPDATE SET
                      status=excluded.status, assignee=excluded.assignee,
                      note=excluded.note, due=excluded.due,
                      title=excluded.title, host=excluded.host,
-                     tenant=excluded.tenant,
-                     updated=datetime('now')""",
+                     tenant=excluded.tenant, severity=excluded.severity,
+                     category=excluded.category, updated=datetime('now')""",
                 (case_id, cur["status"], cur["assignee"], cur["note"],
-                 cur["due"], cur["title"], cur["host"], cur["tenant"]),
+                 cur["due"], cur["title"], cur["host"], cur["tenant"],
+                 cur["severity"], cur["category"]),
             )
+            if actor:
+                fields = ("status", "assignee", "due", "title", "host",
+                          "severity", "category")
+                changes = {
+                    key: {"from": old.get(key), "to": cur.get(key)}
+                    for key in fields if old.get(key) != cur.get(key)
+                }
+                action = "case.create" if created else "case.update"
+                detail = {
+                    "status": cur["status"], "severity": cur["severity"],
+                    "category": cur["category"],
+                } if created else {"changes": changes}
+                if created or changes:
+                    self._record_case_activity(
+                        case_id, actor, action, detail)
             self._conn.commit()
         return {"id": case_id, **cur}
+
+    def _record_case_activity(self, case_id: str, actor: str,
+                              action: str, detail: dict | None = None) -> None:
+        self._conn.execute(
+            "INSERT INTO case_activity(case_id,actor,action,detail) "
+            "VALUES (?,?,?,?)",
+            (str(case_id)[:64], str(actor)[:200], str(action)[:80],
+             json.dumps(detail or {}, sort_keys=True)))
 
     def get_case_state(self, case_id: str,
                        tenant: str | None = None) -> dict:
         with self._lock:
             row = self._conn.execute(
                 "SELECT status, assignee, note, due, title, host, tenant, "
-                "updated FROM case_state WHERE id=?",
+                "severity, category, updated FROM case_state WHERE id=?",
                 (case_id,),
             ).fetchone()
         return {
@@ -1379,9 +1438,29 @@ class Storage:
             "due": row["due"] if row else None,
             "title": row["title"] if row else None,
             "host": row["host"] if row else None,
+            "severity": row["severity"] if row else None,
+            "category": row["category"] if row else None,
             "tenant": row["tenant"] if row else None,
             "updated": row["updated"] if row else None,
         }
+
+    def case_activity(self, case_id: str, limit: int = 500,
+                      tenant: str | None = None) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id,case_id,ts,actor,action,detail FROM case_activity "
+                "WHERE case_id=? ORDER BY id ASC LIMIT ?",
+                (str(case_id)[:64], max(1, min(int(limit), 1000))),
+            ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["detail"] = json.loads(item.get("detail") or "{}")
+            except (TypeError, ValueError):
+                item["detail"] = {}
+            out.append(item)
+        return out
 
     def add_case_comment(self, case_id: str, actor: str, body: str,
                          tenant: str | None = None) -> dict:
@@ -1393,6 +1472,8 @@ class Storage:
                 "INSERT INTO case_comments (case_id, actor, body) VALUES (?,?,?)",
                 (str(case_id)[:64], str(actor)[:200], body[:10_000]),
             )
+            self._record_case_activity(
+                case_id, actor, "comment", {"comment_id": cur.lastrowid})
             self._conn.commit()
             row = self._conn.execute(
                 "SELECT id, case_id, ts, actor, body FROM case_comments WHERE id=?",
@@ -1427,6 +1508,9 @@ class Storage:
                 (str(case_id)[:64], str(actor)[:200], kind,
                  value[:2000], (str(note)[:5000] if note else None)),
             )
+            self._record_case_activity(
+                case_id, actor, "evidence",
+                {"evidence_id": cur.lastrowid, "kind": kind})
             self._conn.commit()
             row = self._conn.execute(
                 "SELECT id, case_id, ts, actor, kind, value, note "
@@ -1480,6 +1564,10 @@ class Storage:
                 (case_id, str(actor)[:200], filename, digest, len(data),
                  (str(note)[:5000] if note else None), stored),
             )
+            self._record_case_activity(
+                case_id, actor, "attachment",
+                {"attachment_id": cur.lastrowid, "filename": filename,
+                 "sha256": digest, "size": len(data)})
             self._conn.commit()
             row = self._conn.execute(
                 "SELECT id, case_id, ts, actor, filename, sha256, size, note "
@@ -1525,7 +1613,8 @@ class Storage:
         return out
 
     def merge_cases(self, target: str, source: str,
-                    tenant: str | None = None) -> dict:
+                    tenant: str | None = None,
+                    actor: str | None = None) -> dict:
         """Move comments/evidence from source into target and close source."""
         target = str(target or "").strip()[:64]
         source = str(source or "").strip()[:64]
@@ -1539,12 +1628,12 @@ class Storage:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with self._lock:
             trow = self._conn.execute(
-                "SELECT status, assignee, note, due, title, host, tenant "
-                "FROM case_state WHERE id=?", (target,),
+                "SELECT status, assignee, note, due, title, host, tenant, "
+                "severity, category FROM case_state WHERE id=?", (target,),
             ).fetchone()
             srow = self._conn.execute(
-                "SELECT status, assignee, note, due, title, host, tenant "
-                "FROM case_state WHERE id=?", (source,),
+                "SELECT status, assignee, note, due, title, host, tenant, "
+                "severity, category FROM case_state WHERE id=?", (source,),
             ).fetchone()
             t = dict(trow) if trow else {}
             s = dict(srow) if srow else {}
@@ -1552,6 +1641,8 @@ class Storage:
             host = t.get("host") or s.get("host")
             assignee = t.get("assignee") or s.get("assignee")
             due = t.get("due") or s.get("due")
+            severity = t.get("severity") or s.get("severity")
+            category = t.get("category") or s.get("category")
             status = t.get("status") or "open"
             tenant = t.get("tenant") or s.get("tenant") or "default"
             note = t.get("note") or ""
@@ -1562,14 +1653,16 @@ class Storage:
             self._conn.execute(
                 """INSERT INTO case_state
                      (id, status, assignee, note, due, title, host, tenant,
-                      updated)
-                   VALUES (?,?,?,?,?,?,?,?,datetime('now'))
+                      severity, category, updated)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,datetime('now'))
                    ON CONFLICT(id) DO UPDATE SET
                      status=excluded.status, assignee=excluded.assignee,
                      note=excluded.note, due=excluded.due,
                      title=excluded.title, host=excluded.host,
-                     tenant=excluded.tenant, updated=datetime('now')""",
-                (target, status, assignee, note, due, title, host, tenant),
+                     tenant=excluded.tenant, severity=excluded.severity,
+                     category=excluded.category, updated=datetime('now')""",
+                (target, status, assignee, note, due, title, host, tenant,
+                 severity, category),
             )
             source_note = (s.get("note") or "").strip()
             marker = f"Merged into {target} on {now}."
@@ -1577,13 +1670,15 @@ class Storage:
             self._conn.execute(
                 """INSERT INTO case_state
                      (id, status, assignee, note, due, title, host, tenant,
-                      updated)
-                   VALUES (?, 'closed', ?, ?, NULL, ?, ?, ?, datetime('now'))
+                      severity, category, updated)
+                   VALUES (?, 'closed', ?, ?, NULL, ?, ?, ?, ?, ?, datetime('now'))
                    ON CONFLICT(id) DO UPDATE SET
                      status='closed', note=excluded.note, due=NULL,
-                     tenant=excluded.tenant, updated=datetime('now')""",
+                     tenant=excluded.tenant, severity=excluded.severity,
+                     category=excluded.category, updated=datetime('now')""",
                 (source, s.get("assignee"), source_note[:10_000],
-                 s.get("title"), s.get("host"), tenant),
+                 s.get("title"), s.get("host"), tenant,
+                 s.get("severity"), s.get("category")),
             )
             comments = self._conn.execute(
                 "UPDATE case_comments SET case_id=? WHERE case_id=?",
@@ -1597,6 +1692,13 @@ class Storage:
                 "UPDATE case_attachments SET case_id=? WHERE case_id=?",
                 (target, source),
             ).rowcount
+            if actor:
+                self._record_case_activity(
+                    target, actor, "case.merge",
+                    {"source": source, "comments": comments,
+                     "evidence": evidence, "attachments": attachments})
+                self._record_case_activity(
+                    source, actor, "case.merged", {"target": target})
             self._conn.commit()
         merged = self.get_case_state(target)
         return {
@@ -1867,8 +1969,8 @@ class Storage:
                 })
         with self._lock:
             states = {r["id"]: r for r in self._conn.execute(
-                "SELECT id, status, assignee, note, due, tenant, updated "
-                "FROM case_state"
+                "SELECT id, status, assignee, note, due, tenant, severity, "
+                "category, updated FROM case_state"
             ).fetchall()}
         for g in groups.values():
             g["id"] = self.case_key(g["title"], g["host"], g["bucket"],
@@ -1878,6 +1980,11 @@ class Storage:
             g["assignee"] = srow["assignee"] if srow else None
             g["note"] = srow["note"] if srow else None
             g["due"] = srow["due"] if srow else None
+            g["alert_severity"] = g["severity"]
+            if srow and srow["severity"] in order:
+                g["severity"] = srow["severity"]
+            g["case_severity"] = srow["severity"] if srow else None
+            g["category"] = srow["category"] if srow else None
             g["tenant"] = (srow["tenant"] if srow and srow["tenant"]
                            else tenant or "default")
             g["updated"] = srow["updated"] if srow else None

@@ -1150,6 +1150,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 "comments": self.storage.case_comments(case_id, tenant=self._tenant_filter()),
                 "evidence": self.storage.case_evidence(case_id, tenant=self._tenant_filter()),
                 "attachments": self.storage.case_attachments(case_id, tenant=self._tenant_filter()),
+                "activity": self.storage.case_activity(case_id, tenant=self._tenant_filter()),
             })
         elif path.startswith("/api/cases/"):
             if not self._ok("read"):
@@ -1162,6 +1163,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 "comments": self.storage.case_comments(case_id, tenant=self._tenant_filter()),
                 "evidence": self.storage.case_evidence(case_id, tenant=self._tenant_filter()),
                 "attachments": self.storage.case_attachments(case_id, tenant=self._tenant_filter()),
+                "activity": self.storage.case_activity(case_id, tenant=self._tenant_filter()),
             })
         elif path == "/api/mitre":
             self._json(200, mitre.aggregate(
@@ -1425,7 +1427,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             if not self._case_ok(source_id):
                 self._json(404, {"error": "not found"}); return
             try:
-                merged = self.storage.merge_cases(target, source_id, tenant=self._tenant_filter())
+                merged = self.storage.merge_cases(
+                    target, source_id, tenant=self._tenant_filter(),
+                    actor=self._actor())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("case_merge", target=target,
@@ -1495,7 +1499,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 state = self.storage.set_case_state(
                     case_id, body.get("status"), body.get("assignee"),
                     body.get("note"), body.get("due"), body.get("title"),
-                    body.get("host"), self._tenant_filter())
+                    body.get("host"), self._tenant_filter(),
+                    body.get("severity"), body.get("category"), self._actor())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("case_state", target=case_id, detail=state)
