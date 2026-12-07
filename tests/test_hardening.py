@@ -1747,3 +1747,18 @@ def test_device_inventory_stable_filter(tmp_path: Path):
     )
     assert res["total"] == 1
     assert res["hits"][0]["data"]["device"]["mac"] == "aa:bb:cc:dd:ee:01"
+
+
+def test_user_passwd_missing_account_is_a_clean_error(tmp_path, capsys):
+    from types import SimpleNamespace
+    from ocelli.cli import _cmd_user
+    args = SimpleNamespace(
+        action="passwd", users_file=str(tmp_path / "users.json"),
+        username="nobody", password="new-password",
+        config=str(tmp_path / "missing-server.json"),
+        revoke_tokens=False, sso=False,
+    )
+    assert _cmd_user(args) == 2
+    err = capsys.readouterr().err
+    assert "no such user" in err
+    assert "Traceback" not in err

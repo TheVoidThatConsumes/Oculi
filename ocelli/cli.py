@@ -300,6 +300,9 @@ def _cmd_user(args) -> int:
 
     users_file = _users_path(args)
     auth = Auth(users_file)
+    if auth.startup_error:
+        print(f"error: {auth.startup_error}", file=sys.stderr)
+        return 2
 
     def audit(action: str, target: str, detail: dict | None = None) -> None:
         path = users_file.parent / "user-audit.jsonl"
@@ -404,8 +407,12 @@ def _cmd_user(args) -> int:
         if not password:
             print("a password is required", file=sys.stderr)
             return 2
-        auth.set_password(args.username, password,
-                           revoke_tokens=getattr(args, "revoke_tokens", False))
+        try:
+            auth.set_password(args.username, password,
+                              revoke_tokens=getattr(args, "revoke_tokens", False))
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         audit("user_passwd", args.username,
               {"revoke_tokens": bool(getattr(args, "revoke_tokens", False))})
         print(f"password updated for {args.username!r}"
@@ -430,7 +437,11 @@ def _cmd_user(args) -> int:
         return 0
 
     if args.action == "token":
-        token = auth.issue_token(args.username)
+        try:
+            token = auth.issue_token(args.username)
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         audit("user_token_issue", args.username)
         print(token)
         return 0
