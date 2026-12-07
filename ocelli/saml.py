@@ -12,6 +12,7 @@ import secrets
 import time
 import zlib
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 from urllib.parse import urlencode
 from xml.sax.saxutils import escape
 
@@ -52,6 +53,13 @@ class SAMLClient:
             raise SAMLError(
                 "auth.saml requires sp_entity_id, acs_url, sso_url, "
                 "idp_entity_id, and idp_cert")
+        for label, url in (("acs_url", self.acs_url),
+                           ("sso_url", self.sso_url)):
+            parsed = urlparse(url)
+            if parsed.scheme == "http" and parsed.hostname not in (
+                    "localhost", "127.0.0.1", "::1"):
+                raise SAMLError(
+                    f"auth.saml {label} must use HTTPS outside loopback")
         try:
             from pathlib import Path
             if Path(self.idp_cert).exists():

@@ -1722,3 +1722,11 @@ def test_wyrm_device_inventory_contract():
     bad["event_type"] = "alert"
     with pytest.raises(ValidationError):
         validate_event_contract(bad)
+
+
+def test_agent_refuses_plaintext_http_outside_loopback():
+    from ocelli import agent
+    with pytest.raises(ValueError, match="HTTPS"):
+        agent.Shipper("http://sensor.example:6969")
+    agent.Shipper("http://127.0.0.1:6969")
+    agent.Shipper("https://sensor.example:6969")

@@ -47,6 +47,11 @@ class Shipper:
         parsed = urlparse(self.server_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError(f"server_url must be http(s), got {server_url!r}")
+        if parsed.scheme == "http" and parsed.hostname not in (
+                "localhost", "127.0.0.1", "::1"):
+            raise ValueError(
+                "server_url must use HTTPS outside loopback; the server "
+                "rejects plaintext ingest")
         self.token = token
         self.dead_letter_path = Path(dead_letter_path) if dead_letter_path else None
         self.ctx = ssl.create_default_context()
