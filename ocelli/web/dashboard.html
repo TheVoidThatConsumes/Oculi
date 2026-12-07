@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ocelli</title>
 <link rel="icon" id="favicon" href="/static/icons/favicon.svg?v=3" type="image/svg+xml">
-<link rel="stylesheet" href="/static/styles.css?v=10">
+<link rel="stylesheet" href="/static/styles.css?v=11">
 <style>
   html{background:#fff}
   #boot{position:fixed;inset:0;z-index:3000;display:flex;align-items:center;justify-content:center;background:#fff;color:#0f172a;font-family:system-ui,sans-serif}
@@ -55,10 +55,10 @@
     <div class="nav" data-sec="cases" title="Cases"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l3-4h6l2 4"/></svg></span><span class="nav-label">Cases</span></div>
     <div class="nav" data-sec="events" title="Events"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg></span><span class="nav-label">Events</span></div>
     <div class="nav" data-sec="network" title="Network"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><line x1="7" y1="11" x2="17" y2="6"/><line x1="7" y1="13" x2="17" y2="18"/></svg></span><span class="nav-label">Network</span></div>
+    <div class="nav" data-sec="wyrmwood" id="nav-wyrm" title="Wyrmwood" hidden><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12a7 7 0 0 1 14 0"/><path d="M8 12a4 4 0 0 1 8 0"/><circle cx="12" cy="12" r="1.4"/><path d="M12 13.5V20"/></svg></span><span class="nav-label">Wyrmwood</span></div>
     <div class="nav-group">Analyze</div>
     <div class="nav" data-sec="hunting" title="Threat hunting"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/></svg></span><span class="nav-label">Threat hunting</span></div>
     <div class="nav" data-sec="mitre" title="MITRE ATT&amp;CK"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/></svg></span><span class="nav-label">MITRE ATT&amp;CK</span></div>
-    <div class="nav" data-sec="wyrmwood" id="nav-wyrm" title="Wyrmwood" hidden><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12a7 7 0 0 1 14 0"/><path d="M8 12a4 4 0 0 1 8 0"/><circle cx="12" cy="12" r="1.4"/><path d="M12 13.5V20"/></svg></span><span class="nav-label">Wyrmwood</span></div>
     <div class="nav-group">Admin</div>
     <div class="nav" data-sec="setup" title="Setup"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5h11M9 12h11M9 19h11"/><path d="m3 5 1 1 2-2M3 12l1 1 2-2M3 19l1 1 2-2"/></svg></span><span class="nav-label">Setup</span></div>
     <div class="nav" data-sec="settings" title="Settings"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.64 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.16.38.5.67.95.78H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.22z"/></svg></span><span class="nav-label">Settings</span></div>
@@ -146,6 +146,6 @@
   </form>
 </div>
 
-<script type="module" src="/static/main.js?v=10"></script>
+<script type="module" src="/static/main.js?v=11"></script>
 </body>
 </html>

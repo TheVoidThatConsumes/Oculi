@@ -188,6 +188,55 @@ def test_postgres_content_registry_install_and_idempotency(pg, tmp_path: Path):
         s.close()
 
 
+def test_postgres_first_class_case_object(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path),
+                        tenant="tenant-a")
+    try:
+        case = s.create_case(
+            "Credential theft", tenant="tenant-a", severity="high",
+            alert_ids=["alert-1"],
+            observables=[{"type": "ip", "value": "192.0.2.10"}],
+            idempotency_key="pg-case-1", actor="alice")
+        assert case["tenant"] == "tenant-a"
+        assert case["alert_count"] == 1
+        assert case["observable_count"] == 1
+        again = s.create_case(
+            "Ignored", tenant="tenant-a", idempotency_key="pg-case-1")
+        assert again["id"] == case["id"]
+        updated = s.update_case(
+            case["id"], tenant="tenant-a", status="acknowledged",
+            actor="bob")
+        assert updated["acknowledged_at"]
+        assert s.get_case(case["id"], tenant="tenant-b") is None
+        observed = s.add_case_observable(
+            case["id"], tenant="tenant-a", kind="domain",
+            value="example.test", actor="alice")
+        assert observed["observable_count"] == 2
+    finally:
+        s.close()
+
+
+def test_postgres_backfill_groups_legacy_case_state(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path),
+                        tenant="tenant-backfill")
+    try:
+        s.set_case_state("bucket-1", status="ack", title="Legacy alert",
+                         host="sensor-a", tenant="tenant-backfill",
+                         severity="HIGH")
+        s.set_case_state("bucket-2", status="closed", title="Legacy alert",
+                         host="sensor-a", tenant="tenant-backfill",
+                         severity="HIGH")
+        assert s.backfill_legacy_cases(actor="migration") == 1
+        cases = s.list_cases(tenant="tenant-backfill")
+        assert len(cases) == 1
+        assert cases[0]["status"] == "closed"
+        assert s.backfill_legacy_cases(actor="migration") == 0
+    finally:
+        s.close()
+
+
 def test_postgres_geoip_backfill_updates_clear_metadata(pg, tmp_path: Path):
     assert PostgresStorage._field_sql(
         "data.geoip.src_ip.iso") == "payload_meta->>'geoip_src_iso'"

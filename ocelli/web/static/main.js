@@ -174,8 +174,8 @@ async function loadWyrmwood(force = false) {
   const q = {
     size: 50, offset: 0, event_types: ['alert'],
     filters: [{ field: 'source', op: 'in',
-                value: ['wyrm', 'wyrm-ids', 'wyrm-vpn', 'wyrm-honeypot',
-                        'wyrm-rf'] }],
+                value: ['wyrm', 'wyrm-ids', 'wyrm-nids', 'wyrm-nsm',
+                        'wyrm-vpn', 'wyrm-honeypot', 'wyrm-rf'] }],
     interval: intervalFor(s().range),
     aggs: [
       { name: 'by_source', type: 'terms', field: 'source', size: 10 },

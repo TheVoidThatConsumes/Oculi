@@ -335,15 +335,18 @@ ocelli rules test --config server.json --limit 20000 --json
   a WAL checkpoint; case attachments follow the same window.
   `storage.vacuum_interval_days` reclaims deleted pages periodically (`0`
   disables VACUUM).
-- **Cases** — alerts are grouped by signature + host inside
-  `cases.window_seconds` (default 86400, `0` = all retained alerts). Cases
-  carry status, assignee, note, an ISO due date, severity, and category;
-  comments and structured evidence (`link`, `hash`, `path`, `text`) are
-  stored separately. Case creation, field changes, comments, evidence,
-  attachments, and merges are recorded in the case activity stream. Overdue
-  open cases emit a throttled `CASE-SLA` alert, duplicate cases can be merged
-  without losing history, the case flyout shows the host/entity timeline,
-  related cases sharing entities, and bounded evidence attachments, and a
+- **Cases** — the grouped view at `GET /api/cases` is the triage queue:
+  alerts are grouped by signature + host inside `cases.window_seconds`
+  (default 86400, `0` = all retained alerts). Grouped state carries status,
+  assignee, note, an ISO due date, severity, and category. First-class cases
+  at `/api/v1/cases` have a stable UUID, tenant, SLA timestamps, linked alerts,
+  observables, and activity. Comments and structured evidence (`link`, `hash`,
+  `path`, `text`) are stored separately. Case creation, field changes,
+  comments, evidence, attachments, and merges are recorded in the case
+  activity stream. Overdue open cases emit a throttled `CASE-SLA` alert,
+  duplicate cases can be merged without losing history, the case flyout shows
+  the host/entity timeline, related cases sharing entities, and bounded
+  evidence attachments, and a
   case can be exported as JSON. All mutations are admin/analyst actions and
   are audited. Attachments are capped
   at 8 MiB, stored in the configured backend so `ocelli backup` includes them,
@@ -532,6 +535,9 @@ fetch only — nothing is downloaded automatically.
 | `GET/POST/DELETE` | `/api/searches` | saved searches |
 | `GET` | `/api/status` | counts, source health/staleness, ingest quality |
 | `GET` | `/api/v1/content/packs` | active content pack, rules, correlations, and install history |
+| `GET/POST` | `/api/v1/cases` | list or create first-class cases |
+| `GET/POST` | `/api/v1/cases/<uuid>` | read or update a case |
+| `POST` | `/api/v1/cases/<uuid>/observables` | add a case observable |
 | `GET/POST` | `/api/wyrm/profiles` | list or issue local VPN profile metadata |
 | `POST` | `/api/wyrm/profiles/<id>/rotate` | revoke and reissue a local VPN profile |
 | `DELETE` | `/api/wyrm/profiles/<id>` | revoke a local VPN profile |

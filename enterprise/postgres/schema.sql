@@ -196,6 +196,64 @@ CREATE TABLE IF NOT EXISTS case_state (
     PRIMARY KEY (tenant_id, id)
 );
 
+CREATE TABLE IF NOT EXISTS cases (
+    tenant_id        TEXT NOT NULL REFERENCES tenants(id),
+    id               TEXT NOT NULL,
+    title            TEXT NOT NULL,
+    summary          TEXT,
+    status           TEXT NOT NULL DEFAULT 'open',
+    severity         TEXT,
+    category         TEXT,
+    assignee         TEXT,
+    created_by       TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    acknowledged_at  TIMESTAMPTZ,
+    investigating_at TIMESTAMPTZ,
+    resolved_at      TIMESTAMPTZ,
+    closed_at        TIMESTAMPTZ,
+    sla_due_at       TIMESTAMPTZ,
+    idempotency_key  TEXT,
+    legacy_key       TEXT,
+    PRIMARY KEY (tenant_id, id),
+    UNIQUE (tenant_id, idempotency_key),
+    UNIQUE (tenant_id, legacy_key)
+);
+
+CREATE INDEX IF NOT EXISTS cases_tenant_status
+    ON cases (tenant_id, status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS case_alerts (
+    tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    case_id   TEXT NOT NULL,
+    alert_id  TEXT NOT NULL,
+    role      TEXT NOT NULL DEFAULT 'primary',
+    added_by  TEXT,
+    added_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, case_id, alert_id)
+);
+
+CREATE INDEX IF NOT EXISTS case_alerts_tenant_alert
+    ON case_alerts (tenant_id, alert_id);
+
+CREATE TABLE IF NOT EXISTS case_observables (
+    id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id  TEXT NOT NULL REFERENCES tenants(id),
+    case_id    TEXT NOT NULL,
+    type       TEXT NOT NULL,
+    value      TEXT NOT NULL,
+    source     TEXT,
+    confidence INTEGER,
+    first_seen TIMESTAMPTZ,
+    last_seen  TIMESTAMPTZ,
+    added_by   TEXT,
+    added_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (tenant_id, case_id, type, value)
+);
+
+CREATE INDEX IF NOT EXISTS case_observables_tenant_type
+    ON case_observables (tenant_id, type, value);
+
 CREATE TABLE IF NOT EXISTS case_comments (
     id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
@@ -373,6 +431,9 @@ CREATE INDEX IF NOT EXISTS reports_tenant
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE alert_index ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_alerts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_observables ENABLE ROW LEVEL SECURITY;
 ALTER TABLE case_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE case_comments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ingest_rejects ENABLE ROW LEVEL SECURITY;
@@ -403,6 +464,21 @@ CREATE POLICY tenant_isolation ON alert_index
 
 DROP POLICY IF EXISTS tenant_isolation ON case_state;
 CREATE POLICY tenant_isolation ON case_state
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON cases;
+CREATE POLICY tenant_isolation ON cases
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON case_alerts;
+CREATE POLICY tenant_isolation ON case_alerts
+    USING (tenant_id = current_setting('ocelli.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+
+DROP POLICY IF EXISTS tenant_isolation ON case_observables;
+CREATE POLICY tenant_isolation ON case_observables
     USING (tenant_id = current_setting('ocelli.tenant_id', true))
     WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
 
@@ -479,7 +555,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE
        case_evidence, case_attachments, case_activity, saved_objects, saved_searches,
        reports, meta, alert_state, tenant_keys, dashboard_entities,
        dashboard_daily, content_packs, content_rules, content_correlations,
-       content_installs
+       content_installs, cases, case_alerts, case_observables
     TO ocelli_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ocelli_app;
 GRANT SELECT, INSERT ON tenants TO ocelli_app;

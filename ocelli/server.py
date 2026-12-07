@@ -728,6 +728,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         except (TypeError, ValueError):
             return 0
 
+    @staticmethod
+    def _case_uuid_ok(case_id: str) -> bool:
+        return bool(re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+            str(case_id or "")))
+
     def _case_ok(self, case_id: str) -> bool:
         """Reject cross-tenant case IDs when tenancy is enabled."""
         if not self.tenancy_enabled:
@@ -738,6 +744,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         state = self.storage.get_case_state(case_id, tenant=self._tenant_filter())
         if state.get("tenant"):
             return state["tenant"] == tenant
+        if self.storage.get_case(case_id, tenant=tenant):
+            return True
         for window in (0, self.case_window_seconds):
             if any(g.get("id") == case_id for g in self.storage.cases(
                     limit=500, window_seconds=window, tenant=tenant)):
@@ -2313,6 +2321,32 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                  "kind": "siem", "data": "/events"}]
 
     def _control_get(self, path: str) -> None:
+        if path == "/api/v1/cases":
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            qs = parse_qs(urlparse(self.path).query)
+            status = qs.get("status", [""])[0] or None
+            try:
+                limit = int(qs.get("limit", ["200"])[0])
+            except (TypeError, ValueError):
+                self._json(400, {"error": "limit must be an integer"}); return
+            try:
+                cases = self.storage.list_cases(
+                    tenant=self._tenant_filter(), status=status, limit=limit)
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._json(200, {"cases": cases}); return
+        if path.startswith("/api/v1/cases/"):
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            case_id = path[len("/api/v1/cases/"):].strip("/")
+            if not self._case_uuid_ok(case_id):
+                self._json(404, {"error": "not found"}); return
+            case = self.storage.get_case(
+                case_id, tenant=self._tenant_filter())
+            if not case:
+                self._json(404, {"error": "not found"}); return
+            self._json(200, case); return
         if path == "/api/v1/content/packs":
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -2439,6 +2473,77 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(400, {"error": str(exc)}); return
             self._audit("setup_admin", target=username, critical=True)
             self._json(200, control.setup_state(self)); return
+
+        if path == "/api/v1/cases":
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            try:
+                case = self.storage.create_case(
+                    body.get("title"),
+                    tenant=self._tenant_filter(),
+                    summary=body.get("summary"),
+                    severity=body.get("severity"),
+                    category=body.get("category"),
+                    assignee=body.get("assignee"),
+                    alert_ids=body.get("alert_ids") or [],
+                    observables=body.get("observables") or [],
+                    sla_due_at=body.get("sla_due_at"),
+                    idempotency_key=(body.get("idempotency_key")
+                                     or self.headers.get("Idempotency-Key")),
+                    actor=self._actor())
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._audit("case_create", target=case["id"],
+                        detail={"severity": case.get("severity"),
+                                "category": case.get("category")})
+            self._json(201, case); return
+
+        if path.startswith("/api/v1/cases/"):
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            rest = path[len("/api/v1/cases/"):].strip("/")
+            if rest.endswith("/observables"):
+                case_id = rest[:-len("/observables")]
+                if not self._case_uuid_ok(case_id):
+                    self._json(404, {"error": "not found"}); return
+                try:
+                    case = self.storage.add_case_observable(
+                        case_id, tenant=self._tenant_filter(),
+                        kind=body.get("type") or body.get("kind"),
+                        value=body.get("value"),
+                        source=body.get("source"),
+                        confidence=body.get("confidence"),
+                        first_seen=body.get("first_seen"),
+                        last_seen=body.get("last_seen"),
+                        actor=self._actor())
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)}); return
+                if not case:
+                    self._json(404, {"error": "not found"}); return
+                self._audit("case_observable_add", target=case_id)
+                self._json(200, case); return
+            case_id = rest
+            if not self._case_uuid_ok(case_id):
+                self._json(404, {"error": "not found"}); return
+            try:
+                case = self.storage.update_case(
+                    case_id, tenant=self._tenant_filter(),
+                    status=body.get("status"),
+                    assignee=body.get("assignee"),
+                    severity=body.get("severity"),
+                    category=body.get("category"),
+                    summary=body.get("summary"),
+                    title=body.get("title"),
+                    sla_due_at=body.get("sla_due_at"),
+                    actor=self._actor())
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            if not case:
+                self._json(404, {"error": "not found"}); return
+            self._audit("case_update", target=case_id,
+                        detail={"status": case.get("status")})
+            self._json(200, case); return
+
         if not self._ok("admin"):
             self._json(401, {"error": "unauthorized"}); return
         if path == "/api/v1/system/setup/draft":
@@ -3051,6 +3156,13 @@ def run(config_path: str) -> None:
         )
     else:
         raise SystemExit(f"ocelli: unknown storage.backend {backend!r}")
+
+    try:
+        backfilled = storage.backfill_legacy_cases(actor="migration")
+        if backfilled:
+            print(f"ocelli: backfilled {backfilled} legacy case groups")
+    except Exception as exc:  # noqa: BLE001
+        print(f"ocelli: legacy case backfill skipped: {exc}", file=sys.stderr)
 
     global WEB_DIR, STATIC_DIR, DASHBOARD
     WEB_DIR = resolve_web_dir(cfg)

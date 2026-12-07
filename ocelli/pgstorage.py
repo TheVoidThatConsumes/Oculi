@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 from queue import Empty, LifoQueue
 from contextlib import contextmanager
 from pathlib import Path
@@ -1387,6 +1388,388 @@ class PostgresStorage(Storage):
                 "INSERT INTO meta(tenant_id,key,value) VALUES (%s,%s,%s::jsonb) "
                 "ON CONFLICT (tenant_id,key) DO UPDATE SET value=EXCLUDED.value",
                 (self.default_tenant, key, _dump(value)))
+
+    # ---- first-class cases -------------------------------------------------
+    def _case_detail_pg(self, cur, case_id: str, tenant: str):
+        cur.execute(
+            "SELECT * FROM cases WHERE tenant_id=%s AND id=%s",
+            (tenant, str(case_id)))
+        row = cur.fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        item["tenant"] = item.get("tenant_id")
+        for key in ("created_at", "updated_at", "acknowledged_at",
+                    "investigating_at", "resolved_at", "closed_at",
+                    "sla_due_at"):
+            item[key] = _iso(item.get(key))
+        cur.execute(
+            "SELECT alert_id, role, added_by, added_at FROM case_alerts "
+            "WHERE tenant_id=%s AND case_id=%s ORDER BY added_at, alert_id",
+            (tenant, str(case_id)))
+        alerts = [dict(r) for r in cur.fetchall()]
+        for alert in alerts:
+            alert["added_at"] = _iso(alert.get("added_at"))
+        cur.execute(
+            "SELECT id, type, value, source, confidence, first_seen, "
+            "last_seen, added_by, added_at FROM case_observables "
+            "WHERE tenant_id=%s AND case_id=%s ORDER BY id",
+            (tenant, str(case_id)))
+        observables = [dict(r) for r in cur.fetchall()]
+        for observable in observables:
+            observable["first_seen"] = _iso(observable.get("first_seen"))
+            observable["last_seen"] = _iso(observable.get("last_seen"))
+            observable["added_at"] = _iso(observable.get("added_at"))
+        cur.execute(
+            "SELECT id, case_id, ts, actor, action, detail FROM case_activity "
+            "WHERE tenant_id=%s AND case_id=%s ORDER BY id ASC LIMIT 500",
+            (tenant, str(case_id)))
+        activity = [dict(r) for r in cur.fetchall()]
+        for entry in activity:
+            entry["ts"] = _iso(entry.get("ts"))
+            if isinstance(entry.get("detail"), str):
+                try:
+                    entry["detail"] = json.loads(entry["detail"])
+                except ValueError:
+                    entry["detail"] = {}
+        item["alerts"] = alerts
+        item["observables"] = observables
+        item["activity"] = activity
+        item["alert_count"] = len(alerts)
+        item["observable_count"] = len(observables)
+        return item
+
+    def _insert_case_alerts_pg(self, cur, case_id: str, tenant: str,
+                               alert_ids: list, actor: str) -> None:
+        seen = set()
+        for item in alert_ids:
+            if isinstance(item, dict):
+                alert_id = str(item.get("id") or item.get("alert_id") or "")
+                role = str(item.get("role") or "primary")
+            else:
+                alert_id = str(item or "")
+                role = "primary"
+            alert_id = alert_id.strip()[:200]
+            if not alert_id or alert_id in seen:
+                continue
+            seen.add(alert_id)
+            if role not in ("primary", "related"):
+                role = "primary"
+            cur.execute(
+                "INSERT INTO case_alerts "
+                "(tenant_id, case_id, alert_id, role, added_by) "
+                "VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                (tenant, case_id, alert_id, role, str(actor)[:200]))
+
+    def _insert_case_observables_pg(self, cur, case_id: str, tenant: str,
+                                    observables: list, actor: str) -> None:
+        for item in observables:
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("type") or item.get("kind") or "").strip()[:64]
+            value = str(item.get("value") or "").strip()[:500]
+            if not kind or not value:
+                continue
+            confidence = item.get("confidence")
+            try:
+                confidence = int(confidence) if confidence is not None else None
+            except (TypeError, ValueError):
+                confidence = None
+            cur.execute(
+                "INSERT INTO case_observables "
+                "(tenant_id, case_id, type, value, source, confidence, "
+                "first_seen, last_seen, added_by) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT DO NOTHING",
+                (tenant, case_id, kind, value,
+                 str(item.get("source") or "")[:200] or None, confidence,
+                 item.get("first_seen"), item.get("last_seen"),
+                 str(actor)[:200]))
+
+    def create_case(self, title: str, *, tenant: str | None = None,
+                    summary: str | None = None, severity: str | None = None,
+                    category: str | None = None, assignee: str | None = None,
+                    alert_ids: list | None = None,
+                    observables: list | None = None,
+                    sla_due_at: str | None = None,
+                    idempotency_key: str | None = None,
+                    actor: str = "system") -> dict:
+        title = str(title or "").strip()[:500]
+        if not title:
+            raise ValueError("case title is required")
+        if alert_ids is not None and not isinstance(alert_ids, list):
+            raise ValueError("alert_ids must be an array")
+        if observables is not None and not isinstance(observables, list):
+            raise ValueError("observables must be an array")
+        tenant = self._case_scope(tenant)
+        if severity is not None:
+            severity = str(severity).strip().upper() or None
+            if severity and severity not in self.CASE_SEVERITIES:
+                raise ValueError(
+                    "severity must be CRITICAL, HIGH, MEDIUM, LOW or INFO")
+        category = (str(category).strip()[:80] or None
+                    if category is not None else None)
+        assignee = (str(assignee).strip()[:200] or None
+                    if assignee is not None else None)
+        summary = (str(summary).strip()[:10_000] or None
+                   if summary is not None else None)
+        if sla_due_at is not None:
+            sla_due_at = str(sla_due_at).strip() or None
+            if sla_due_at:
+                try:
+                    datetime.datetime.fromisoformat(
+                        sla_due_at.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise ValueError(
+                        "sla_due_at must be an ISO date/datetime") from exc
+        idempotency_key = (str(idempotency_key).strip()[:200]
+                           if idempotency_key else None) or None
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            if idempotency_key:
+                cur.execute(
+                    "SELECT id FROM cases WHERE tenant_id=%s AND idempotency_key=%s",
+                    (tenant, idempotency_key))
+                existing = cur.fetchone()
+                if existing:
+                    return self._case_detail_pg(cur, existing["id"], tenant) or {}
+            case_id = str(uuid.uuid4())
+            cur.execute(
+                """INSERT INTO cases
+                     (tenant_id, id, title, summary, status, severity, category,
+                      assignee, created_by, sla_due_at, idempotency_key)
+                   VALUES (%s,%s,%s,%s,'open',%s,%s,%s,%s,%s,%s)""",
+                (tenant, case_id, title, summary, severity, category,
+                 assignee, str(actor)[:200], sla_due_at, idempotency_key))
+            self._insert_case_alerts_pg(
+                cur, case_id, tenant, alert_ids or [], actor)
+            self._insert_case_observables_pg(
+                cur, case_id, tenant, observables or [], actor)
+            cur.execute(
+                "INSERT INTO case_activity "
+                "(tenant_id, case_id, actor, action, detail) "
+                "VALUES (%s,%s,%s,%s,%s::jsonb)",
+                (tenant, case_id, str(actor)[:200], "case.create",
+                 _dump({"title": title, "severity": severity,
+                        "category": category,
+                        "alert_ids": len(alert_ids or []),
+                        "observables": len(observables or [])})))
+            return self._case_detail_pg(cur, case_id, tenant) or {}
+
+    def get_case(self, case_id: str, *, tenant: str | None = None) -> dict | None:
+        tenant = self._case_scope(tenant)
+        with self._cur(tenant) as cur:
+            return self._case_detail_pg(cur, case_id, tenant)
+
+    def list_cases(self, *, tenant: str | None = None, status: str | None = None,
+                   limit: int = 200) -> list[dict]:
+        tenant = self._case_scope(tenant)
+        limit = max(1, min(int(limit), 1000))
+        where = ["tenant_id=%s"]
+        params: list = [tenant]
+        if status:
+            if status not in self.CASE_STATUSES:
+                raise ValueError("invalid case status")
+            where.append("status=%s")
+            params.append(status)
+        sql = ("SELECT c.*, "
+               "(SELECT COUNT(*) FROM case_alerts a "
+               " WHERE a.tenant_id=c.tenant_id AND a.case_id=c.id) "
+               "AS alert_count, "
+               "(SELECT COUNT(*) FROM case_observables o "
+               " WHERE o.tenant_id=c.tenant_id AND o.case_id=c.id) "
+               "AS observable_count FROM cases c WHERE "
+               + " AND ".join(where)
+               + " ORDER BY c.updated_at DESC, c.id DESC LIMIT %s")
+        with self._cur(tenant) as cur:
+            cur.execute(sql, [*params, limit])
+            rows = [dict(r) for r in cur.fetchall()]
+        for item in rows:
+            item["tenant"] = item.get("tenant_id")
+            for key in ("created_at", "updated_at", "acknowledged_at",
+                        "investigating_at", "resolved_at", "closed_at",
+                        "sla_due_at"):
+                item[key] = _iso(item.get(key))
+        return rows
+
+    def update_case(self, case_id: str, *, tenant: str | None = None,
+                    status: str | None = None, assignee: str | None = None,
+                    severity: str | None = None, category: str | None = None,
+                    summary: str | None = None, title: str | None = None,
+                    sla_due_at: str | None = None,
+                    actor: str = "system") -> dict | None:
+        tenant = self._case_scope(tenant)
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT * FROM cases WHERE tenant_id=%s AND id=%s FOR UPDATE",
+                (tenant, str(case_id)))
+            row = cur.fetchone()
+            if not row:
+                return None
+            old = dict(row)
+            cur_data = dict(old)
+            if status is not None:
+                status = str(status).strip().lower()
+                if status not in self.CASE_STATUSES:
+                    raise ValueError("invalid case status")
+                cur_data["status"] = status
+            if assignee is not None:
+                cur_data["assignee"] = str(assignee).strip()[:200] or None
+            if severity is not None:
+                severity = str(severity).strip().upper() or None
+                if severity and severity not in self.CASE_SEVERITIES:
+                    raise ValueError(
+                        "severity must be CRITICAL, HIGH, MEDIUM, LOW or INFO")
+                cur_data["severity"] = severity
+            if category is not None:
+                cur_data["category"] = str(category).strip()[:80] or None
+            if summary is not None:
+                cur_data["summary"] = str(summary).strip()[:10_000] or None
+            if title is not None:
+                title = str(title).strip()[:500]
+                if not title:
+                    raise ValueError("case title must not be empty")
+                cur_data["title"] = title
+            if sla_due_at is not None:
+                sla_due_at = str(sla_due_at).strip() or None
+                if sla_due_at:
+                    try:
+                        datetime.datetime.fromisoformat(
+                            sla_due_at.replace("Z", "+00:00"))
+                    except ValueError as exc:
+                        raise ValueError(
+                            "sla_due_at must be an ISO date/datetime") from exc
+                cur_data["sla_due_at"] = sla_due_at
+            now = datetime.datetime.now(datetime.timezone.utc)
+            status_now = cur_data["status"]
+            if status_now == "acknowledged" and not cur_data.get("acknowledged_at"):
+                cur_data["acknowledged_at"] = now
+            if status_now == "investigating":
+                if not cur_data.get("acknowledged_at"):
+                    cur_data["acknowledged_at"] = now
+                if not cur_data.get("investigating_at"):
+                    cur_data["investigating_at"] = now
+            if status_now == "resolved" and not cur_data.get("resolved_at"):
+                cur_data["resolved_at"] = now
+            if status_now == "closed":
+                if not cur_data.get("resolved_at"):
+                    cur_data["resolved_at"] = now
+                if not cur_data.get("closed_at"):
+                    cur_data["closed_at"] = now
+            if status_now == "open" and old["status"] in ("resolved", "closed"):
+                cur_data["resolved_at"] = None
+                cur_data["closed_at"] = None
+            cur.execute(
+                """UPDATE cases SET title=%s, summary=%s, status=%s,
+                     severity=%s, category=%s, assignee=%s, sla_due_at=%s,
+                     updated_at=%s, acknowledged_at=%s, investigating_at=%s,
+                     resolved_at=%s, closed_at=%s
+                   WHERE tenant_id=%s AND id=%s""",
+                (cur_data["title"], cur_data["summary"], cur_data["status"],
+                 cur_data["severity"], cur_data["category"],
+                 cur_data["assignee"], cur_data["sla_due_at"], now,
+                 cur_data["acknowledged_at"], cur_data["investigating_at"],
+                 cur_data["resolved_at"], cur_data["closed_at"], tenant,
+                 str(case_id)))
+            changes = {
+                key: {"from": _iso(old.get(key)), "to": _iso(cur_data.get(key))}
+                for key in ("title", "summary", "status", "severity",
+                            "category", "assignee", "sla_due_at")
+                if _iso(old.get(key)) != _iso(cur_data.get(key))
+            }
+            if changes:
+                cur.execute(
+                    "INSERT INTO case_activity "
+                    "(tenant_id, case_id, actor, action, detail) "
+                    "VALUES (%s,%s,%s,%s,%s::jsonb)",
+                    (tenant, str(case_id), str(actor)[:200], "case.update",
+                     _dump({"changes": changes})))
+            return self._case_detail_pg(cur, case_id, tenant)
+
+    def add_case_observable(self, case_id: str, *, tenant: str | None = None,
+                            kind: str, value: str, source: str | None = None,
+                            confidence: int | None = None,
+                            first_seen: str | None = None,
+                            last_seen: str | None = None,
+                            actor: str = "system") -> dict | None:
+        tenant = self._case_scope(tenant)
+        kind = str(kind or "").strip()[:64]
+        value = str(value or "").strip()[:500]
+        if not kind or not value:
+            raise ValueError("observable type and value are required")
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id FROM cases WHERE tenant_id=%s AND id=%s",
+                (tenant, str(case_id)))
+            if not cur.fetchone():
+                return None
+            self._insert_case_observables_pg(
+                cur, case_id, tenant,
+                [{"type": kind, "value": value, "source": source,
+                  "confidence": confidence, "first_seen": first_seen,
+                  "last_seen": last_seen}], actor)
+            cur.execute(
+                "INSERT INTO case_activity "
+                "(tenant_id, case_id, actor, action, detail) "
+                "VALUES (%s,%s,%s,%s,%s::jsonb)",
+                (tenant, str(case_id), str(actor)[:200], "case.observable",
+                 _dump({"type": kind, "value": value})))
+            return self._case_detail_pg(cur, case_id, tenant)
+
+    def backfill_legacy_cases(self, actor: str = "migration") -> int:
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT title, host, tenant_id, status, severity, category, "
+                "assignee, note, due, updated FROM case_state "
+                "WHERE title IS NOT NULL AND title != '' "
+                "ORDER BY updated ASC")
+            rows = cur.fetchall()
+            groups: dict[tuple[str, str, str], dict] = {}
+            for row in rows:
+                tenant = str(row["tenant_id"] or "default")[:64]
+                title = str(row["title"] or "").strip()[:500]
+                host = str(row["host"] or "").strip()[:200]
+                if not title:
+                    continue
+                self._ensure_tenant(cur, tenant)
+                groups[(title, host, tenant)] = dict(row)
+            created = 0
+            for (title, host, tenant), row in groups.items():
+                legacy_key = hashlib.sha1(
+                    f"{title}|{host}|{tenant}".encode(),
+                    usedforsecurity=False).hexdigest()[:16]
+                cur.execute(
+                    "SELECT 1 FROM cases WHERE tenant_id=%s AND legacy_key=%s",
+                    (tenant, legacy_key))
+                if cur.fetchone():
+                    continue
+                case_id = str(uuid.uuid4())
+                status = str(row.get("status") or "open").lower()
+                status = {"ack": "acknowledged", "closed": "closed"}.get(
+                    status, "open")
+                now = datetime.datetime.now(datetime.timezone.utc)
+                cur.execute(
+                    """INSERT INTO cases
+                         (tenant_id, id, title, summary, status, severity,
+                          category, assignee, created_by, acknowledged_at,
+                          resolved_at, closed_at, sla_due_at, legacy_key)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (tenant, case_id, title, row.get("note"), status,
+                     row.get("severity"), row.get("category"),
+                     row.get("assignee"), actor,
+                     now if status in ("acknowledged", "investigating",
+                                       "resolved", "closed") else None,
+                     now if status in ("resolved", "closed") else None,
+                     now if status == "closed" else None,
+                     row.get("due"), legacy_key))
+                cur.execute(
+                    "INSERT INTO case_activity "
+                    "(tenant_id, case_id, actor, action, detail) "
+                    "VALUES (%s,%s,%s,%s,%s::jsonb)",
+                    (tenant, case_id, actor, "case.backfill",
+                     _dump({"legacy_key": legacy_key, "host": host})))
+                created += 1
+            return created
 
     # ---- content registry -------------------------------------------------
     def _content_pack_detail_pg(self, cur, pack_id: str, version: str):

@@ -143,6 +143,7 @@ tested recovery runbook.
 | [Encryption](docs/ENCRYPTION.md) | Payload encryption and key management |
 | [Ingest contract](docs/INGEST-CONTRACT.md) | Event schema and validation |
 | [Normalization](docs/NORMALIZATION.md) | Collector field mappings |
+| [Cases](docs/CASES.md) | First-class case object, alerts, observables, and SLA |
 | [Detection content](docs/DETECTION-CONTENT.md) | Sigma, correlation, and ATT&CK coverage |
 | [Content registry](docs/CONTENT-REGISTRY.md) | Pack verification, ownership, and fixtures |
 | [Product research](docs/PRODUCT-RESEARCH.md) | Competitive and source-code research |
