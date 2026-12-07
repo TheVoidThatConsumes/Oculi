@@ -719,6 +719,23 @@ function reviewStage(state, data) {
     </div>`;
 }
 
+function firstRunChecklist(state) {
+  const rows = [
+    ['Connect your identity provider', 'OIDC, SAML, and SCIM keep users and roles out of local scripts.', '#/settings/identity', 'Identity'],
+    ['Add a data source', 'Enable a sensor, collector, or agent and confirm events are arriving.', '#/settings/sensors', 'Sensors'],
+    ['Choose retention', 'Set the hot retention window before production data accumulates.', '#/settings/data', 'Data'],
+    ['Verify backup', 'Run one backup and store the recovery kit offline.', '#/settings/protection', 'Protection'],
+    ['Review the first alert', 'Triage one alert and confirm the case workflow fits your team.', '#/alerts', 'Alerts'],
+  ];
+  return `<div class="panel"><h3>First-run checklist</h3>
+    <div class="setup-next">${rows.map(([title, copy, href, label]) => `<div class="setup-next-row">
+      <div><b>${C.esc(title)}</b><span>${C.esc(copy)}</span></div>
+      <a class="btn" href="${C.esc(href)}">${C.esc(label)}</a>
+    </div>`).join('')}</div>
+    <div class="mnote">These are the operational steps that turn a working server into a usable security workflow. Optional steps stay available in Settings.</div>
+  </div>`;
+}
+
 function completionScreen(state, data) {
   const drafts = draftSectionPresent(state, 'tls')
     || draftSectionPresent(state, 'data');
@@ -740,6 +757,7 @@ function completionScreen(state, data) {
     <div class="mnote">This page is a read-back of the control plane. It does not claim network, TLS, or protection work that the server did not report.</div>
     <div class="setup-actions"><button type="button" class="btn" data-setup-step="0">Review setup checks</button><button type="button" class="btn" data-setup-refresh>Refresh</button></div>
   </div>
+  ${firstRunChecklist(state)}
   ${draftReviewPanel(state)}`;
 }
 

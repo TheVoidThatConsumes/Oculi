@@ -331,38 +331,6 @@ def _cmd_user(args) -> int:
     from .auth import Auth
     from .init import default_config_dir
 
-    if args.action == "recovery-code":
-        from . import config as config_mod
-        from . import password_recovery
-        try:
-            cfg = config_mod.load(args.config)
-        except Exception as exc:
-            print(f"config: {exc}", file=sys.stderr)
-            return 1
-        recovery = (cfg.get("auth") or {}).get("recovery") or {}
-        path = recovery.get("file") or str(
-            Path.home() / ".config" / "ocelli" / "sso-recovery.json")
-        if args.disable:
-            removed = password_recovery.disable(path, args.username)
-            print("recovery code removed" if removed
-                  else "no matching recovery code was configured")
-            return 0
-        if args.status:
-            print(json.dumps(password_recovery.status(
-                path, args.username), indent=2))
-            return 0
-        if not args.username:
-            print("recovery-code requires --username", file=sys.stderr)
-            return 2
-        code, info = password_recovery.rotate(path, args.username)
-        print("Store this code offline. It is shown once and cannot be recovered.",
-              file=sys.stderr)
-        print("It resets the SSO password from the Ocelli sign-in page.",
-              file=sys.stderr)
-        print(code if args.code_only else json.dumps(
-            {"recovery_code": code, **info}, indent=2))
-        return 0
-
     if args.action == "unlock" and not getattr(args, "sso", False):
         print("unlock requires --sso", file=sys.stderr)
         return 2
@@ -1708,16 +1676,6 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--new-recovery", action="store_true",
                            help="replace recovery codes (MFA stays enabled)")
         p.set_defaults(func=_cmd_user)
-
-    p_recover = usub.add_parser(
-        "recovery-code", help="generate an offline SSO password recovery code")
-    p_recover.add_argument("--config", default=_config_path())
-    p_recover.add_argument("--username", default=None)
-    p_recover.add_argument("--status", action="store_true")
-    p_recover.add_argument("--disable", action="store_true")
-    p_recover.add_argument("--code-only", action="store_true",
-                           help="print only the code, for clipboard use")
-    p_recover.set_defaults(func=_cmd_user)
 
     p_report = sub.add_parser("report", help=argparse.SUPPRESS)
     rsub = p_report.add_subparsers(dest="action", required=True)

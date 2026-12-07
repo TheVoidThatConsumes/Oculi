@@ -2,25 +2,32 @@
   <img src="docs/assets/ocelli-wordmark.png" alt="OCELLI" width="448">
 </p>
 
-Ocelli is a lightweight, self-hosted SIEM that follows the Gossamer philosophy in its own right: **it collects on
-the endpoint where traffic is already decrypted, stores and analyzes on a box
-you own, reuse existing parts on-demand, and never phones home.**
+<h3 align="center">Local-first security operations, without a mandatory cloud.</h3>
 
+<p align="center">
+Ocelli collects telemetry at the endpoint, stores it on infrastructure you control,
+and gives a security team one place to detect, investigate, and close incidents.
+</p>
 
 ## Why Ocelli
 
-Commercial SIEMs (Splunk, Sentinel, QRadar, Falcon, Elastic) deliver
-`alert`/`dns`/`http`/`tls`/`ssh`/`flow` events by placing an **agent on the
-endpoint**, so the OS already decrypts the traffic before the agent sees it.
-Ocelli does the same thing, without the pricing, the cloud, or the weight:
+- **Collect where the data is.** Agents read endpoint and network telemetry where
+  traffic is already decrypted. Suricata, Zeek, rsyslog, journald, auditd, nft,
+  file integrity, inventory, and YARA are supported.
+- **Keep the data.** SQLite for an edge node, PostgreSQL for a team deployment.
+  No mandatory SaaS account, external query service, or cloud dependency.
+- **Investigate in one surface.** Alerts, cases, event search, network flows,
+  entity history, MITRE coverage, and saved hunts share one data model.
+- **Stay offline when required.** Air-gapped installation, local certificate
+  authority, offline GeoIP, and no automatic outbound calls.
 
-- No Wazuh, no OpenSearch, no Elastic, no Splunk, no SaaS.
-- SQLite (WAL mode) or PostgreSQL retention, TLS + mTLS, session RBAC, correlation->alerts, free-text search, SSE push, and a JSON event schema (SIEM event types only — no supply-chain `finding` type).
-- Essential (albeit optional) addons: Suricata, Zeek, rsyslog, Sagan, Sigma, YARA, GeoIP
-- Bundled **Gossamer Web**: one dashboard skeleton with two tabs — **SIEM** (this server's `/events` + `/stream`) and **Supply Chain** (loads Gossamer-suite reports). Ocelli itself is SIEM-only and does not surface supply-chain findings; the Supply Chain tab consumes reports produced by gossamer-suite tools.
-
+Ocelli is a single-node SIEM today. It is designed for edge sensors and security
+teams that want control of their telemetry. Distributed ingestion and storage
+are a planned architecture, not a claim in this release.
 
 ## Quick start
+
+Requires Python 3.12 or newer.
 
 ```bash
 pip install ocelli
@@ -28,562 +35,123 @@ ocelli up
 ```
 
 `ocelli up` initializes the server and agent, starts both, and prints the Web
-URL. In a second terminal:
+URL and the first administrator password once. Open the URL, sign in, and
+complete the Setup checklist in the UI.
+
+Daily operations use four commands:
 
 ```bash
+ocelli status
 ocelli backup
+ocelli restore --from <backup> --yes
+ocelli up
 ```
 
-Backups go to `~/.local/state/ocelli/backups` by default; store a copy off-host.
-
-## Install
-
-PyPI-installable, pure-Python, and cross-platform (Linux, macOS, Windows).
-Certificate generation uses `cryptography`, not the `openssl` CLI, so there is
-no platform-specific toolchain.
-
-For a manual/advanced install:
-
-```bash
-ocelli init --role server      # CA + certs + first admin
-ocelli init --role agent       # agent config + cert
-ocelli doctor                  # schema, config, TLS, storage
-```
-
-For reproducible, hash-locked, no-network installs (wheelhouse + digest-pinned
-container archives), see [`docs/OFFLINE-INSTALL.md`](docs/OFFLINE-INSTALL.md).
-For the CI security gates and fail-closed release verification, see
-[`docs/CI-SECURITY.md`](docs/CI-SECURITY.md).
-
-For a shared/multi-user host, deploy trust for every user in one root command:
-
-```bash
-sudo ocelli init --role server --shared \
-  --config-dir /etc/ocelli --out /etc/ocelli/server.json
-```
-
-Optional extras reuse suite parts on demand (nothing is a hard dependency):
-
-```bash
-pip install ocelli[full]   # all detection add-ons (suricata/sigma/yara/geoip)
-# Gossamer Web's Supply Chain tab loads reports produced separately by gossamer-suite.
-```
-
-## Run (single machine)
-
-```bash
-ocelli server --config server.json &
-ocelli agent  --config agent.json &
-```
-*(run agent on other client machines as well if you have more than one to monitor)*
-
-
-Then open the bundled dashboard: **`https://localhost:7777`** (loopback TLS;
-`ocelli init` imports the CA into your browser profile automatically). The
-agent/API listener remains `https://127.0.0.1:6969`. The agent tails
-`/var/log/suricata/eve.json` and `/var/log/syslog`, normalizes each event to
-the Ocelli envelope, and POSTs it over TLS to `/ingest`. The server stores it
-in SQLite and serves the query API + dashboard from the same origin.
-
-
-### Users and auth
-
-`ocelli init --role server` creates a first `admin` user and prints a generated
-password once, so a fresh install is never unauthenticated. Browser sessions
-use a host-only HttpOnly cookie; agents and integrations use persistent Bearer
-tokens:
-
-```bash
-ocelli user add  --username admin --role admin     # add another user
-ocelli user token --username agent                 # persistent token (role agent)
-ocelli user revoke-token --username agent --all    # revoke all persistent tokens
-ocelli user list
-ocelli user passwd --username admin
-ocelli user passwd --username admin --revoke-tokens  # password reset + token revoke
-ocelli user mfa --username admin                    # enroll TOTP, print secret + recovery codes once
-ocelli user mfa --username admin --new-recovery     # replace recovery codes
-ocelli user mfa --username admin --disable          # local recovery if the device is lost
-ocelli user disable --username analyst              # block login, clear sessions, revoke tokens
-ocelli user enable  --username analyst              # re-enable (tokens must be reissued)
-ocelli user recovery-code --username admin          # offline SSO recovery code, shown once
-ocelli user recovery-code --username admin --status
-ocelli user recovery-code --username admin --disable
-```
-
-SSO users can recover a forgotten password from the sign-in page with the
-per-user offline recovery code. The server stores only a SHA-256 hash of the
-code, rate-limits attempts, refuses disabled accounts, and revokes both Ocelli
-and Keycloak sessions. A successful reset consumes the code, so generate a new
-one after signing in. `--status` reports only whether a code exists and when it
-was rotated; it never prints the code again. Generate a code while signed in and keep it offline; do
-not store it on the protected host. This is the no-SMTP breakglass path, not a
-replacement for identity-provider email recovery.
-
-Put the agent token in `agent.json` as `"auth_token": "…"`. Token values are
-shown once when issued and stored in `users.json` only as SHA-256 hashes.
-Legacy plaintext tokens are migrated on the next users-file save. The
-dashboard shows a sign-in panel on the first 401; `Ctrl-C`/restart invalidates
-browser sessions, not persistent tokens.
-
-TOTP MFA is optional per user. Enrollment prints the base32 secret, an
-`otpauth://` URI, and ten one-time recovery codes; they are shown only once.
-Login then requires the password plus a 6-digit code (or a recovery code).
-Codes are accepted for one 30-second step only and cannot be replayed;
-recovery codes are stored as SHA-256 hashes and removed when used. MFA applies
-to interactive dashboard logins, not persistent API/agent tokens. A local
-`ocelli user mfa --disable` remains available if the authenticator is lost.
-The TOTP secret is kept in the mode-0600 `users.json`, so protect that file
-like any other credential store. Disabling a user clears that user's browser
-sessions, blocks login, and revokes persistent tokens; re-enabling does not
-restore revoked tokens.
-
-### SSO / OIDC
-
-OIDC authorization-code login is optional. It uses PKCE, state and nonce
-checks, and verifies RS256/ES256 ID tokens against the provider JWKS:
-
-```json
-"auth": {
-  "rbac": true,
-  "users_file": "~/.config/ocelli/users.json",
-  "oidc": {
-    "enabled": true,
-    "issuer": "https://idp.example",
-    "client_id": "ocelli",
-    "client_secret": "…",
-    "redirect_uri": "https://localhost:7777/auth/oidc/callback",
-    "scopes": "openid profile email",
-    "default_role": "viewer",
-    "admin_emails": ["soc-admin@example.com"],
-    "role_claim": "role",
-    "role_map": {"SecOps": "analyst", "SOC-Admin": "admin"},
-    "tenant_claim": "tenant",
-    "default_tenant": "default",
-    "password_login": true
-  }
-}
-```
-
-Keep a local admin user as breakglass unless you explicitly set
-`"disable_local": true`. OIDC users get in-memory sessions mapped from signed
-claims; roles and tenants come only from the IdP. Discovery/JWKS are fetched
-lazily, so an IdP outage does not prevent the server from starting or local
-password login from working. Endpoints must be HTTPS; plain HTTP is allowed
-only for loopback providers with `allow_insecure_http`.
-
-`password_login` is opt-in and uses the OIDC Direct Access Grant: the Ocelli
-form collects the username/password/OTP and the server exchanges them with the
-IdP, so the browser never leaves the Ocelli origin. The IdP client must allow
-Direct Access Grants. This is still an IdP credential check; it does not enable
-local `users.json` password login when `disable_local` is true. OAuth 2.1
-deprecates the password grant, so leave it off when a browser redirect or
-another SSO flow is acceptable.
-
-SAML 2.0 SP-initiated login is available with `pip install ocelli[saml]`:
-
-```json
-"saml": {
-  "enabled": true,
-  "sp_entity_id": "urn:ocelli:sp",
-  "acs_url": "https://localhost:7777/auth/saml/acs",
-  "sso_url": "https://idp.example/saml/sso",
-  "idp_entity_id": "https://idp.example",
-  "idp_cert": "~/.config/ocelli/idp-signing.pem",
-  "username_attribute": "uid",
-  "role_attribute": "role",
-  "tenant_attribute": "tenant",
-  "default_role": "viewer",
-  "admin_emails": ["soc-admin@example.com"]
-}
-```
-
-The SP metadata is at `https://localhost:7777/auth/saml/metadata`. The ACS
-verifies the XML signature against the pinned IdP certificate with `signxml`,
-then checks issuer, audience, destination, recipient, `InResponseTo`, and
-NotOnOrAfter conditions before creating a session. Unsigned or
-signature-invalid assertions are rejected.
-
-### Tenancy
-
-`tenancy.enabled` (off for a plain single-host install; on by default when
-OIDC/SAML is configured) scopes events, queries, cases, comments,
-evidence, attachments, saved searches, saved objects, reports, and SLA alerts
-by the authenticated user's tenant. `ocelli user add --tenant NAME` assigns a
-tenant; the default is `default`. Ingest assigns the session tenant and
-rejects events that try to claim another tenant. Admins are cross-tenant and
-can request a specific scope with `?tenant=NAME`.
-
-Existing tenantless events are treated as `default`; non-default case IDs
-include the tenant so they cannot collide with another tenant's cases. Set
-`tenancy.max_events_per_tenant` or a per-tenant `tenancy.quotas` map to reject
-further ingest beyond a limit (agents spool and retry). This is logical tenant
-isolation in one SQLite instance, not per-tenant encryption.
-
-The dashboard's canonical origin is `https://localhost:7777`; other loopback
-names redirect to it. The session cookie is Secure and host-only. For
-shared/multi-user hosts, `--shared` deploys the CA and browser policies
-system-wide; otherwise use an SSH tunnel rather than exposing the HTTP port.
-
-### Detection and correlation
-
-The server evaluates events at ingest and stores generated alerts like any
-other event. Three rule forms are supported in JSON under
-`correlation.rules_dir`:
-
-```json
-{"id": "SSH-BRUTE", "type": "threshold", "severity": "HIGH",
- "match": {"event_type": "syslog",
-           "all": [{"field": "data.message", "contains": "Failed password"}]},
- "threshold": {"count": 5, "window_seconds": 300, "group_by": "data.src_ip"}}
-```
-
-```json
-{"id": "SCAN-THEN-EXPLOIT", "type": "sequence", "severity": "CRITICAL",
- "sequence": [
-   {"event_type": "alert", "all": [{"field": "data.alert.signature", "contains": "SCAN"}]},
-   {"event_type": "alert", "all": [{"field": "data.alert.signature", "contains": "EXPLOIT"}]}
- ],
- "window_seconds": 600, "group_by": "data.src_ip"}
-```
-
-Plain `match` rules fire per event; stateful rules use each event's RFC3339
-timestamp (falling back to evaluation time), and throttle after firing. Sigma
-rules are loaded from `rules.sigma_dir` plus the bundled rules; the supported
-condition subset includes `and`, `or`, `not`, parentheses,
-`N of prefix*`/`all of them`, and stateful `timeframe` rules using
-`count()`, `count_distinct(field)`, or `sum`/`avg`/`min`/`max` over a numeric
-field (optionally grouped `by field`). Aggregation windows are process-local
-and reset when the server restarts.
-
-The bundled pack covers Linux persistence, credential access, execution and
-defense evasion, web/network probes, SSH spraying, and multi-stage correlation.
-Rule metadata carries ATT&CK tags, confidence, references, and known false
-positives.  `GET /api/detections` reports rule-based ATT&CK coverage, and
-`GET /api/risk` returns a time-decayed entity-risk ranking.  See
-`docs/DETECTION-CONTENT.md` for the auditd watches, confidence model, and
-known limits.
-
-Replay stored events through the bundled and configured rules without writing
-generated alerts:
-
-```bash
-ocelli rules test --config server.json --limit 20000
-ocelli rules test --config server.json --limit 20000 --json
-```
-
-### Durability and operations
-
-- **Agent spool** — batches that cannot reach the server are written to
-  `spool_dir` as `0600` JSON files (bounded by `spool_max_bytes`) and replayed
-  oldest-first after recovery. Spool-full is backpressure, not data loss.
-- **Tail checkpoints** — file collectors persist inode/offset under
-  `tail_state_dir`, so an agent restart resumes instead of dropping lines.
-- **Heartbeat** — every `heartbeat_interval` seconds the agent emits
-  `event_type=health`, `source=ocelli-agent`, including spool/queue depth. The
-  server marks sources stale using per-source thresholds.
-- **Backup / restore** — `ocelli backup --config server.json` writes a
-  consistent online SQLite backup (`0600`). Stop the server, then
-  `ocelli restore --config server.json --from backup.db --yes`.
-- **Export** — `ocelli export --config server.json --output events.jsonl`
-  streams retained events oldest-first as JSONL (`0600`).
-  `--format bulk --index ocelli-events` emits OpenSearch bulk NDJSON for
-  reindexing; `--since`/`--until` bound the range, and an existing output
-  requires `--force`. `--format parquet` requires `pip install ocelli[parquet]`.
-- **Cold archive** — `ocelli archive --config server.json --before 2026-10-01
-  --output-dir /var/lib/ocelli/cold --format parquet --yes` writes a verified
-  cold file first, then removes those events from hot SQLite. `--dry-run`
-  previews the move.
-- **Read-only replica** — `ocelli replica --config server.json --peer
-  https://primary:6969 --token … --once` pulls events into a local SQLite
-  node and persists its timestamp checkpoint. Use `OCELLI_REPLICA_TOKEN`
-  instead of argv for long-running service use. This is replication, not a
-  multi-writer consensus cluster; cases/comments/audit are not replicated, and
-  failover/write forwarding are not implemented.
-- **Retention** — `storage.retention_days` is enforced every five minutes with
-  a WAL checkpoint; case attachments follow the same window.
-  `storage.vacuum_interval_days` reclaims deleted pages periodically (`0`
-  disables VACUUM).
-- **Cases** — alerts are grouped by signature + host inside
-  `cases.window_seconds` (default 86400, `0` = all retained alerts). Cases
-  carry status, assignee, note, and an ISO due date; comments and structured
-  evidence (`link`, `hash`, `path`, `text`) are stored separately. Overdue
-  open cases emit a throttled `CASE-SLA` alert, duplicate cases can be merged
-  without losing history, the case flyout shows the host/entity timeline,
-  related cases sharing entities, and bounded evidence attachments, and a
-  case can be exported as JSON. All mutations are admin/analyst actions and
-  are audited. Attachments are capped
-  at 8 MiB, stored in SQLite so `ocelli backup` includes them, and served only
-  as `application/octet-stream` downloads.
-
-### Hunting, alert triage, SBOMs
-
-- Hunting supports free-text plus field/operator/value conditions and **saved
-  hunts** (stored via `/api/objects`, type `hunt`).
-- Click an alert row to **acknowledge / assign / close** it; state is stored per
-  event in SQLite (`alert_state`).
-- Supply-chain reports are stored server-side. Import a CycloneDX/SPDX SBOM
-  directly; the Dependencies view renders its packages and can diff two stored
-  reports (added, removed, upgraded/downgraded, severity changes):
-
-```bash
-ocelli report import --file sbom.json --config server.json
-ocelli report list --config server.json
-```
-
-- Settings & health shows per-collector last-seen, persistent ingest
-  accepted/rejected counters, and the last 500 rejected events with validation
-  errors. Rejected batches also generate a throttled `data-quality` alert.
-- Login failures are rate-limited (5 per 5 minutes per IP/username → 429 with
-  `Retry-After`).
-
-### Run as a user service (Linux, survives logout/reboot)
-
-The bundled units assume an install at `~/.local/share/ocelli-venv` and config
-in `~/.config/ocelli`:
-
-```bash
-mkdir -p ~/.config/systemd/user
-cp systemd/user/*.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now ocelli-server ocelli-agent
-loginctl enable-linger "$USER"        # already done on most desktops
-```
-
-`journalctl --user -u ocelli-server -u ocelli-agent -f` follows both.
-
-### TLS trust
-
-The local dashboard and the agent/API listener both use TLS with Ocelli's
-private CA. There is no plain-HTTP dashboard.
-
-**Normal setup requires no certificate commands.** `ocelli init` (or
-`ocelli up`) installs the CA into the detected user NSS stores and verifies
-the fingerprint. If the browser was already running, fully quit and reopen it
-once; browsers do not hot-reload a trust store. That is the only normal-use
-step.
-
-- **Shared/multi-user host:** run `sudo ocelli init --role server --shared ...`
-  once. It installs the system CA and Firefox/Chrome policies for every user;
-  they only open the URL.
-- **Existing/headless install:** trust can be repaired explicitly with
-  `ocelli tls trust`; this is not part of a normal fresh setup.
-
-The CA fingerprint is pinned in `tls.ca_sha256`; the server and agent refuse
-to start if the CA file changes unexpectedly. Incomplete CA material is also
-refused instead of silently creating a new CA.
-
-Browser-trust prerequisites:
-
-- **Linux:** `certutil` from `libnss3-tools` (Debian/Ubuntu), `nss-tools`
-  (Fedora/RHEL), or `nss` (Arch). `--shared` installs system CA and
-  Firefox/Chrome policies.
-- **macOS:** per-user trust uses the login Keychain for Safari/Chrome/Edge and
-  Firefox enterprise roots. `--shared` uses the System Keychain plus a Firefox
-  policy. No certutil is required for the native path.
-- **Windows:** per-user trust uses `certutil -user -addstore Root` for
-  Chrome/Edge and Firefox enterprise roots. `--shared` uses the LocalMachine
-  Root store plus a Firefox policy. The built-in `certutil` is used; no NSS
-  tools are required. CI exercises both CurrentUser and LocalMachine trust,
-  including rotation.
-- **macOS login Keychain:** per-user trust requires a one-time interactive
-  Keychain authorization, so headless CI verifies the System Keychain path
-  instead.
-
-
-Repair only — missing/stale trust or a headless install:
-
-```bash
-ocelli tls fingerprint --config server.json
-ocelli tls trust --config server.json
-sudo ocelli tls trust --config server.json --system
-```
-
-A `SEC_ERROR_BAD_SIGNATURE` warning means the browser is checking the server
-certificate against a different Ocelli CA. Do not add a permanent exception:
-replace the stale trust entry with the command above.
-
-Explicit CA rotation is a deliberate, pinned operation. It backs up the old
-public certificates (never the private keys), replaces the CA and all Ocelli
-certificates, updates the server/agent pins, and refreshes trust:
-
-```bash
-# single-user
-ocelli tls rotate --config server.json --agent-config agent.json --yes
-
-# shared host: one root rotation, which also refreshes system/browser policy
-sudo ocelli tls rotate --config server.json --agent-config agent.json \
-  --yes --system
-```
-
-Remote agents (including Wyrmwood, formerly Wyrm) must receive the new `ca.crt` and pin before
-they can reconnect. Restart Ocelli and fully restart browsers afterwards.
-
-### TLS model
-
-- **Local Web** — loopback HTTPS on `http_listen` (default
-  `127.0.0.1:7777`, opened as `https://localhost:7777`). The session cookie is
-  `Secure`, HttpOnly, SameSite=Strict, and host-only. Other local services
-  cannot present a trusted certificate for the hostname without the Ocelli CA
-  key, so port isolation is enforced by TLS rather than by cookie naming.
-- **Shared/multi-user hosts** — `--shared` (root) installs the CA and browser
-  policies system-wide. If root trust deployment is unavailable, do not fall
-  back to HTTP; use an SSH tunnel or a system install.
-- **Agent/API TLS listener** — server-TLS on `listen` (default
-  `127.0.0.1:6969`); serves only `/ingest`, `/health`, and `/auth/me`. It does
-  **not** serve the dashboard or analyst APIs.
-- **Remote dashboard** — use an SSH tunnel to the loopback HTTPS port
-  (`ssh -L 7777:127.0.0.1:7777 host`); never publish the private dashboard
-  listener directly.
-- **Agent → `/ingest`** — server TLS; enable mTLS with `tls.client_auth: true`
-  (the agent already presents its client cert when configured).
-- **HSTS** — off. The dashboard is already HTTPS-only; HSTS is host-scoped and
-  would affect unrelated localhost applications. It is available via
-  `tls.hsts` only for a deliberately dedicated TLS-only host.
-- CORS is off by default because the dashboard is served same-origin. A
-  deliberate cross-origin deployment must set `server.cors` to an exact list
-  of origins; wildcard CORS is refused.
-
-Listener guardrails:
-
-- **7777 (dashboard HTTPS)** — must bind loopback; validates `Host`,
-  `Origin`, and `Sec-Fetch-Site`; uses HttpOnly + SameSite=Strict cookies;
-  rejects `/ingest`; requires TLS; sets CSP/frame/referrer/no-sniff headers;
-  rate-limits requests and logins. Remote access is via SSH tunnel, not a
-  public bind.
-- **6969 (agent HTTPS)** — TLS 1.2+; serves only `/ingest`, `/health`, and
-  `/auth/me`; requires `Content-Type: application/json` for ingest; requires
-  an ingest-capable bearer token; optionally requires mTLS with
-  `tls.client_auth: true`; no dashboard, static assets, or analyst APIs. A
-  non-loopback bind requires TLS and authentication unless
-  `server.allow_insecure_remote` is explicitly set for a TLS-terminating
-  proxy.
-- Both listeners share the request/ingest rate limits, body cap, schema and
-  per-source contract validation, audit logging, and stable-ID dedupe.
-
-
-### GeoIP (optional, offline after fetch)
-
-```bash
-ocelli geoip fetch   # downloads the free DB-IP country MMDB (CC BY 4.0, no key)
-```
-
-Sets `enrichment.geoip_db` (default `~/.config/ocelli/GeoLite2-Country.mmdb`); the
-server then annotates public `src_ip`/`dest_ip` with country at ingest. Explicit
-fetch only — nothing is downloaded automatically.
-
-### API
-
-| Method | Path | Purpose |
-|---|---|---|
-| `GET`  | `/` | bundled Gossamer Web dashboard |
-| `GET`  | `/health` | liveness + event counts |
-| `GET`  | `/counts` | event_type histogram |
-| `GET`  | `/events?event_type=&source=&host=&since=&until=&q=&limit=` | query events (free-text `q`, time range) |
-| `GET`  | `/stream` | Server-Sent Events push |
-| `POST` | `/ingest` | accept one event or a JSON array (runs correlation -> generated alerts) |
-| `POST` | `/auth/login` · `/auth/logout` | session token; accepts `otp` when MFA is enabled |
-| `GET` | `/api/auth` | public login-method discovery (local/OIDC) |
-| `GET` | `/auth/oidc/start` · `/auth/oidc/callback` | OIDC PKCE login flow |
-| `GET` | `/auth/saml/metadata` | SAML SP metadata |
-| `GET/POST` | `/auth/saml/start` · `/auth/saml/acs` | SAML SP-initiated login |
-| `GET` | `/api/cases/<id>` | case state, comments, evidence |
-| `POST` | `/api/cases/<id>/comments` | append an investigation comment |
-| `POST` | `/api/cases/<id>/evidence` | append structured evidence |
-| `POST` | `/api/cases/<id>/merge` | move history into a target case and close source |
-| `GET/POST` | `/api/cases/<id>/attachments` | list or upload bounded evidence files |
-| `GET` | `/api/cases/<id>/attachments/<aid>` | download an attachment as octet-stream |
-| `GET` | `/api/cases/<id>/timeline` | recent host/entity events for the case |
-| `GET` | `/api/cases/<id>/related` | other cases sharing entities (IPs/users/hosts) |
-| `GET` | `/api/cases/<id>/export` | JSON export of case + comments + evidence + attachment metadata |
-| `GET/POST/DELETE` | `/api/searches` | saved searches |
-| `GET` | `/api/status` | counts, source health/staleness, ingest quality |
-| `GET` | `/api/cases?window_seconds=` | grouped alert cases (bounded window) |
-| `POST` | `/api/cases/<id>` | case status/assignee/note (audited) |
-| `GET` | `/api/audit?limit=` | audit trail (admin only) |
-
-
-## Web viewer
-
-The **Gossamer Web** dashboard belongs to the gossamer-suite; Ocelli *consumes*
-it and ships a synced release snapshot under `ocelli/web` so a normal
-`pip install ocelli` always has a working UI. Ocelli resolves the Web directory
-in this order:
-
-1. `web.dir` in the server config
-2. `OCELLI_WEB_DIR` environment variable
-3. the installed **`gossamer-web`** package (`gossamer_web.WEB_DIR`)
-4. a legacy installed `gossamer` package's sibling `web/`
-5. a `gossamer-suite/packages/gossamer-web` source checkout (development)
-6. the vendored `ocelli/web` fallback
-
-The vendored copy is a release artifact, not a divergent UI fork: update it from
-the shared assets when the suite changes. To override it with a live suite
-checkout, install the local assets package
-(`pip install -e gossamer-suite/packages/gossamer-web`) or set `web.dir`.
-Do **not** install the unrelated PyPI `gossamer-web` project; it is a different
-package with a similar name. Ocelli uses Web to visualize its SIEM findings
-(its own tab), separate from the suite's Supply Chain aggregation.
+Advanced installation, TLS, PostgreSQL, identity, and migration commands are in
+the [reference](docs/REFERENCE.md). They are not part of the normal first-run
+path.
+
+## What you get
+
+| Area | Capability |
+|---|---|
+| Collect | Suricata, Zeek, rsyslog, journald, auditd, nftables, file integrity, security configuration, inventory, YARA |
+| Detect | Sigma rules, threshold and sequence correlation, MITRE ATT&CK mapping, entity risk |
+| Investigate | Alerts, cases, event search, saved hunts, host and entity timelines, observed network flows |
+| Operate | Retention, backups, restore, source health, rejection visibility, audit log |
+| Extend | OIDC, SAML, SCIM, JSON event contract, JSONL, OpenSearch bulk, and Parquet export |
 
 ## Architecture
 
+```text
+endpoints and sensors
+        |
+        |  Suricata, Zeek, syslog, journald, auditd, nft, FIM, YARA
+        v
+   Ocelli agent  -------- TLS / mTLS -------->  Ocelli server
+                                                   |
+                                                   +-- SQLite or PostgreSQL
+                                                   +-- detection and correlation
+                                                   +-- query API and Web UI
 ```
-wlan0 → Suricata → eve.json ─┐
-rsyslog/journald/auditd/nft ─┼─→ ocelli agent ──(TLS)──▶ ocelli server ──▶ SQLite
-                              └─▶ Gossamer Web (SIEM tab) / API
-```
 
-- **agent** = collectors (sensors + logs), normalization, shipping.
-- **server** = retention (SQLite), validation, query API, and the Web viewer
-  (Gossamer Web) — analysis/enrichment/response addons live here.
+The agent normalizes events and spools them durably when the server is
+unavailable. The server validates the event contract, evaluates detections,
+stores events and cases, and serves the API and Web UI.
 
-### Collectors (agent)
+## Deployment profiles
 
-All optional, all degrade gracefully (a missing tool/file/dependency yields no
-events, not a crash):
+### Edge or single node
 
-| Kind | Collector | What it ingests |
-|---|---|---|
-| continuous | Suricata | `eve.json` (alert/dns/http/tls/ssh/flow) |
-| continuous | rsyslog | syslog text |
-| continuous | Zeek | `conn/dns/http/ssl/ssh` logs → flow/dns/http/tls/ssh |
-| continuous | journald | systemd journal (Linux only) |
-| continuous | auditd | audit log (Linux only) |
-| continuous | nft | nftables drop lines from syslog (Linux only) |
-| periodic | FIM | file-integrity (hash diff against a path-scoped baseline) |
-| periodic | SCA | security config assessment (file existence/mode) |
-| periodic | inventory | OS + host + Python identity |
-| periodic | malware | YARA scan over watched paths |
+- SQLite storage
+- Systemd user units
+- Local CA and browser trust handled by `ocelli up`
+- Suitable for one host, a lab, or a small site
 
-Continuous log collectors accept optional noise filters in `agent.json`:
-`rsyslog_include` / `journald_include` and `rsyslog_exclude` / `journald_exclude`
-(case-insensitive regex over the line, `MESSAGE`, unit or comm) plus
-`journald_max_priority` (0 emerg … 7 debug). Without them, every syslog/journal
-line is shipped. A bad unit that logs bare strings can be excluded by unit name.
+### Team deployment
 
-The common-field mapping for every collector, including Wyrmwood producers, is in
-[`docs/NORMALIZATION.md`](docs/NORMALIZATION.md). WiFi IDS capture paths and
-the WPA2/WPA3 coverage limits are covered in
-[`docs/WIFI-IDS.md`](docs/WIFI-IDS.md).
+- PostgreSQL storage with monthly partitions
+- OIDC or SAML single sign-on
+- SCIM user lifecycle
+- Role and tenant mapping from the identity provider
+- Backups, retention, and audit review
 
+See [PostgreSQL](docs/POSTGRES.md) and [Control plane](docs/CONTROL-PLANE.md).
 
-## Addons (most optional, all offline when pre-staged)
+### Air-gapped
 
-| Addon | Role | Sits on |
-|---|---|---|
-| Suricata | sensor/IDS + eve | agent (plaintext NIC) |
-| Zeek | network logs | agent |
-| rsyslog / auditd / journald / nft | system + firewall events | agent |
-| FIM / SCA / inventory / malware (YARA) | host security | agent |
-| Sigma | detection rules | server |
-| GeoIP | enrichment | server |
-| gossamer-suite / gossamer-threat-feed | supply-chain intel | server |
-| Gossamer Web | bundled Web dashboard (SIEM tab) | server |
+- Hash-locked wheelhouse and container archives
+- Offline GeoIP database
+- No automatic updates or outbound fetches
 
-SQLite is the default for a single host, edge sensor, or small deployment.
-PostgreSQL is available as an optional backend for larger deployments; object
-storage is used for off-host backups, not as a query backend. OpenSearch and
-multi-writer clustering are **not implemented**; SOAR is a separate product,
-not an Ocelli module.
+See [Offline install](docs/OFFLINE-INSTALL.md).
+
+## Security model
+
+- TLS is the default for the Web UI and agent ingestion. There is no plain-HTTP
+  dashboard.
+- Agents can use mutual TLS. Ingest requires authentication and a valid event
+  contract.
+- Event payloads are encrypted at rest. The clear metadata allowlist is used for
+  indexing and search.
+- Roles and tenant scope are enforced at the API and data layer. PostgreSQL uses
+  row-level security.
+- Audit records cover authentication, identity changes, case changes, and
+  administrative actions.
+
+### Identity
+
+Ocelli is a service provider. OIDC and SAML are the normal human authentication
+paths, and SCIM is the normal user lifecycle path. MFA, password policy, and
+password reset belong to the identity provider. Local accounts exist for
+bootstrap and emergency access only.
+
+Ocelli does not implement per-user password recovery codes. An air-gapped
+deployment should use a dedicated emergency administrator account with a
+hardware-backed credential, offline custody, monitoring on every use, and a
+tested recovery runbook.
+
+## Documentation
+
+| Document | Purpose |
+|---|---|
+| [Reference](docs/REFERENCE.md) | Detailed configuration, API, collectors, and operations |
+| [Control plane](docs/CONTROL-PLANE.md) | Setup, identity, protection, jobs, and recovery kit |
+| [PostgreSQL](docs/POSTGRES.md) | Production storage, indexes, retention, and restore |
+| [Offline install](docs/OFFLINE-INSTALL.md) | Air-gapped packages and container archives |
+| [Encryption](docs/ENCRYPTION.md) | Payload encryption and key management |
+| [Ingest contract](docs/INGEST-CONTRACT.md) | Event schema and validation |
+| [Normalization](docs/NORMALIZATION.md) | Collector field mappings |
+| [Detection content](docs/DETECTION-CONTENT.md) | Sigma, correlation, and ATT&CK coverage |
+| [Product research](docs/PRODUCT-RESEARCH.md) | Competitive and source-code research |
+
+## Project status
+
+Version 0.1. Current focus:
+
+- first-run experience and identity-provider integration
+- incident workflow and content lifecycle
+- tested upgrades, rollback, and scale benchmarks
 
 ## License
 
