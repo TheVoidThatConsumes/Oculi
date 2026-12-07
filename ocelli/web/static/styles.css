@@ -1294,3 +1294,4 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .edgepanel .edge-detail-grid{gap:20px;}
 .edgepanel .edge-more + .edge-more{margin-top:16px;}
 .wyrm-page .edgepanel{padding-top:16px;}
+.field-reveal[aria-pressed="true"]{color:var(--primary-text);}
