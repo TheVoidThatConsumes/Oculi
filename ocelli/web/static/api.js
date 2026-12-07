@@ -587,6 +587,25 @@ export async function login(username, password, otp) {
   }
 }
 
+export async function recover(username, recoveryCode, newPassword, confirmPassword) {
+  try {
+    const r = await req('/auth/recover', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username, recovery_code: recoveryCode,
+        new_password: newPassword, confirm_password: confirmPassword,
+      }),
+      timeout: 30000,
+    });
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, error: data.error || '', ...data };
+  } catch (e) {
+    const timedOut = e && (e.name === 'AbortError'
+      || /took too long|timed out/i.test(e.message || ''));
+    return { ok: false, status: 0, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
 export async function changePassword(currentPassword, newPassword, confirmPassword, otp) {
   try {
     const r = await req('/auth/password', {

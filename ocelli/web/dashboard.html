@@ -135,6 +135,7 @@
       <label class="fldrow">Password<div class="field-secret"><input id="loginPass" class="search" type="password" autocomplete="current-password"><button type="button" class="field-reveal" data-reveal-password aria-label="Show password" aria-pressed="false" title="Show password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></label>
       <div class="login-sso" id="loginSso"></div>
       <button class="btn pri login-submit" type="submit">SIGN IN</button>
+      <button class="login-link" id="forgotBtn" type="button">Forgot password?</button>
       <div class="otp">
         <button class="otp-lock" id="otpToggle" type="button" aria-label="Use authenticator code" aria-expanded="false" title="Authenticator code">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="1"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -142,6 +143,25 @@
         <label class="fldrow" id="otpField" hidden><input id="loginOtp" class="search" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="______" aria-label="Authenticator code"></label>
       </div>
       <div id="loginErr" class="loginerr" role="alert" aria-live="assertive"></div>
+    </div>
+  </form>
+  <form id="recoverForm" class="logincard login-recover" hidden>
+    <div class="login-intro">
+      <div class="login-brand">
+        <span class="login-mark" aria-hidden="true"></span>
+        <div class="login-wordmark"><div class="login-name">OCELLI</div></div>
+      </div>
+      <p class="login-lede">Recover access with the offline code issued for your account.</p>
+    </div>
+    <div class="login-fields">
+      <h1 class="sr-only">Recover access</h1>
+      <label class="fldrow">Username<input id="recoverUser" class="search" autocomplete="username"></label>
+      <label class="fldrow">Recovery code<input id="recoverCode" class="search" autocomplete="one-time-code" spellcheck="false"></label>
+      <label class="fldrow">New password<div class="field-secret"><input id="recoverPass" class="search" type="password" autocomplete="new-password"><button type="button" class="field-reveal" data-reveal-password aria-label="Show password" aria-pressed="false" title="Show password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></label>
+      <label class="fldrow">Confirm password<div class="field-secret"><input id="recoverConfirm" class="search" type="password" autocomplete="new-password"><button type="button" class="field-reveal" data-reveal-password aria-label="Show password" aria-pressed="false" title="Show password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></label>
+      <button class="btn pri login-submit" type="submit">RESET PASSWORD</button>
+      <button class="login-link" id="recoverCancel" type="button">Back to sign in</button>
+      <div id="recoverErr" class="loginerr" role="alert" aria-live="assertive"></div>
     </div>
   </form>
 </div>

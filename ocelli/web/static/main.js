@@ -1945,10 +1945,23 @@ window.GossamerWeb = {
   show: (v) => router.go(v === 'sc' ? 'findings' : 'overview'),
 };
 
+function showRecover(show) {
+  const loginForm = document.getElementById('loginForm');
+  const recoverForm = document.getElementById('recoverForm');
+  if (!loginForm || !recoverForm) return;
+  loginForm.hidden = !!show;
+  recoverForm.hidden = !show;
+  const err = document.getElementById(show ? 'recoverErr' : 'loginErr');
+  if (err) { err.textContent = ''; err.classList.remove('ok'); }
+  const target = document.getElementById(show ? 'recoverUser' : 'loginUser');
+  if (target) target.focus();
+}
+
 function showLogin(msg) {
   const box = document.getElementById('login');
   if (!box) return;
   box.hidden = false;
+  showRecover(false);
   const err = document.getElementById('loginErr');
   if (err && msg) err.textContent = msg;
   const u = document.getElementById('loginUser');
@@ -2101,6 +2114,83 @@ async function boot() {
       return;
     }
     if (err) err.textContent = 'Invalid username, password, or code.';
+  });
+  const forgotBtn = document.getElementById('forgotBtn');
+  const recoverForm = document.getElementById('recoverForm');
+  const recoverCancel = document.getElementById('recoverCancel');
+  if (forgotBtn) {
+    forgotBtn.hidden = !(authCfg && authCfg.oidc && authCfg.oidc.enabled);
+    forgotBtn.addEventListener('click', () => showRecover(true));
+  }
+  if (recoverCancel) {
+    recoverCancel.addEventListener('click', () => showRecover(false));
+  }
+  if (recoverForm) recoverForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = document.getElementById('recoverErr');
+    const submit = recoverForm.querySelector('.login-submit');
+    const username = document.getElementById('recoverUser').value.trim();
+    const code = document.getElementById('recoverCode').value.trim();
+    const next = document.getElementById('recoverPass').value;
+    const confirm = document.getElementById('recoverConfirm').value;
+    if (err) { err.textContent = ''; err.classList.remove('ok'); }
+    if (!username || !code || !next) {
+      if (err) err.textContent = 'Enter your username, recovery code, and new password.';
+      return;
+    }
+    if (next.length < 12) {
+      if (err) err.textContent = 'New password must be at least 12 characters.';
+      return;
+    }
+    if (next !== confirm) {
+      if (err) err.textContent = 'New passwords do not match.';
+      return;
+    }
+    if (submit) { submit.disabled = true; submit.textContent = 'RESETTING…'; }
+    const res = await api.recover(username, code, next, confirm);
+    if (submit) { submit.disabled = false; submit.textContent = 'RESET PASSWORD'; }
+    if (res.ok) {
+      recoverForm.reset();
+      showRecover(false);
+      const loginUser = document.getElementById('loginUser');
+      if (loginUser) loginUser.value = username;
+      const loginErr = document.getElementById('loginErr');
+      if (loginErr) {
+        loginErr.classList.add('ok');
+        loginErr.textContent = 'Password changed. Sign in with the new password.';
+      }
+      const pass = document.getElementById('loginPass');
+      if (pass) pass.focus();
+      return;
+    }
+    if (res.status === 429) {
+      const wait = Math.max(1, parseInt(res.retry_after, 10) || 60);
+      if (err) err.textContent = `Too many attempts. Try again in ${wait}s.`;
+      if (submit) {
+        submit.disabled = true;
+        setTimeout(() => { submit.disabled = false; }, wait * 1000);
+      }
+      return;
+    }
+    if (res.status === 0) {
+      if (err) err.textContent = res.error === 'timeout'
+        ? 'The recovery request timed out. Try again.'
+        : 'Ocelli server is unreachable. Check that the service is running.';
+      return;
+    }
+    if (res.status === 401) {
+      if (err) err.textContent = 'Invalid recovery code for this username.';
+      return;
+    }
+    if (res.status === 501) {
+      if (err) err.textContent = 'Self-service recovery is not configured. Ask an administrator for a recovery code.';
+      return;
+    }
+    if (res.status >= 500) {
+      if (err) err.textContent = 'The identity service is temporarily unavailable. Try again.';
+      return;
+    }
+    if (err) err.textContent = res.error || 'The recovery request failed.';
   });
   // Show the login form only after its submit handler is wired. This avoids a
   // native form submit if an operator clicks before the boot sequence finishes.

@@ -209,6 +209,13 @@ class KeycloakAdmin:
              "temporary": bool(temporary)},
         )
 
+    def logout_user(self, user_id: str) -> None:
+        """Revoke all Keycloak sessions for a user."""
+        if not user_id:
+            return
+        self._request(
+            "POST", f"/users/{quote(str(user_id), safe='')}/logout")
+
     def set_enabled(self, user_id: str, enabled: bool) -> None:
         self._request(
             "PUT", f"/users/{quote(str(user_id), safe='')}",

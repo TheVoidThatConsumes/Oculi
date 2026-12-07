@@ -49,6 +49,7 @@ from urllib.parse import unquote, urlparse, parse_qs, quote
 from . import config
 from . import control
 from . import maintenance
+from . import password_recovery
 from . import protectionsecrets
 from . import recoverykit
 from . import setupdraft
@@ -1356,6 +1357,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if path == "/auth/login":
             self._login()
             return
+        if path == "/auth/recover":
+            self._recover_password()
+            return
         if path == "/auth/password":
             self._change_password()
             return
@@ -1810,6 +1814,98 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                            + ("; Secure" if self.tls else "")},
         )
 
+    def _recover_password(self) -> None:
+        """Reset an SSO password with the offline recovery code."""
+        enabled = getattr(self, "recovery_enabled", True)
+        recovery_file = getattr(self, "recovery_file", None) or str(
+            Path.home() / ".config" / "ocelli" / "sso-recovery.json")
+        if not (enabled and self.oidc and self.keycloak_admin):
+            self._json(501, {"error": "self-service recovery is not configured"})
+            return
+        if not password_recovery.status(recovery_file).get("configured"):
+            self._json(501, {"error": "self-service recovery is not configured"})
+            return
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            self._json(400, {"error": "invalid JSON"})
+            return
+        if not isinstance(body, dict):
+            self._json(400, {"error": "invalid JSON"})
+            return
+        username = str(body.get("username") or "").strip()[:200]
+        code = str(body.get("recovery_code") or "")
+        new = str(body.get("new_password") or "")
+        confirm = str(body.get("confirm_password") or "")
+        ip = self.client_address[0] if self.client_address else "?"
+        if not username:
+            self._json(400, {"error": "username is required"})
+            return
+        if len(new) < 12:
+            self._json(400, {"error": "new password must be at least 12 characters"})
+            return
+        if new != confirm:
+            self._json(400, {"error": "new passwords do not match"})
+            return
+        keys = (f"recover:ip:{ip}", f"recover:user:{username.lower()}")
+        limiter = self.login_limiter or RateLimiter()
+        for key in keys:
+            allowed, retry = limiter.allow(key)
+            if not allowed:
+                self._json(429, {"error": "too many recovery attempts",
+                                 "retry_after": retry},
+                           {"Retry-After": str(retry)})
+                return
+        if not password_recovery.verify(recovery_file, username, code):
+            for key in keys:
+                limiter.fail(key)
+            self._audit("password_recovery_failed", target=username,
+                        detail={"ip": ip}, actor="anonymous")
+            self._json(401, {"error": "invalid recovery code"})
+            return
+        try:
+            user = self.keycloak_admin.find_user(username)
+        except KeycloakAdminError as exc:
+            self._audit("password_recovery_unavailable", target=username,
+                        detail={"ip": ip, "error": str(exc)[:200]},
+                        actor="anonymous")
+            self._json(503, {"error": "identity service temporarily unavailable"})
+            return
+        if not user or user.get("enabled") is False:
+            for key in keys:
+                limiter.fail(key)
+            self._audit("password_recovery_failed", target=username,
+                        detail={"ip": ip, "reason": "user not found or disabled"},
+                        actor="anonymous")
+            self._json(401, {"error": "recovery failed"})
+            return
+        try:
+            self.keycloak_admin.reset_password(str(user["id"]), new)
+        except KeycloakAdminError as exc:
+            self._audit("password_recovery_unavailable", target=username,
+                        detail={"ip": ip, "error": str(exc)[:200]},
+                        actor="anonymous")
+            self._json(503, {"error": "identity service temporarily unavailable"})
+            return
+        provider_revoked = True
+        try:
+            self.keycloak_admin.logout_user(str(user["id"]))
+        except KeycloakAdminError as exc:
+            provider_revoked = False
+            self._audit("password_recovery_logout_failed", target=username,
+                        detail={"error": str(exc)[:200]}, actor=username)
+        revoked = self.auth.logout_external(subject=str(user.get("id") or ""))
+        for key in keys:
+            limiter.reset(key)
+        self._audit("password_recovered", target=username,
+                    detail={"ip": ip, "sessions_revoked": revoked,
+                            "provider_sessions_revoked": provider_revoked},
+                    actor=username, critical=True)
+        self._json(200, {"status": "ok", "password_changed": True,
+                         "sessions_revoked": revoked,
+                         "provider_sessions_revoked": provider_revoked})
+
     def _change_password(self) -> None:
         """Change the signed-in SSO user's Keycloak password.
 
@@ -1870,11 +1966,18 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             status = 400 if exc.status in (400, 409) else 502
             self._json(status, {"error": "Keycloak rejected the password change",
                                 "detail": str(exc)[:200]}); return
+        provider_revoked = True
+        try:
+            self.keycloak_admin.logout_user(str(user["id"]))
+        except KeycloakAdminError:
+            provider_revoked = False
         revoked = self.auth.logout_external(subject=subject or None)
         self._audit("password_change", target=username, critical=True,
-                    detail={"sessions_revoked": revoked})
+                    detail={"sessions_revoked": revoked,
+                            "provider_sessions_revoked": provider_revoked})
         self._json(200, {"changed": True, "username": username,
-                         "sessions_revoked": revoked})
+                         "sessions_revoked": revoked,
+                         "provider_sessions_revoked": provider_revoked})
 
     def _oidc_password_login(self, body: dict, username: str, ip: str,
                              keys: tuple[str, str], limiter) -> None:
@@ -2744,7 +2847,8 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    saml: SAMLClient | None = None,
                    tenancy_enabled: bool = False,
                    scim: SCIM | None = None,
-                   risk_path=None):
+                   risk_path=None,
+                   recovery_file=None, recovery_enabled: bool = True):
     class Handler(_Handler):
         pass
     Handler.storage = storage
@@ -2763,6 +2867,8 @@ def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
     Handler.saml = saml
     Handler.scim = scim
     Handler.tenancy_enabled = bool(tenancy_enabled)
+    Handler.recovery_file = recovery_file
+    Handler.recovery_enabled = bool(recovery_enabled)
     return Handler
 
 
@@ -3049,6 +3155,10 @@ def run(config_path: str) -> None:
             tenant_quotas[str(name)[:64]] = max(0, int(value))
         except (TypeError, ValueError):
             continue
+    recovery_cfg = auth_cfg.get("recovery") or {}
+    recovery_file = str(
+        recovery_cfg.get("file")
+        or (Path.home() / ".config" / "ocelli" / "sso-recovery.json"))
     handler = _build_handler(storage, auth, correlator, geoip_db, cors,
                              alerting_cfg, alerting_dir, sigma_rules,
                              case_window_seconds=case_window,
@@ -3056,7 +3166,12 @@ def run(config_path: str) -> None:
                              saml=saml_client,
                              tenancy_enabled=tenancy_enabled,
                              scim=scim_client,
-                             risk_path=control.STATE / "risk.json")
+                             risk_path=control.STATE / "risk.json",
+                             recovery_file=recovery_file,
+                             recovery_enabled=bool(
+                                 recovery_cfg.get("enabled", True)))
+    handler.recovery_file = recovery_file
+    handler.recovery_enabled = bool(recovery_cfg.get("enabled", True))
     handler.tenant_max_events = tenant_max_events
     handler.tenant_quotas = tenant_quotas
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}

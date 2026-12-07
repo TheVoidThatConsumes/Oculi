@@ -105,7 +105,17 @@ ocelli user mfa --username admin --new-recovery     # replace recovery codes
 ocelli user mfa --username admin --disable          # local recovery if the device is lost
 ocelli user disable --username analyst              # block login, clear sessions, revoke tokens
 ocelli user enable  --username analyst              # re-enable (tokens must be reissued)
+ocelli user recovery-code --username admin          # offline SSO recovery code, shown once
+ocelli user recovery-code --username admin --status
+ocelli user recovery-code --username admin --disable
 ```
+
+SSO users can recover a forgotten password from the sign-in page with the
+per-user offline recovery code. The server stores only a SHA-256 hash of the
+code, rate-limits attempts, refuses disabled accounts, and revokes both Ocelli
+and Keycloak sessions. Generate a code while signed in and keep it offline; do
+not store it on the protected host. This is the no-SMTP breakglass path, not a
+replacement for identity-provider email recovery.
 
 Put the agent token in `agent.json` as `"auth_token": "…"`. Token values are
 shown once when issued and stored in `users.json` only as SHA-256 hashes.

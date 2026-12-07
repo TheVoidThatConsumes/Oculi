@@ -132,6 +132,15 @@ implementation requires an administrator session; the UI sends re-auth fields
 but OIDC step-up enforcement is a follow-up gate.  Local password resets use
 the existing 12-character minimum and invalidate that user's sessions.
 
+SSO recovery uses per-user offline codes. Generate one with
+`ocelli user recovery-code --username <name>`, store it offline, and use the
+Forgot password link on the Ocelli sign-in page. The recovery file keeps only a
+SHA-256 hash. `POST /auth/recover` requires the username and matching code,
+rate-limits attempts by IP and username, rejects disabled accounts, enforces
+the 12-character minimum, and revokes Ocelli and Keycloak sessions. Set
+`auth.recovery.enabled=false` to disable the flow, or `auth.recovery.file` to
+relocate the hash file.
+
 ## Jobs
 
 `GET /api/v1/admin/jobs/{id}`:
