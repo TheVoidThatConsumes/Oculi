@@ -107,6 +107,8 @@ const wyrmHtml = renderWyrmwood({
 assert.ok(wyrmHtml.includes('Edge operations'));
 assert.ok(wyrmHtml.includes('Attention queue'));
 assert.ok(wyrmHtml.includes('Diagnostics'));
+assert.ok(wyrmHtml.includes('Network &amp; NSM'));
+assert.ok(wyrmHtml.includes('wyrm-tab'));
 assert.ok(wyrmHtml.includes('No Wyrmwood heartbeat received'));
 assert.ok(!wyrmHtml.includes('wyrm-verdict ok'), 'missing heartbeat rendered healthy');
 

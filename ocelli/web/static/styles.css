@@ -1359,3 +1359,10 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
   .wyrm-lane-open{font-size:10px;}
   .wyrm-queue table{font-size:10.5px;}
 }
+.wyrm-tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--border);padding-bottom:0;}
+.wyrm-tab{border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);padding:8px 10px;font:inherit;font-size:11px;white-space:nowrap;cursor:pointer;}
+.wyrm-tab:hover{color:var(--text);}
+.wyrm-tab.active{color:var(--primary-text);border-bottom-color:var(--primary);font-weight:600;}
+.wyrm-tabpanel[hidden]{display:none;}
+.wyrm-tabpanel{min-width:0;}
+@media (max-width:720px){.wyrm-tabs{-webkit-overflow-scrolling:touch;}.wyrm-tab{padding:7px 8px;font-size:10.5px;}}

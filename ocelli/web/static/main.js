@@ -1911,6 +1911,21 @@ function onClick(e) {
   const row = e.target.closest('#app tbody tr[data-idx]'); if (row) { const i = parseInt(row.dataset.idx, 10); const ev = s().data && s().data.hits && s().data.hits[i]; if (ev) openEvent(ev); return; }
   const hrow = e.target.closest('#app tbody tr[data-hidx]'); if (hrow) { const i = parseInt(hrow.dataset.hidx, 10); const ev = s().hunt && s().hunt.data && s().hunt.data.hits && s().hunt.data.hits[i]; if (ev) openEvent(ev); return; }
   const loadReport = e.target.closest('[data-act="load-report"]'); if (loadReport) { const f = document.getElementById('file'); if (f) f.click(); return; }
+  const wyrmTab = e.target.closest('[data-wyrm-tab]');
+  if (wyrmTab) {
+    const id = wyrmTab.dataset.wyrmTab;
+    document.querySelectorAll('[data-wyrm-tab]').forEach((tab) => {
+      const on = tab.dataset.wyrmTab === id && tab.classList.contains('wyrm-tab');
+      tab.classList.toggle('active', on);
+      if (tab.classList.contains('wyrm-tab')) tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-wyrm-panel]').forEach((panel) => {
+      const on = panel.dataset.wyrmPanel === id;
+      panel.hidden = !on;
+      panel.classList.toggle('active', on);
+    });
+    return;
+  }
   const nav = e.target.closest('.nav[data-sec]');
   if (nav) { setNavOpen(false); router.go(nav.dataset.sec); return; }
   const tab = e.target.closest('.tab[data-view]');
