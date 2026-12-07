@@ -1730,3 +1730,20 @@ def test_agent_refuses_plaintext_http_outside_loopback():
         agent.Shipper("http://sensor.example:6969")
     agent.Shipper("http://127.0.0.1:6969")
     agent.Shipper("https://sensor.example:6969")
+
+
+def test_device_inventory_stable_filter(tmp_path: Path):
+    s = Storage(tmp_path / "devices.db")
+    for mac, stable in (("aa:bb:cc:dd:ee:01", True),
+                        ("aa:bb:cc:dd:ee:02", False)):
+        s.insert({
+            "event_type": "inventory", "timestamp": "2026-12-07T00:00:00Z",
+            "source": "wyrm-devices", "host": "sensor", "id": f"dev-{mac}",
+            "data": {"device": {"mac": mac, "kind": "ap", "stable": stable}},
+        })
+    res = s.search(
+        event_type="inventory",
+        filters=[{"field": "data.device.stable", "op": "eq", "value": True}],
+    )
+    assert res["total"] == 1
+    assert res["hits"][0]["data"]["device"]["mac"] == "aa:bb:cc:dd:ee:01"

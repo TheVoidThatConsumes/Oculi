@@ -112,6 +112,7 @@ _FIELD_META: dict[str, str] = {
     "data.device.kind": "device_kind",
     "data.device.vendor": "device_vendor",
     "data.device.ssid": "device_ssid",
+    "data.device.stable": "device_stable",
 }
 _TOP_COLUMNS = {"event_type", "source", "host", "event_id", "ts", "timestamp"}
 _META_INVERSE = {
@@ -687,6 +688,8 @@ class PostgresStorage(Storage):
                 continue
             op = str(f.get("op") or "contains").lower()
             val = f.get("value")
+            if field == "data.device.stable" and isinstance(val, bool):
+                expr = f"({expr})::boolean"
             if op == "exists":
                 clauses.append(f"{expr} IS NOT NULL" if f.get("value", True)
                                else f"{expr} IS NULL")

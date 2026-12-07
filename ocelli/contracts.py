@@ -164,6 +164,8 @@ def validate_event_contract(event: dict[str, Any]) -> None:
             _require_int(value, "data.device.counters")
         if device.get("pmf") is not None and not isinstance(device.get("pmf"), bool):
             raise ValidationError("data.device.pmf must be a boolean or null")
+        if device.get("stable") is not None and not isinstance(device.get("stable"), bool):
+            raise ValidationError("data.device.stable must be a boolean")
         if device.get("signal_mean_dbm") is not None:
             _require_int(device.get("signal_mean_dbm"),
                          "data.device.signal_mean_dbm", -120, 0)

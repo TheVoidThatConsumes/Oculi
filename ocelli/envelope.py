@@ -363,6 +363,7 @@ _META_PATHS: tuple[tuple[str, str], ...] = (
     ("data.device.kind", "device_kind"),
     ("data.device.vendor", "device_vendor"),
     ("data.device.ssid", "device_ssid"),
+    ("data.device.stable", "device_stable"),
     ("data.rule", "rule"),
     ("data.action", "action"),
     ("data.status", "status"),
