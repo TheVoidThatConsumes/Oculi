@@ -1266,7 +1266,10 @@ function openVpnIssueDialog() {
     btn.textContent = 'Issuing…';
     const res = await api.issueVpnProfile(name, kind, hours * 3600);
     if (!res.ok) {
-      formError('vpnIssueError', res.error || 'The profile could not be issued.');
+      const text = res.status === 409
+        ? 'No stable LAN name is configured for Wyrmwood. Set vpn.endpoint_name to a DNS or mDNS name, then try again.'
+        : (res.error || 'The profile could not be issued.');
+      formError('vpnIssueError', text);
       btn.disabled = false;
       btn.textContent = 'Issue profile';
       return;

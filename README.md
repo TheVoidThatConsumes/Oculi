@@ -145,6 +145,7 @@ tested recovery runbook.
 | [Normalization](docs/NORMALIZATION.md) | Collector field mappings |
 | [Detection content](docs/DETECTION-CONTENT.md) | Sigma, correlation, and ATT&CK coverage |
 | [Product research](docs/PRODUCT-RESEARCH.md) | Competitive and source-code research |
+| [Fleet evidence](docs/FLEET-EVIDENCE.md) | Fleet gate contract and verifier |
 | [UI audit](docs/UI-AUDIT.md) | Route, state, mobile, and profile delivery checks |
 | [Wyrmwood boundary](docs/WYRM-BOUNDARY.md) | Ownership, deployment modes, and 0.3.0 release gate |
 
