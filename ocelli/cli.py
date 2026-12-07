@@ -1629,7 +1629,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"ocelli {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_init = sub.add_parser("init", help="scaffold config + TLS certs")
+    p_init = sub.add_parser("init", help=argparse.SUPPRESS)
     p_init.add_argument("--role", choices=["server", "agent"], required=True)
     p_init.add_argument("--config-dir", default=None)
     p_init.add_argument("--out", default=None, type=str)
@@ -1641,15 +1641,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="do not install CA trust into local browser stores")
     p_init.set_defaults(func=_cmd_init)
 
-    p_server = sub.add_parser("server", help="run the server role")
+    p_server = sub.add_parser("server", help=argparse.SUPPRESS)
     p_server.add_argument("--config", default=_config_path())
     p_server.set_defaults(func=_cmd_server)
 
-    p_agent = sub.add_parser("agent", help="run the agent role")
+    p_agent = sub.add_parser("agent", help=argparse.SUPPRESS)
     p_agent.add_argument("--config", default=_config_path("agent.json"))
     p_agent.set_defaults(func=_cmd_agent)
 
-    p_geo = sub.add_parser("geoip", help="GeoIP database tools")
+    p_geo = sub.add_parser("geoip", help=argparse.SUPPRESS)
     p_geo.add_argument("action", choices=["fetch", "backfill"])
     p_geo.add_argument("--url", default=None)
     p_geo.add_argument("--out", default=None)
@@ -1668,7 +1668,7 @@ def build_parser() -> argparse.ArgumentParser:
                       help="skip local browser trust installation")
     p_up.set_defaults(func=_cmd_up)
 
-    p_user = sub.add_parser("user", help="manage users and API tokens")
+    p_user = sub.add_parser("user", help=argparse.SUPPRESS)
     usub = p_user.add_subparsers(dest="action", required=True)
     for action, help_text in (("add", "create a local breakglass user"),
                               ("passwd", "change a password"),
@@ -1719,7 +1719,7 @@ def build_parser() -> argparse.ArgumentParser:
                            help="print only the code, for clipboard use")
     p_recover.set_defaults(func=_cmd_user)
 
-    p_report = sub.add_parser("report", help="import/list supply-chain reports")
+    p_report = sub.add_parser("report", help=argparse.SUPPRESS)
     rsub = p_report.add_subparsers(dest="action", required=True)
     p_imp = rsub.add_parser("import", help="import a report/SBOM JSON file")
     p_imp.add_argument("--file", required=True)
@@ -1730,12 +1730,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_lst.add_argument("--config", default=_config_path())
     p_lst.set_defaults(func=_cmd_report)
 
-    p_doctor = sub.add_parser("doctor", help="check schema + runtime health")
+    p_doctor = sub.add_parser("doctor", help=argparse.SUPPRESS)
     p_doctor.add_argument("--config", default=_config_path(),
                           help="config to check (default: discovered)")
     p_doctor.set_defaults(func=_cmd_doctor)
 
-    p_rules = sub.add_parser("rules", help="detection rule tools")
+    p_status = sub.add_parser(
+        "status", help="show server health and storage status")
+    p_status.add_argument("--config", default=_config_path(),
+                          help="config to check (default: discovered)")
+    p_status.set_defaults(func=_cmd_doctor)
+
+    p_rules = sub.add_parser("rules", help=argparse.SUPPRESS)
     rsub = p_rules.add_subparsers(dest="rules_action", required=True)
     p_rtest = rsub.add_parser("test", help="replay stored events (no writes)")
     p_rtest.add_argument("--config", default=_config_path())
@@ -1750,7 +1756,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rtest.add_argument("--json", action="store_true")
     p_rtest.set_defaults(func=_cmd_rules)
 
-    p_tls = sub.add_parser("tls", help="CA fingerprint, pin, and browser trust")
+    p_tls = sub.add_parser("tls", help=argparse.SUPPRESS)
     p_tls.add_argument("action", choices=["fingerprint", "trust", "pin", "rotate"])
     p_tls.add_argument("--config", default=_config_path())
     p_tls.add_argument("--system", action="store_true",
@@ -1763,8 +1769,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="do not update browser trust during rotation")
     p_tls.set_defaults(func=_cmd_tls)
 
-    p_maint = sub.add_parser("maintenance",
-                             help="inspect or set explicit maintenance mode")
+    p_maint = sub.add_parser("maintenance", help=argparse.SUPPRESS)
     msub = p_maint.add_subparsers(dest="action", required=True)
     m_on = msub.add_parser("on")
     m_on.add_argument("--reason", default="")
@@ -1775,8 +1780,7 @@ def build_parser() -> argparse.ArgumentParser:
     m_status = msub.add_parser("status")
     m_status.set_defaults(func=_cmd_maintenance)
 
-    p_rollup = sub.add_parser(
-        "rollup", help="build/update dashboard entity aggregates")
+    p_rollup = sub.add_parser("rollup", help=argparse.SUPPRESS)
     p_rollup.add_argument("--config", default=_config_path())
     p_rollup.add_argument("--full", action="store_true",
                           help="rebuild from the first retained event")
@@ -1800,7 +1804,7 @@ def build_parser() -> argparse.ArgumentParser:
                            help="confirm replacement; stop ocelli-server first")
     p_restore.set_defaults(func=_cmd_restore)
 
-    p_keys = sub.add_parser("keys", help="inspect/rotate tenant DEKs")
+    p_keys = sub.add_parser("keys", help=argparse.SUPPRESS)
     ksub = p_keys.add_subparsers(dest="action", required=True)
     p_kstatus = ksub.add_parser("status", help="list tenant key ids")
     p_kstatus.add_argument("--config", default=_config_path())
@@ -1810,8 +1814,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_krotate.add_argument("--tenant", default="default")
     p_krotate.set_defaults(func=_cmd_keys)
 
-    p_partitions = sub.add_parser(
-        "partitions", help="manage enterprise PostgreSQL partitions")
+    p_partitions = sub.add_parser("partitions", help=argparse.SUPPRESS)
     psub = p_partitions.add_subparsers(dest="action", required=True)
     p_ensure = psub.add_parser("ensure", help="create future monthly partitions")
     p_ensure.add_argument("--dsn", required=True,
@@ -1819,8 +1822,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ensure.add_argument("--months", type=int, default=3)
     p_ensure.set_defaults(func=_cmd_partitions)
 
-    p_migrate = sub.add_parser(
-        "migrate", help="copy SQLite data to enterprise PostgreSQL")
+    p_migrate = sub.add_parser("migrate", help=argparse.SUPPRESS)
     msub = p_migrate.add_subparsers(dest="action", required=True)
     p_pg = msub.add_parser("postgres", help="migrate events/cases/audit to PostgreSQL")
     p_pg.add_argument("--config", default=_config_path())
@@ -1837,8 +1839,7 @@ def build_parser() -> argparse.ArgumentParser:
                       help="compare source/target counts and decrypt a sample")
     p_pg.set_defaults(func=_cmd_migrate)
 
-    p_export = sub.add_parser(
-        "export", help="stream events as JSONL or OpenSearch bulk NDJSON")
+    p_export = sub.add_parser("export", help=argparse.SUPPRESS)
     p_export.add_argument("--config", default=_config_path())
     p_export.add_argument("--output", default=None, help="file path; default stdout")
     p_export.add_argument("--format", choices=["jsonl", "bulk", "parquet"],
@@ -1853,8 +1854,7 @@ def build_parser() -> argparse.ArgumentParser:
                           help="replace an existing output file")
     p_export.set_defaults(func=_cmd_export)
 
-    p_archive = sub.add_parser(
-        "archive", help="move events older than a cutoff to cold storage")
+    p_archive = sub.add_parser("archive", help=argparse.SUPPRESS)
     p_archive.add_argument("--config", default=_config_path())
     p_archive.add_argument("--before", required=True,
                            help="ISO cutoff; older events are archived")
@@ -1866,8 +1866,7 @@ def build_parser() -> argparse.ArgumentParser:
                            help="confirm removal from hot storage")
     p_archive.set_defaults(func=_cmd_archive)
 
-    p_replica = sub.add_parser(
-        "replica", help="pull events into a read-only replica")
+    p_replica = sub.add_parser("replica", help=argparse.SUPPRESS)
     p_replica.add_argument("--config", default=_config_path())
     p_replica.add_argument("--peer", required=True,
                            help="primary base URL, e.g. https://primary:6969")
@@ -1882,6 +1881,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_replica.add_argument("--once", action="store_true")
     p_replica.set_defaults(func=_cmd_replica)
 
+    # Keep the public surface small. Advanced and service commands remain
+    # callable, but they are documented in docs/REFERENCE.md instead of being
+    # advertised on the first screen.
+    public = ("up", "status", "backup", "restore")
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            action._choices_actions = [
+                item for item in action._choices_actions
+                if getattr(item, "dest", None) in public
+            ]
+            action.metavar = "{" + ",".join(public) + "}"
     return parser
 
 
