@@ -6,7 +6,7 @@ export const state = {
   view: 'siem',
   settingsSub: '',
   q: '',
-  range: 'all',       // all | 1h | 24h | 7d | 30d
+  range: 'today',     // today | 1h | 24h | 7d | 30d | all
   page: 0,
   pageSize: 25,
   sort: { key: 'timestamp', dir: -1 },

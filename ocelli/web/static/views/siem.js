@@ -228,7 +228,7 @@ function edgeSection(state) {
       </div>
     </details>
     <details class="edge-more" open>
-      <summary>Recent edge alerts — click to inspect</summary>
+      <summary>Recent edge alerts</summary>
       <div class="edgealerts">${latest}</div>
     </details>
   </div>`;
@@ -244,22 +244,55 @@ function pivotBars(items, field) {
   </div>`).join('');
 }
 
+export function renderWyrmwood(state) {
+  const edge = state.wyrm || {};
+  const head = C.pagehead(
+    'Wyrmwood',
+    'Sensors & edge telemetry',
+    'Wireless IDS, RF, VPN, honeypot, device inventory and capture health from the Wyrmwood sensor stack.',
+    '<a class="btn" href="#/network">Open network map</a><a class="btn" href="#/hunting">Hunt edge events</a>');
+  if (edge.error) {
+    return head + C.callout('bad', 'Wyrmwood telemetry could not be loaded',
+      C.esc(edge.error));
+  }
+  if (!edge.alerts) {
+    return head + C.loading('Loading Wyrmwood telemetry…');
+  }
+  return head + `<div class="wyrm-page">${edgeSection(state)}</div>`;
+}
+
 export function renderSiem(state, res, geo) {
   if (!res) {
+    const title = /unreachable/i.test(state.error || '')
+      ? 'Ocelli server is unreachable'
+      : 'Overview could not be loaded';
     return C.pagehead('Security operations', 'Security overview', 'Live event volume, alert pressure, source geography, and the newest telemetry across the monitored estate.')
-      + (state.error ? C.callout('bad', 'Overview could not be loaded', C.esc(state.error)) : C.loading('Loading the security overview…'));
+      + (state.error ? C.callout('bad', title, C.esc(state.error)) : C.loading('Loading the security overview…'));
   }
   const agg = (res && res.aggregations) || {};
   const total = (res && res.total) || 0;
+  const totalLabel = res && res.total_capped ? '10,000+' : total;
   const hits = (res && res.hits) || [];
-  const types = B(agg.types);
+  const hist = B(agg.over_time);
+  let types = B(agg.types);
+  if (!types.length && hist.length) {
+    const totals = new Map();
+    hist.forEach((bucket) => {
+      Object.entries(bucket.series || {}).forEach(([key, count]) => {
+        totals.set(key, (totals.get(key) || 0) + (Number(count) || 0));
+      });
+    });
+    types = [...totals.entries()]
+      .map(([key, count]) => ({ key, count }))
+      .sort((a, b) => b.count - a.count);
+  }
   const alerts = (types.find((t) => t.key === 'alert') || {}).count || 0;
   const countries = B(agg.countries); const cmap = Object.create(null); countries.forEach((c) => (cmap[c.key] = c.count));
   const countriesDst = B(agg.countries_dst); const cmapDst = Object.create(null); countriesDst.forEach((c) => (cmapDst[c.key] = c.count));
   const hasGeo = countries.length > 0 || countriesDst.length > 0;
   const filtered = !!(state.eventType || state.q);
   const sources = B(agg[filtered ? 'collectors' : 'sources']);
-  const hist = B(agg.over_time);
+  const sampledSources = (agg.src_card || {}).sampled || (agg.collectors_card || {}).sampled;
   const srcCount = filtered ? V(agg.collectors_card) : V(agg.src_card), hostCount = V(agg.hosts_card);
   const { page, pageSize } = state, pages = Math.max(1, Math.ceil(total / pageSize));
   const s = page * pageSize + 1, e = Math.min(total, (page + 1) * pageSize);
@@ -275,24 +308,28 @@ export function renderSiem(state, res, geo) {
 
   const pills = types.map((t) => `<span class="pill${state.eventType === t.key ? ' on' : ''}" data-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
 
+  const rangeLabel = ({ today: 'today', all: 'all retained', '1h': 'last hour', '24h': 'last 24 hours', '7d': 'last 7 days', '30d': 'last 30 days' })[state.range] || 'selected range';
+  const updated = state.lastUpdated
+    ? new Date(state.lastUpdated).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    : '';
   const eventSpark = hist.map((b) => b.count || 0);
   const alertSpark = hist.map((b) => (b.series && b.series.alert) || 0);
   return `
-    ${C.pagehead('Security operations', 'Security overview', 'Live volume, alert pressure, source geography, and the newest telemetry.', '<a class="btn" href="#/events">Open event explorer</a><a class="btn" href="#/alerts">Review alerts</a>')}
+    ${C.pagehead('Security operations', 'Security overview', 'Live volume, alert pressure, source geography, and the newest telemetry.', `<span class="table-hint" title="Last successful refresh">Updated ${C.esc(updated || 'not yet')}</span><a class="btn" href="#/events">Open event explorer</a><a class="btn" href="#/alerts">Review alerts</a>`)}
+    ${state.error || state.refreshError ? C.callout('warn', 'Live data may be stale', C.esc(state.error || state.refreshError)) : ''}
     ${state.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
     <div class="kpis">
-      ${C.stat('Events', total, { accent: true, href: '#/events', spark: eventSpark, sparkColor: 'var(--primary)' })}
+      ${C.stat('Events', totalLabel, { accent: true, href: '#/events', sub: rangeLabel, spark: eventSpark, sparkColor: 'var(--primary)' })}
       ${C.stat('Alerts', alerts, { cls: 'crit', href: '#/alerts', spark: alertSpark, sparkColor: 'var(--crit)' })}
-      ${C.stat('Sources', srcCount, { href: '#/network', sub: filtered ? 'collectors in filter' : 'unique IPs' })}
-      ${C.stat('Hosts', hostCount, { href: '#/network', sub: 'reporting' })}
+      ${C.stat('Sources', srcCount, { href: '#/network', sub: sampledSources ? 'sampled recent' : (filtered ? 'collectors in filter' : 'unique IPs') })}
+      ${C.stat('Hosts', hostCount, { href: '#/network', sub: (agg.hosts_card || {}).sampled ? 'sampled recent' : 'reporting' })}
     </div>
-    ${edgeSection(state)}
     <div class="grid">
       ${C.panel('Events over time', C.histStacked(hist), '', '<a href="#/events">View events</a>')}
       ${C.panel('Event types', C.donut(types), '', '<a href="#/events">Filter events</a>')}
-      ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `<div class="mnote">${filtered ? 'Source-IP grouping is paused while a type/search filter is active; collector counts stay indexed and immediate.' : 'Each bar has an explicit hunt action. Opening an event never leaves the list.'}</div>`, '', '<a href="#/hunting">Hunt a field</a>')}
+      ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `<div class="mnote">${filtered ? 'Source-IP grouping is paused while a type/search filter is active; collector counts stay indexed and immediate.' : `Each bar has an explicit hunt action. Opening an event never leaves the list.${sampledSources ? ' Source IPs are sampled from the most recent 30,000 events.' : ''}`}</div>`, '', '<a href="#/hunting">Hunt a field</a>')}
     </div>
-    ${hasGeo ? C.panel('Attack origins — world map', C.worldMap(geo, cmap, cmapDst), 'style="margin-bottom:12px"') : ''}
+    ${C.panel('Attack origins: world map', C.worldMap(geo || [], cmap, cmapDst), 'style="margin-bottom:18px"', hasGeo ? '<span class="table-hint">source and destination countries</span>' : '<span class="table-hint">no public geolocation in this window</span>')}
     <div class="panel" style="padding:0">
       <div class="panel-head"><h3>Latest events</h3><div class="panel-action"><a href="#/events">Open event explorer</a></div></div>
       <div class="pills">${pills}</div>
@@ -302,6 +339,6 @@ export function renderSiem(state, res, geo) {
         <th data-k="source"${sorted('source')}>Collector<span class="ar">${arrow('source')}</span></th>
         <th data-k="host"${sorted('host')}>Host<span class="ar">${arrow('host')}</span></th><th>Description</th>
       </tr></thead><tbody>${rows}</tbody></table>
-      <div class="count"><span class="pager"><button class="pg" data-pg="-1" aria-label="Previous page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${s}–${e} of ${total}` : '0'} <button class="pg" data-pg="1" aria-label="Next page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
+      <div class="count"><span class="pager"><button class="pg" data-pg="-1" aria-label="Previous page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${s}–${e} of ${res && res.total_capped ? '10,000+' : total}` : '0'} <button class="pg" data-pg="1" aria-label="Next page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
     </div>`;
 }

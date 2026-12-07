@@ -112,6 +112,36 @@ On the live 3.2M-event partition, the collector/event-type count fell from
 index and a non-parallel `VACUUM (ANALYZE)`.  The `dashboard_daily` rollup
 remains the fast path for all-time and multi-day dashboard totals.
 
+The dashboard also uses tenant-first covering indexes for its 24h and 7d
+views: `events_ts_cover` on
+`(tenant_id, ts DESC, event_type, source, host)`, plus
+`events_ts_src_ip`, `events_ts_dst_ip`, `events_ts_geoip_src` and
+`events_ts_geoip_dst`. The tenant must lead because RLS adds a tenant
+predicate; a time-only index would still scan every tenant's events. After a
+bulk load, run `VACUUM (ANALYZE, PARALLEL 0) events_YYYY_MM` so index-only
+scans can use the visibility map.
+
+## GeoIP map backfill
+
+The overview map uses the clear `payload_meta` dimensions
+`geoip_src_iso`/`geoip_dst_iso`, populated at ingest from the configured
+offline MMDB. Events ingested before GeoIP was enabled have no country
+dimension. Enrich their metadata without decrypting payloads:
+
+```bash
+ocelli geoip fetch                    # explicit, offline-friendly MMDB download
+ocelli geoip backfill                 # all retained events, default tenant
+ocelli geoip backfill --since 2026-12-01T00:00:00Z
+ocelli geoip backfill --tenant default --batch-size 2000
+```
+
+The backfill updates only public source/destination addresses, is resumable by
+event id, and writes an audit record when it finishes. Run it once per tenant
+in a multi-tenant deployment. The map is intentionally empty, not fabricated,
+until country data exists for the selected window. The partial index
+`events_ip_id` keeps the resumable scan from reading logs that have no IP
+fields.
+
 ## Bare-metal/HA
 
 `enterprise/ha/` contains the disposable Patroni/etcd failover drill and the

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -86,6 +87,10 @@ _FIELD_META: dict[str, str] = {
     "data.status": "status",
     "data.country": "country",
     "data.country_dst": "country_dst",
+    "data.geoip.src_ip.iso": "geoip_src_iso",
+    "data.geoip.src_ip.country": "geoip_src_country",
+    "data.geoip.dest_ip.iso": "geoip_dst_iso",
+    "data.geoip.dest_ip.country": "geoip_dst_country",
     "data.community_id": "community_id",
     "data.dns.query": "dns_query",
     "data.http.host": "http_host",
@@ -562,6 +567,8 @@ class PostgresStorage(Storage):
     _ROLLUP_KIND = {
         "data.src_ip": "src_ip",
         "data.dest_ip": "dst_ip",
+        "data.geoip.src_ip.iso": "country",
+        "data.geoip.dest_ip.iso": "country_dst",
         "host": "host",
     }
 
@@ -603,6 +610,10 @@ class PostgresStorage(Storage):
         statements = [
             ("src_ip", "payload_meta->>'src_ip'"),
             ("dst_ip", "payload_meta->>'dst_ip'"),
+            ("country", "COALESCE(payload_meta->>'geoip_src_iso', "
+                        "payload_meta->>'country')"),
+            ("country_dst", "COALESCE(payload_meta->>'geoip_dst_iso', "
+                            "payload_meta->>'country_dst')"),
             ("host", "host"),
         ]
         total = 0
@@ -637,6 +648,93 @@ class PostgresStorage(Storage):
             watermark = int(cur.fetchone()["n"])
         self._meta_set("dashboard.entities_last_id", watermark)
         return {"watermark": watermark, "rows": total, "full": bool(full)}
+
+    def backfill_geoip(self, lookup, *, batch_size: int = 2000,
+                       since=None, tenant: str | None = None,
+                       progress=None) -> dict:
+        """Add offline GeoIP country dimensions to existing event metadata.
+
+        ``lookup`` receives a public IP address and returns a mapping with
+        ``iso`` and ``country`` (or None). Only the clear ``payload_meta``
+        column is read and rewritten, so encrypted payloads never need to be
+        decrypted. The operation is resumable: it advances by event id and
+        skips rows that already have a GeoIP dimension.
+        """
+        batch_size = max(100, min(int(batch_size), 20000))
+        last_id = 0
+        scanned = updated = matched = 0
+        while True:
+            with self._cur(tenant) as cur:
+                cur.execute("SET LOCAL statement_timeout = 0")
+                sql = (
+                    "SELECT id, ts, payload_meta->>'src_ip' AS src_ip, "
+                    "payload_meta->>'dst_ip' AS dst_ip "
+                    "FROM events WHERE id > %s "
+                    "AND (payload_meta ? 'src_ip' OR payload_meta ? 'dst_ip') "
+                    "AND NOT (payload_meta ? 'geoip_src_iso' "
+                    "OR payload_meta ? 'geoip_dst_iso') "
+                )
+                params: list[Any] = [last_id]
+                if since:
+                    sql += "AND ts >= %s "
+                    params.append(_dt(since))
+                sql += "ORDER BY id LIMIT %s"
+                params.append(batch_size)
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+            if not rows:
+                break
+            patches = []
+            for row in rows:
+                patch: dict[str, str] = {}
+                seen: dict[str, dict | None] = {}
+                for side in ("src", "dst"):
+                    ip = row.get(f"{side}_ip")
+                    if not ip:
+                        continue
+                    try:
+                        if not ipaddress.ip_address(str(ip)).is_global:
+                            continue
+                    except ValueError:
+                        continue
+                    if ip not in seen:
+                        try:
+                            seen[ip] = lookup(str(ip))
+                        except Exception:
+                            seen[ip] = None
+                    info = seen[ip]
+                    if not info:
+                        continue
+                    if info.get("iso"):
+                        patch[f"geoip_{side}_iso"] = str(info["iso"])[:8]
+                    if info.get("country"):
+                        patch[f"geoip_{side}_country"] = str(
+                            info["country"])[:128]
+                if patch:
+                    patches.append((int(row["id"]), row["ts"],
+                                    json.dumps(patch, sort_keys=True)))
+            if patches:
+                with self._cur(tenant) as cur:
+                    cur.execute("SET LOCAL statement_timeout = 0")
+                    values = ",".join(
+                        ["(%s,%s::timestamptz,%s::jsonb)"] * len(patches))
+                    flat: list[Any] = []
+                    for event_id, ts, patch in patches:
+                        flat.extend([event_id, ts, patch])
+                    cur.execute(
+                        "UPDATE events AS e "
+                        "SET payload_meta = e.payload_meta || v.patch "
+                        "FROM (VALUES " + values + ") AS v(id,ts,patch) "
+                        "WHERE e.id = v.id AND e.ts = v.ts", flat)
+                    updated += max(0, int(cur.rowcount))
+                    matched += len(patches)
+            scanned += len(rows)
+            last_id = int(rows[-1]["id"])
+            if progress:
+                progress({"scanned": scanned, "matched": matched,
+                          "updated": updated, "last_id": last_id})
+        return {"scanned": scanned, "matched": matched, "updated": updated,
+                "last_id": last_id}
 
     @staticmethod
     def _field_sql(field: str) -> str:
@@ -758,6 +856,7 @@ class PostgresStorage(Storage):
         daily_where = (" WHERE " + " AND ".join(daily_clauses)) \
             if daily_clauses else ""
         out_aggs = {}
+        count_capped = False
         with self._cur(tenant) as cur:
             total = None
             if use_daily:
@@ -768,13 +867,27 @@ class PostgresStorage(Storage):
                 if total == 0:
                     total = None
             if total is None:
-                # Exact counts over millions of rows cost as much as the
-                # search itself. Stop at 10,001 so the UI can show "10,000+".
-                run(cur, 
-                    "SELECT count(*) AS n FROM ("
-                    f"SELECT 1 FROM events{where} LIMIT 10001"
-                    ") AS capped", params)
-                total = int(cur.fetchone()["n"])
+                # Recent dashboard windows stay exact; wide ranges stop at
+                # 10,001 so a multi-million-row count cannot stall the page.
+                recent = False
+                if since:
+                    try:
+                        recent = _dt(since) >= (
+                            datetime.datetime.now(datetime.timezone.utc)
+                            - datetime.timedelta(hours=48))
+                    except (TypeError, ValueError):
+                        recent = False
+                if recent:
+                    run(cur, f"SELECT count(*) AS n FROM events{where}",
+                        params)
+                    total = int(cur.fetchone()["n"])
+                else:
+                    run(cur,
+                        "SELECT count(*) AS n FROM ("
+                        f"SELECT 1 FROM events{where} LIMIT 10001"
+                        ") AS capped", params)
+                    total = int(cur.fetchone()["n"])
+                    count_capped = True
             run(cur, 
                 f"SELECT id, tenant_id, payload_enc FROM events{where} "
                 f"ORDER BY {sort_col} {order_sql} LIMIT %s OFFSET %s",
@@ -789,12 +902,17 @@ class PostgresStorage(Storage):
                 hits.append(ev)
             for a in (aggs or []):
                 name, typ = a.get("name"), a.get("type")
+                # One slow or invalid aggregation must not poison the
+                # transaction. Without a savepoint, the first timeout makes
+                # every later aggregation fail with "transaction is aborted",
+                # which silently hides panels such as the world map.
+                cur.execute("SAVEPOINT agg")
                 try:
                     if typ == "date_histogram":
                         if use_daily:
                             split = a.get("split")
                             if split:
-                                run(cur, 
+                                run(cur,
                                     "SELECT (extract(epoch FROM day))::bigint AS b, "
                                     "event_type AS k, sum(hits) AS n "
                                     "FROM dashboard_daily" + daily_where +
@@ -815,7 +933,7 @@ class PostgresStorage(Storage):
                                      "count": e["count"], "series": e["series"]}
                                     for b, e in sorted(mapped.items())]
                             else:
-                                run(cur, 
+                                run(cur,
                                     "SELECT (extract(epoch FROM day))::bigint AS b, "
                                     "sum(hits) AS n FROM dashboard_daily" +
                                     daily_where + " GROUP BY day ORDER BY b",
@@ -834,7 +952,7 @@ class PostgresStorage(Storage):
                         split = a.get("split")
                         if split:
                             expr = self._field_sql(split)
-                            run(cur, 
+                            run(cur,
                                 f"SELECT (floor(extract(epoch FROM ts)/%s)*%s)"
                                 f"::bigint AS b, {expr} AS k, count(*) AS n "
                                 f"FROM events{where} GROUP BY b,k ORDER BY b",
@@ -854,7 +972,7 @@ class PostgresStorage(Storage):
                                  "count": e["count"], "series": e["series"]}
                                 for b, e in sorted(mapped.items())]}
                         else:
-                            run(cur, 
+                            run(cur,
                                 f"SELECT (floor(extract(epoch FROM ts)/%s)*%s)"
                                 f"::bigint AS b, count(*) AS n FROM events{where} "
                                 "GROUP BY b ORDER BY b", [iv, iv, *params])
@@ -872,7 +990,7 @@ class PostgresStorage(Storage):
                                "ORDER BY ts DESC LIMIT %s")
                         if typ == "sample_terms":
                             lim = max(1, min(int(a.get("size", 10)), 1000))
-                            run(cur, 
+                            run(cur,
                                 f"SELECT k, count(*) AS n FROM ({sub}) s "
                                 "WHERE k IS NOT NULL GROUP BY k "
                                 "ORDER BY n DESC LIMIT %s",
@@ -881,7 +999,7 @@ class PostgresStorage(Storage):
                                 {"key": r["k"], "count": int(r["n"])}
                                 for r in cur.fetchall()]}
                         else:
-                            run(cur, 
+                            run(cur,
                                 f"SELECT count(DISTINCT k) AS n FROM ({sub}) s "
                                 "WHERE k IS NOT NULL", [*params, sample])
                             out_aggs[name] = {
@@ -890,17 +1008,9 @@ class PostgresStorage(Storage):
                     elif typ in ("terms", "cardinality"):
                         field = str(a.get("field") or "")
                         if use_daily and field in (
-                                "data.geoip.src_ip.iso",
-                                "data.geoip.dest_ip.iso"):
-                            # Country dimensions are not in the v1 rollup.
-                            # Return an explicit empty, rolled-up result rather
-                            # than scanning millions of raw events.
-                            out_aggs[name] = {"buckets": [], "rollup": True}
-                            continue
-                        if use_daily and field in (
                                 "event_type", "source", "host"):
                             if typ == "cardinality":
-                                run(cur, 
+                                run(cur,
                                     f"SELECT count(DISTINCT {field}) AS n "
                                     "FROM dashboard_daily" + daily_where,
                                     daily_params)
@@ -909,7 +1019,7 @@ class PostgresStorage(Storage):
                                     "rollup": True}
                                 continue
                             lim = max(1, min(int(a.get("size", 10)), 1000))
-                            run(cur, 
+                            run(cur,
                                 f"SELECT {field} AS k, sum(hits) AS n "
                                 "FROM dashboard_daily" + daily_where +
                                 f" GROUP BY {field} HAVING {field} IS NOT NULL "
@@ -943,7 +1053,7 @@ class PostgresStorage(Storage):
                                 where_day = (" AND " + " AND ".join(day_sql)) \
                                     if day_sql else ""
                                 if typ == "cardinality":
-                                    run(cur, 
+                                    run(cur,
                                         "SELECT count(DISTINCT value) AS n "
                                         "FROM dashboard_entities WHERE kind=%s"
                                         + where_day, [kind, *day_params])
@@ -954,7 +1064,7 @@ class PostgresStorage(Storage):
                                         continue
                                 else:
                                     lim = max(1, min(int(a.get("size", 10)), 1000))
-                                    run(cur, 
+                                    run(cur,
                                         "SELECT value AS k, sum(hits) AS n "
                                         "FROM dashboard_entities WHERE kind=%s"
                                         + where_day +
@@ -971,7 +1081,7 @@ class PostgresStorage(Storage):
                         lim = max(1, min(int(a.get("size", 10)), 1000))
                         if typ == "terms":
                             extra_where = (where + " AND " if where else " WHERE ")
-                            run(cur, 
+                            run(cur,
                                 f"SELECT {expr} AS k, count(*) AS n FROM events"
                                 f"{extra_where}{expr} IS NOT NULL "
                                 "GROUP BY k ORDER BY n DESC LIMIT %s",
@@ -980,12 +1090,16 @@ class PostgresStorage(Storage):
                                 {"key": r["k"], "count": int(r["n"])}
                                 for r in cur.fetchall()]}
                         else:
-                            run(cur, 
+                            run(cur,
                                 f"SELECT count(DISTINCT {expr}) AS n FROM events{where}",
                                 params)
                             out_aggs[name] = {"value": int(cur.fetchone()["n"])}
                 except Exception as exc:  # noqa: BLE001
+                    cur.execute("ROLLBACK TO SAVEPOINT agg")
+                    cur.execute("RELEASE SAVEPOINT agg")
                     out_aggs[name] = {"error": str(exc)}
+                else:
+                    cur.execute("RELEASE SAVEPOINT agg")
             eids = [h["_eid"] for h in hits if h.get("event_type") == "alert"]
             if eids:
                 run(cur, 
@@ -999,7 +1113,8 @@ class PostgresStorage(Storage):
                     h["ack_status"] = st["status"] if st else "open"
                     h["ack_assignee"] = st["assignee"] if st else None
                     h["ack_note"] = st["note"] if st else None
-        return {"total": total, "total_capped": total > 10000,
+        return {"total": total,
+                "total_capped": count_capped and total > 10000,
                 "hits": hits, "aggregations": out_aggs}
 
     def close(self) -> None:

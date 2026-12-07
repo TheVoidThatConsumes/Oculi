@@ -46,6 +46,26 @@ def test_event_roundtrip_and_clear_metadata(tmp_path: Path):
     assert cipher.decrypt_event(blob, "tenant-a") == event
 
 
+def test_geoip_metadata_is_available_for_dashboard_dimensions(tmp_path: Path):
+    cipher = _cipher(tmp_path)
+    event = {
+        "event_type": "flow", "source": "suricata", "host": "sensor",
+        "ts": "2026-12-03T12:00:00Z", "tenant": "tenant-a",
+        "data": {
+            "src_ip": "203.0.113.9", "dest_ip": "198.51.100.7",
+            "geoip": {
+                "src_ip": {"iso": "US", "country": "United States"},
+                "dest_ip": {"iso": "DE", "country": "Germany"},
+            },
+        },
+    }
+    _, meta = cipher.encrypt_event(event, "tenant-a")
+    assert meta["geoip_src_iso"] == "US"
+    assert meta["geoip_src_country"] == "United States"
+    assert meta["geoip_dst_iso"] == "DE"
+    assert meta["geoip_dst_country"] == "Germany"
+
+
 def test_tenant_cannot_decrypt_another_tenants_event(tmp_path: Path):
     cipher = _cipher(tmp_path)
     blob, _ = cipher.encrypt_event(

@@ -343,6 +343,12 @@ _META_PATHS: tuple[tuple[str, str], ...] = (
     ("data.hash", "hash"),
     ("data.country", "country"),
     ("data.country_dst", "country_dst"),
+    # GeoIP enrichment writes a nested object. Keep the country dimensions
+    # clear so the dashboard map can aggregate them without decrypting events.
+    ("data.geoip.src_ip.iso", "geoip_src_iso"),
+    ("data.geoip.src_ip.country", "geoip_src_country"),
+    ("data.geoip.dest_ip.iso", "geoip_dst_iso"),
+    ("data.geoip.dest_ip.country", "geoip_dst_country"),
     ("data.community_id", "community_id"),
     ("data.alert.signature", "signature"),
     ("data.alert.signature_id", "signature_id"),

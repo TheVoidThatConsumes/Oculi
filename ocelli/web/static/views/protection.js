@@ -956,7 +956,7 @@ async function runTestConnection(btn) {
   }
   let config;
   try { config = readProtectionForm(); }
-  catch (e) { msg(e.message, 'bad'); return; }
+  catch (e) { msg(api.errorText(e, 'The request failed.'), 'bad'); return; }
   btn.disabled = true; btn.textContent = 'Testing…';
   msg('Testing the target through the control plane…');
   const res = await api.testProtection(config);
@@ -1065,7 +1065,7 @@ async function saveConfig(e) {
   const pendingSecret = !!typedCredential(selectedTarget());
   let config;
   try { config = readProtectionForm(); }
-  catch (err) { saveMsg(err.message, 'bad'); return; }
+  catch (err) { saveMsg(api.errorText(err, 'The request failed.'), 'bad'); return; }
   btn.disabled = true; btn.textContent = 'Saving…';
   saveMsg('Saving non-secret configuration through the control plane…');
   const res = await api.saveProtection(config);
@@ -1088,13 +1088,13 @@ async function saveConfig(e) {
 export async function loadProtection(force = false) {
   const state = store.state;
   if (!state.siemAvailable) {
-    store.set({ protection: { status: 'unavailable', http: 0, data: null, error: 'Ocelli control plane not available' } });
+    store.set({ protection: { status: 'unavailable', http: 0, data: null, error: 'Ocelli server is unreachable. Check that the service is running.' } });
     return;
   }
   await ensureCapabilities(force);
   const capsState = store.state.capabilities || {};
   if (capsState.status !== 'available') {
-    store.set({ protection: { status: 'unavailable', http: capsState.http || 0, data: null, error: 'Ocelli control plane not available' } });
+    store.set({ protection: { status: 'unavailable', http: capsState.http || 0, data: null, error: 'Ocelli server is unreachable. Check that the service is running.' } });
     return;
   }
   const caps = normalizeCapabilities(capsState.data || {});

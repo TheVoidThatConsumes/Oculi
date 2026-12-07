@@ -61,6 +61,11 @@ CREATE INDEX IF NOT EXISTS events_ts
     ON events (ts DESC);
 CREATE INDEX IF NOT EXISTS events_type_ts
     ON events (event_type, ts DESC);
+-- Tenant-first covering index for the dashboard. RLS adds a tenant predicate,
+-- so a time-only index would still scan every tenant's events and fetch heap
+-- tuples. Leading with tenant_id keeps the 24h overview index-only.
+CREATE INDEX IF NOT EXISTS events_ts_cover
+    ON events (tenant_id, ts DESC, event_type, source, host);
 CREATE INDEX IF NOT EXISTS events_source_host_ts
     ON events (source, host, ts DESC);
 -- Collector + event-type counts and recent-range scans.  The query planner
@@ -76,6 +81,23 @@ CREATE INDEX IF NOT EXISTS events_meta_src_ip
     ON events ((payload_meta->>'src_ip'));
 CREATE INDEX IF NOT EXISTS events_meta_dst_ip
     ON events ((payload_meta->>'dst_ip'));
+-- Time-scoped dashboard dimensions. These keep source/country grouping on a
+-- 24h or 7d view index-only instead of scanning the whole retention window.
+CREATE INDEX IF NOT EXISTS events_ts_src_ip
+    ON events (tenant_id, ts DESC, (payload_meta->>'src_ip'));
+CREATE INDEX IF NOT EXISTS events_ts_dst_ip
+    ON events (tenant_id, ts DESC, (payload_meta->>'dst_ip'));
+CREATE INDEX IF NOT EXISTS events_ts_geoip_src
+    ON events (tenant_id, ts DESC, (payload_meta->>'geoip_src_iso'))
+    WHERE payload_meta->>'geoip_src_iso' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS events_ts_geoip_dst
+    ON events (tenant_id, ts DESC, (payload_meta->>'geoip_dst_iso'))
+    WHERE payload_meta->>'geoip_dst_iso' IS NOT NULL;
+-- Resumable GeoIP metadata backfills walk rows in id order. Keep the partial
+-- index small: only events that actually carry an address need enrichment.
+CREATE INDEX IF NOT EXISTS events_ip_id
+    ON events (id)
+    WHERE payload_meta ? 'src_ip' OR payload_meta ? 'dst_ip';
 -- Typed network filters group top source/destination IPs. Without these,
 -- a single event-type filter can fall back to a 30-second scan.
 CREATE INDEX IF NOT EXISTS events_type_src_ip

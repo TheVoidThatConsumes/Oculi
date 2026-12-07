@@ -1273,3 +1273,24 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
   table:not(.flow-table) tbody td[colspan]{display:block;text-align:center;}
   table:not(.flow-table) tbody td[colspan]::before{display:none;}
 }
+
+/* Separate the inner edge-panel sections without turning them into cards. */
+.edgepanel .grid + .grid{
+  margin-top:4px;padding-top:16px;border-top:1px solid var(--border-soft);
+}
+.edgepanel .grid{margin-bottom:14px;}
+
+/* Keep dashboard sections visually separate without boxing every row. */
+.shell > .grid + .panel,
+.shell > .panel + .panel,
+.shell > .panel + .grid,
+.shell > .grid + .grid{
+  margin-top:18px;
+}
+.shell > .kpis{margin-bottom:18px;}
+.shell > .panel[style*="margin-bottom"]{margin-top:18px;}
+.map-panel .panel-head{margin-bottom:10px;}
+.edgepanel .edgegrid{margin-bottom:16px;}
+.edgepanel .edge-detail-grid{gap:20px;}
+.edgepanel .edge-more + .edge-more{margin-top:16px;}
+.wyrm-page .edgepanel{padding-top:16px;}

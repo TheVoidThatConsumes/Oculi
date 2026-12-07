@@ -139,6 +139,31 @@ def test_postgres_event_search_cases_and_metadata(pg, tmp_path: Path):
     assert any(n.startswith("events_") for n in names)
 
 
+def test_postgres_geoip_backfill_updates_clear_metadata(pg, tmp_path: Path):
+    assert PostgresStorage._field_sql(
+        "data.geoip.src_ip.iso") == "payload_meta->>'geoip_src_iso'"
+    assert PostgresStorage._field_sql(
+        "data.geoip.dest_ip.iso") == "payload_meta->>'geoip_dst_iso'"
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path), tenant="tenant-a")
+    event = {
+        "id": "geo-backfill-1", "event_type": "flow", "source": "geo-test",
+        "host": "sensor", "timestamp": "2026-12-03T13:00:00Z",
+        "tenant": "tenant-a",
+        "data": {"src_ip": "8.8.8.8", "dest_ip": "10.0.0.5"},
+    }
+    assert s.insert(event) > 0
+    result = s.backfill_geoip(
+        lambda ip: {"iso": "US", "country": "United States"})
+    assert result["updated"] >= 1
+    found = s.search(filters=[
+        {"field": "source", "op": "eq", "value": "geo-test"},
+        {"field": "data.geoip.src_ip.iso", "op": "eq", "value": "US"},
+    ], size=10)
+    assert found["total"] == 1
+    assert found["hits"][0]["data"]["src_ip"] == "8.8.8.8"
+
+
 def test_postgres_accepts_control_bytes_replaced_before_jsonb(pg, tmp_path: Path):
     _, app_dsn = pg
     cipher = _cipher(tmp_path)
@@ -189,18 +214,22 @@ def test_postgres_dashboard_entity_rollup(pg, tmp_path: Path):
         "id": "rollup-1", "event_type": "flow", "source": "test",
         "host": "rollup-host", "timestamp": "2026-12-06T00:00:00Z",
         "tenant": "tenant-a",
-        "data": {"src_ip": "198.51.100.8", "dest_ip": "192.0.2.9"},
+        "data": {"src_ip": "198.51.100.8", "dest_ip": "192.0.2.9",
+                 "geoip": {"src_ip": {"iso": "US", "country": "United States"}}},
     })
     result = s.rollup_entities()
     assert result["watermark"] >= 1
     out = s.search(size=1, aggs=[
         {"name": "src", "type": "terms", "field": "data.src_ip"},
         {"name": "src_card", "type": "cardinality", "field": "data.src_ip"},
+        {"name": "country", "type": "terms", "field": "data.geoip.src_ip.iso"},
         {"name": "host", "type": "terms", "field": "host"},
     ])
     assert "198.51.100.8" in {
         b["key"] for b in out["aggregations"]["src"]["buckets"]}
     assert out["aggregations"]["src_card"]["value"] >= 1
+    assert "US" in {
+        b["key"] for b in out["aggregations"]["country"]["buckets"]}
     assert "rollup-host" in {
         b["key"] for b in out["aggregations"]["host"]["buckets"]}
     assert out["aggregations"]["src"].get("rollup") is True

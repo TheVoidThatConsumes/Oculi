@@ -37,7 +37,7 @@ class KeycloakAdmin:
         self.secret_credential = str(admin.get("client_secret_credential", "")).strip()
         self.credential_file = str(admin.get("client_secret_credential_file", "")).strip()
         self.secret = str(admin.get("client_secret", "")).strip()
-        self.timeout = float(admin.get("timeout", 10))
+        self.timeout = float(admin.get("timeout", 30))
         self.cafile = str(admin.get("cafile") or cfg.get("cafile") or "").strip()
         if not self.issuer or "/realms/" not in self.issuer:
             raise KeycloakAdminError("OIDC issuer must end in /realms/<realm>")

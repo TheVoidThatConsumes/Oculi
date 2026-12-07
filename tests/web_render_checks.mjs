@@ -2,9 +2,11 @@
 // Run with: node --experimental-default-type=module tests/web_render_checks.mjs
 import assert from 'node:assert/strict';
 import { esc } from '../ocelli/web/static/components.js';
+import { errorText } from '../ocelli/web/static/api.js';
 import { renderDependencies } from '../ocelli/web/static/views/dependencies.js';
 import { renderSupply } from '../ocelli/web/static/views/supply.js';
 import { renderReports } from '../ocelli/web/static/views/reports.js';
+import { renderSiem, renderWyrmwood } from '../ocelli/web/static/views/siem.js';
 
 const XSS = '<img src=x onerror="globalThis.__xss=1">';
 const POLLUTED = ['__proto__', 'constructor', 'prototype'];
@@ -18,6 +20,11 @@ assert.equal(
 assert.equal(esc("a'b&c"), 'a&#39;b&amp;c');
 assert.equal(esc(null), '');
 assert.equal(esc(undefined), '');
+assert.match(errorText(new Error('Failed to fetch')),
+  /server is unreachable/i);
+assert.match(errorText(new Error('The server took too long to respond.')),
+  /took too long/i);
+assert.equal(errorText(null, 'Fallback.'), 'Fallback.');
 
 // Supply-chain findings from an uploaded report must never become raw HTML.
 const supplyHtml = renderSupply({
@@ -69,6 +76,27 @@ const reportsHtml = renderReports({
 });
 assert.ok(!reportsHtml.includes('<img'), 'renderReports emitted a raw <img> tag');
 assert.ok(reportsHtml.includes('&lt;img'), 'renderReports did not escape the report name');
+
+// The overview keeps the geography map even when the selected window has no
+// public GeoIP data, and Wyrmwood lives on its own tab instead of the top of
+// the SIEM report.
+const siemHtml = renderSiem({
+  range: 'today', page: 0, pageSize: 50,
+  sort: { key: 'timestamp', dir: -1 }, eventType: '', q: '',
+}, { total: 0, hits: [], aggregations: {} }, []);
+assert.ok(siemHtml.includes('Attack origins: world map'));
+assert.ok(siemHtml.includes('No public geolocation data'));
+assert.ok(!siemHtml.includes('Wireless &amp; edge'), 'overview still embeds Wyrmwood');
+
+const wyrmHtml = renderWyrmwood({
+  range: 'today',
+  wyrm: {
+    alerts: { total: 0, hits: [], aggregations: {} },
+    status: { sources: [] }, health: null, devices: null,
+  },
+});
+assert.ok(wyrmHtml.includes('Sensors &amp; edge telemetry'));
+assert.ok(wyrmHtml.includes('Recent edge alerts'));
 
 // Keep the known local prototype-map sinks visible to reviewers. They are
 // local key-confusion cases, not global prototype pollution.

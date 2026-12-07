@@ -164,7 +164,7 @@ export function worldMap(geo, src, dst) {
     const opacity = source ? (0.12 + t * 0.55).toFixed(2) : '0.14';
     const stroke = source ? 'var(--primary)' : 'var(--accent)';
     const pivot = source ? 'src_ip' : 'dest_ip';
-    countries += `<path class="mapcountry" d="${d}" data-pivot-field="data.geoip.${pivot}.iso" data-pivot-value="${esc(c.iso)}" fill="${fill}" fill-opacity="${opacity}" stroke="${stroke}" stroke-width="${(0.7 + t * 0.8).toFixed(1)}"><title>${esc(c.name)} — source ×${n} · destination ×${m} (click to hunt)</title></path>`;
+    countries += `<path class="mapcountry" d="${d}" data-pivot-field="data.geoip.${pivot}.iso" data-pivot-value="${esc(c.iso)}" fill="${fill}" fill-opacity="${opacity}" stroke="${stroke}" stroke-width="${(0.7 + t * 0.8).toFixed(1)}"><title>${esc(c.name)}: source x${n}, destination x${m} (click to hunt)</title></path>`;
     if (m) countries += `<path d="${d}" fill="url(#destHatch)" stroke="none" pointer-events="none"/>`;
   });
   let labels = '';

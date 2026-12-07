@@ -263,6 +263,59 @@ def _cmd_geoip(args) -> int:
         print(f"saved GeoIP MMDB -> {out}")
         print("set enrichment.geoip_db to this path (ocelli init already defaults here).")
         return 0
+    if args.action == "backfill":
+        import json
+        from pathlib import Path
+        from . import config as config_mod
+        from .pgstorage import open_storage
+        try:
+            cfg = config_mod.load(args.config)
+        except Exception as exc:
+            print(f"config: {exc}", file=sys.stderr)
+            return 1
+        db = args.db or ((cfg.get("enrichment") or {}).get("geoip_db"))
+        if not db or not Path(db).is_file():
+            print("geoip backfill: no MMDB configured; run `ocelli geoip fetch` first",
+                  file=sys.stderr)
+            return 1
+        try:
+            import geoip2.database
+            reader = geoip2.database.Reader(db)
+        except Exception as exc:
+            print(f"geoip backfill: cannot open {db}: {exc}", file=sys.stderr)
+            return 1
+        storage = open_storage(cfg)
+        last = [0]
+
+        def lookup(ip: str):
+            try:
+                resp = reader.country(ip)
+                return {"iso": resp.country.iso_code,
+                        "country": resp.country.name}
+            except Exception:
+                return None
+
+        def progress(stat):
+            if stat["scanned"] - last[0] < 10000:
+                return
+            last[0] = stat["scanned"]
+            print(f"backfill: scanned {stat['scanned']:,} · "
+                  f"matched {stat['matched']:,} · updated {stat['updated']:,}",
+                  file=sys.stderr)
+        try:
+            result = storage.backfill_geoip(
+                lookup, batch_size=args.batch_size, since=args.since,
+                tenant=args.tenant, progress=progress)
+            storage.audit(os.environ.get("USER") or "cli", "geoip_backfill",
+                          detail=result)
+            print(json.dumps(result, indent=2))
+            return 0
+        except Exception as exc:
+            print(f"geoip backfill failed: {exc}", file=sys.stderr)
+            return 1
+        finally:
+            storage.close()
+            reader.close()
     print(f"unknown geoip action: {args.action}", file=sys.stderr)
     return 2
 
@@ -1557,10 +1610,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_agent.add_argument("--config", default=_config_path("agent.json"))
     p_agent.set_defaults(func=_cmd_agent)
 
-    p_geo = sub.add_parser("geoip", help="GeoIP database tools (explicit fetch)")
-    p_geo.add_argument("action", choices=["fetch"])
+    p_geo = sub.add_parser("geoip", help="GeoIP database tools")
+    p_geo.add_argument("action", choices=["fetch", "backfill"])
     p_geo.add_argument("--url", default=None)
     p_geo.add_argument("--out", default=None)
+    p_geo.add_argument("--config", default=_config_path())
+    p_geo.add_argument("--db", default=None, help="MMDB path (default: enrichment.geoip_db)")
+    p_geo.add_argument("--since", default=None, help="only events at or after this ISO timestamp")
+    p_geo.add_argument("--batch-size", type=int, default=2000)
+    p_geo.add_argument("--tenant", default=None)
     p_geo.set_defaults(func=_cmd_geoip)
 
     p_up = sub.add_parser("up", help="one command: auto-init + start server + agent + Web")

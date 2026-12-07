@@ -58,7 +58,7 @@ class OIDCClient:
         self.scopes = str(self.cfg.get("scopes", "openid profile email"))
         self.password_login = bool(self.cfg.get("password_login", False))
         self.allow_insecure = bool(self.cfg.get("allow_insecure_http", False))
-        self.timeout = float(self.cfg.get("timeout", 10))
+        self.timeout = float(self.cfg.get("timeout", 20))
         self.default_role = str(self.cfg.get("default_role", "viewer"))
         self.admin_emails = {
             str(x).lower() for x in (self.cfg.get("admin_emails") or [])

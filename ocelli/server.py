@@ -1899,10 +1899,21 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(403, {"error": "user is disabled"})
             return
         except OIDCError as exc:
-            for key in keys:
-                limiter.fail(key)
             message = str(exc)
             lowered = message.lower()
+            # A slow or restarting Keycloak must not look like a bad password
+            # (or consume the operator's failed-login budget).
+            unavailable = any(part in lowered for part in (
+                "timed out", "timeout", "connection", "unreachable",
+                "temporarily", "network", "ssl", "certificate"))
+            if unavailable:
+                self._audit("login_oidc_unavailable", target=username,
+                            detail={"ip": ip, "error": message[:200]},
+                            actor=username or "anonymous")
+                self._json(503, {"error": "identity provider temporarily unavailable"})
+                return
+            for key in keys:
+                limiter.fail(key)
             self._audit("login_oidc_password_failed", target=username,
                         detail={"ip": ip, "error": message[:200]},
                         actor=username or "anonymous")

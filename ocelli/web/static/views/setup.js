@@ -326,7 +326,7 @@ function clearDraftInvalid(section) {
 
 function showDraftError(section, err) {
   const box = document.getElementById(draftErrorId(section));
-  if (box) box.textContent = err.message || String(err);
+  if (box) box.textContent = api.errorText(err, 'The request failed.');
   const status = document.getElementById(draftStatusId(section));
   if (status) {
     status.className = 'action-msg bad';
@@ -750,8 +750,16 @@ export function renderSetup(state) {
     return `${pageHead()}<div class="setup-shell">${C.loading('Reading setup state…')}</div>`;
   }
   if (status === 'unavailable') {
-    return setupFailure(state, 'Ocelli setup API not available',
-      `The control plane answered HTTP ${C.esc((state.setup && state.setup.http) || 404)} for <span class="mono">GET /api/v1/system/setup</span>. No administrator creation or configuration write was attempted.`);
+    const http = Number((state.setup && state.setup.http) || 0);
+    const detail = http === 404 || http === 501
+      ? 'The setup API is not available on this server.'
+      : http >= 500
+        ? `The setup API returned a server error (HTTP ${C.esc(http)}).`
+        : http
+          ? `The setup API returned HTTP ${C.esc(http)}.`
+          : 'The setup API did not answer.';
+    return setupFailure(state, 'Ocelli setup API is unavailable',
+      `${detail} No administrator creation or configuration write was attempted.`);
   }
   if (status === 'forbidden') {
     return setupFailure(state, 'Administrator access required',
@@ -778,7 +786,7 @@ export function renderSetup(state) {
 
 export async function loadSetup(force = false) {
   if (!store.state.siemAvailable) {
-    store.set({ setup: { status: 'unavailable', http: 0, data: null, error: 'Ocelli control plane not available', at: Date.now() } });
+    store.set({ setup: { status: 'unavailable', http: 0, data: null, error: 'Ocelli server is unreachable. Check that the service is running.', at: Date.now() } });
     return;
   }
   if (setupPromise) return setupPromise;
@@ -830,7 +838,7 @@ export async function loadSetup(force = false) {
         ...(store.state.setupDraft || {}),
         status: 'error',
         http: 0,
-        error: (e && e.message) || 'The setup draft request failed.',
+        error: api.errorText(e, 'The setup draft request failed.'),
         at: Date.now(),
       },
     });

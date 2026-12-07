@@ -1,5 +1,5 @@
 // api.js — client for the Ocelli server (mirrors Wazuh WzRequest / Kibana data plugin)
-const base = location.origin;
+const base = typeof location !== 'undefined' ? location.origin : '';
 
 async function req(path, opts = {}) {
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -14,12 +14,29 @@ async function req(path, opts = {}) {
     return r;
   } catch (e) {
     if (e && e.name === 'AbortError') {
-      throw new Error('Request timed out after ' + Math.round(timeoutMs / 1000) + 's');
+      throw new Error('The server took too long to respond. Try again.');
+    }
+    if (e && /failed to fetch|networkerror|load failed/i.test(e.message || '')) {
+      throw new Error('Ocelli server is unreachable. Check that the service is running.');
     }
     throw e;
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+// One plain-language surface for API failures. Views should store this text,
+// not the browser's raw "Failed to fetch" or an unlabeled status code.
+export function errorText(err, fallback = 'The request failed. Try again.') {
+  const message = String((err && err.message) || err || '').trim();
+  if (!message) return fallback;
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(message)) {
+    return 'Ocelli server is unreachable. Check that the service is running.';
+  }
+  if (/timed out|timeout|aborted/i.test(message)) {
+    return 'The server took too long to respond. Try again.';
+  }
+  return message;
 }
 
 // apiFetch is the control-plane path: it never throws and always distinguishes
@@ -35,11 +52,12 @@ function apiMessage(data, status) {
     if (typeof data.message === 'string') return data.message;
     if (typeof data.detail === 'string') return data.detail;
   }
-  if (status === 401) return 'Sign-in required';
-  if (status === 403) return 'Administrator access required';
-  if (status === 404) return 'Endpoint not available';
-  if (status === 0) return 'Control plane unreachable';
-  return 'HTTP ' + status;
+  if (status === 401) return 'Sign-in required.';
+  if (status === 403) return 'You do not have permission to view this.';
+  if (status === 404) return 'This feature is not available on this server.';
+  if (status === 0) return 'Ocelli server is unreachable. Check that the service is running.';
+  if (status >= 500) return `Server error (HTTP ${status}). Try again.`;
+  return `Request failed (HTTP ${status}).`;
 }
 
 async function apiFetch(path, opts = {}) {
@@ -84,7 +102,9 @@ async function apiFetch(path, opts = {}) {
       ok: false,
       status: 0,
       data: null,
-      error: aborted ? 'Control plane request timed out' : 'Control plane unreachable',
+      error: aborted
+        ? 'The server took too long to respond. Try again.'
+        : 'Ocelli server is unreachable. Check that the service is running.',
     };
   } finally {
     if (timer) clearTimeout(timer);
@@ -306,11 +326,16 @@ export async function search(query) {
       const data = await r.json();
       detail = (data && (data.error || data.detail)) || '';
     } catch (_) { /* non-JSON error body */ }
-    if (r.status === 401) throw new Error('Sign-in required');
+    if (r.status === 401) throw new Error('Your session expired. Sign in again.');
+    if (r.status === 403) throw new Error('You do not have permission to search events.');
+    if (r.status === 404) throw new Error('Search is not available on this server.');
     if (r.status === 504) {
       throw new Error(detail || 'Search timed out. Narrow the time range or query.');
     }
-    throw new Error(detail || ('Search failed (HTTP ' + r.status + ')'));
+    if (r.status >= 500) {
+      throw new Error(detail || `Search is temporarily unavailable (HTTP ${r.status}). Try again.`);
+    }
+    throw new Error(detail || ('Search failed (HTTP ' + r.status + ').'));
   }
   return r.json();
 }
@@ -446,7 +471,7 @@ export async function caseEvidence(id, payload) {
 
 export async function reports() {
   const r = await req('/api/reports');
-  if (!r.ok) throw new Error('reports HTTP ' + r.status);
+  if (!r.ok) throw new Error(apiMessage(null, r.status));
   return (await r.json()).reports;
 }
 export async function report(id) {
@@ -551,6 +576,7 @@ export async function login(username, password, otp) {
     const r = await req('/auth/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password, otp: otp || undefined }),
+      timeout: 30000,
     });
     const data = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, error: data.error || '', ...data };

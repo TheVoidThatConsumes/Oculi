@@ -2,7 +2,7 @@
 import * as api from './api.js';
 import * as store from './store.js';
 import * as router from './router.js';
-import { renderSiem } from './views/siem.js';
+import { renderSiem, renderWyrmwood } from './views/siem.js';
 import { renderSupply } from './views/supply.js';
 import { renderCases } from './views/cases.js';
 import { renderHunting } from './views/hunting.js';
@@ -26,6 +26,7 @@ let mapView = { s: 1, cx: 380, cy: 180 }, reloadTimer = null, alertTimer = null,
 let wyrmPromise = null, wyrmCache = null, wyrmAt = 0;
 let flowObserver = null;
 const collapsedPanels = new Set();
+const detailState = new Map();
 
 const s = () => store.state;
 
@@ -59,8 +60,16 @@ function currentType() {
 }
 
 const secFilter = (sec) => sec === 'alerts' ? ['alert'] : (sec === 'network' ? ['flow', 'dns', 'http', 'tls', 'ssh'] : null);
-const sinceISO = (range) => { const m = { '1h': 3600, '24h': 86400, '7d': 604800, '30d': 2592000 }[range]; return m ? new Date(Date.now() - m * 1000).toISOString() : null; };
-const intervalFor = (range) => ({ '1h': 60, '24h': 900, '7d': 10800, '30d': 43200 }[range] || 3600);
+const sinceISO = (range) => {
+  if (range === 'today') {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.toISOString();
+  }
+  const m = { '1h': 3600, '24h': 86400, '7d': 604800, '30d': 2592000 }[range];
+  return m ? new Date(Date.now() - m * 1000).toISOString() : null;
+};
+const intervalFor = (range) => ({ '1h': 60, today: 3600, '24h': 900, '7d': 10800, '30d': 43200 }[range] || 3600);
 const mapSort = (k) => ({ timestamp: 'ts', ts: 'ts', event_type: 'event_type', source: 'source', host: 'host' }[k] || 'ts');
 
 function query() {
@@ -76,18 +85,17 @@ function query() {
   const filtered = !!(s().eventType || s().q);
   q.aggs = [
     { name: 'over_time', type: 'date_histogram', interval: q.interval, split: 'event_type' },
-    { name: 'types', type: 'terms', field: 'event_type', size: 10 },
     { name: 'collectors', type: 'terms', field: 'source', size: 12 },
-    { name: 'collectors_card', type: 'cardinality', field: 'source' },
-    { name: 'hosts_card', type: 'cardinality', field: 'host' },
+    { name: 'collectors_card', type: 'sample_cardinality', field: 'source', sample: 30000 },
+    { name: 'hosts_card', type: 'sample_cardinality', field: 'host', sample: 30000 },
   ];
-  // Raw source-IP grouping is expensive on a multi-million-row event table.
-  // Keep the wide, unfiltered dashboard rich; on a typed/search view use the
-  // indexed collector dimension so the filter actually responds immediately.
+  // Event-type totals come from the histogram buckets, so the dashboard does
+  // not scan the same window twice. Source IPs use a bounded recent sample:
+  // exact grouping over millions of rows is what made the 24h view stall.
   if (!filtered) {
     q.aggs.push(
-      { name: 'sources', type: 'terms', field: (s().groupField || 'data.src_ip'), size: 12 },
-      { name: 'src_card', type: 'cardinality', field: 'data.src_ip' },
+      { name: 'sources', type: 'sample_terms', field: (s().groupField || 'data.src_ip'), size: 12, sample: 30000 },
+      { name: 'src_card', type: 'sample_cardinality', field: 'data.src_ip', sample: 30000 },
       { name: 'countries', type: 'terms', field: (s().geoField || 'data.geoip.src_ip.iso'), size: 60 },
       { name: 'countries_dst', type: 'terms', field: 'data.geoip.dest_ip.iso', size: 60 },
     );
@@ -95,24 +103,30 @@ function query() {
   return q;
 }
 
-async function load() {
-  document.body.dataset.busy = 'true';
-  try { await loadRoute(); }
-  finally { document.body.dataset.busy = 'false'; }
+async function load(background = false) {
+  if (!background) document.body.dataset.busy = 'true';
+  try { await loadRoute(background); }
+  finally { if (!background) document.body.dataset.busy = 'false'; }
 }
 
-async function loadRoute() {
+async function loadRoute(background = false) {
+  if (s().view === 'wyrmwood') {
+    store.set({ wyrm: s().wyrm && !s().wyrm.error ? s().wyrm : undefined });
+    const wyrm = await loadWyrmwood(true);
+    store.set({ wyrm: wyrm || { error: 'Wyrmwood is not connected' } });
+    return;
+  }
   if (s().view === 'cases') {
     store.set({ cases: undefined, casesError: null, casePage: 0 });
     try { store.set({ cases: await api.cases(s().caseWindow) }); }
-    catch (e) { store.set({ cases: undefined, casesError: e.message || 'Cases could not be loaded' }); }
+    catch (e) { store.set({ cases: undefined, casesError: api.errorText(e, 'Cases could not be loaded.') }); }
     return;
   }
   if (s().view === 'hunting') { await loadHunting(); return; }
   if (s().view === 'mitre') {
     store.set({ mitre: undefined, mitreError: null });
     try { store.set({ mitre: await api.mitre(), error: null }); }
-    catch (e) { store.set({ mitre: undefined, mitreError: e.message || 'ATT&CK view could not be loaded' }); }
+    catch (e) { store.set({ mitre: undefined, mitreError: api.errorText(e, 'ATT&CK view could not be loaded.') }); }
     return;
   }
   if (s().view === 'status') {
@@ -133,18 +147,25 @@ async function loadRoute() {
   if (s().view === 'network') { await loadNetwork(); return; }
   if (s().view === 'sc' || s().view === 'dependencies' || s().view === 'reports' || s().view === 'sc-overview') { await loadReports(); return; }
   if (s().view !== 'siem') { store.set({}); return; }
-  store.set({ searching: true, error: null });
+  if (!background) store.set({ searching: true, error: null });
+  // Wyrmwood is independent and can be slower than the event query. Load it
+  // without making the SIEM overview wait, and keep its tab availability
+  // current even when the main query fails.
+  if (!wyrmCache || Date.now() - wyrmAt > 60000) {
+    loadWyrmwood().then((wyrm) => {
+      if (wyrm) store.set({ wyrm });
+    }).catch(() => {});
+  }
   try {
     const res = await api.search(query());
-    store.set({ data: res, error: null, searching: false });
-    // The edge panel is independent and its source-health query can be much
-    // slower than the main event query. Never block the dashboard on it.
-    if (!wyrmCache || Date.now() - wyrmAt > 60000) {
-      loadWyrmwood().then((wyrm) => {
-        if (s().view === 'siem' && wyrm) store.set({ wyrm });
-      }).catch(() => {});
-    }
-  } catch (e) { store.set({ error: e.message, searching: false }); }
+    store.set({ data: res, error: null, refreshError: null,
+                serverUnreachable: false,
+                searching: false, lastUpdated: Date.now() });
+  } catch (e) {
+    const message = api.errorText(e, 'The security overview could not be loaded.');
+    if (background) store.set({ refreshError: message });
+    else store.set({ error: message, searching: false });
+  }
 }
 
 async function loadWyrmwood(force = false) {
@@ -192,6 +213,12 @@ async function loadWyrmwood(force = false) {
         devices: wyrmCache ? wyrmCache.devices : null,
       };
       wyrmAt = Date.now();
+      const sources = ((status || {}).sources || []).filter(
+        (src) => String(src.source || '').startsWith('wyrm'));
+      const available = sources.length > 0
+        || Number((alerts || {}).total || 0) > 0
+        || !!wyrmCache.health;
+      if (s().wyrmAvailable !== available) store.set({ wyrmAvailable: available });
       // Inventory can be large; do not hold the edge panel hostage to it.
       api.search(devicesQ).then((devices) => {
         if (!wyrmCache) return;
@@ -199,8 +226,11 @@ async function loadWyrmwood(force = false) {
         if (s().wyrm) store.set({ wyrm: { ...s().wyrm, devices } });
       }).catch(() => {});
       return wyrmCache;
-    } catch (_) {
-      wyrmCache = { alerts: null, status: null, health: null, devices: null };
+    } catch (e) {
+      wyrmCache = {
+        alerts: null, status: null, health: null, devices: null,
+        error: api.errorText(e, 'Wyrmwood telemetry is unavailable.'),
+      };
       wyrmAt = Date.now();
       return wyrmCache;
     } finally {
@@ -213,7 +243,7 @@ async function loadWyrmwood(force = false) {
 async function loadReports() {
   store.set({ reports: undefined, reportsError: null });
   try { store.set({ reports: await api.reports(), reportsError: null }); }
-  catch (e) { store.set({ reports: undefined, reportsError: e.message || 'Reports could not be loaded' }); }
+  catch (e) { store.set({ reports: undefined, reportsError: api.errorText(e, 'Reports could not be loaded.') }); }
 }
 
 async function loadReportById(id) {
@@ -248,7 +278,7 @@ async function loadEvents() {
     } });
   } catch (err) {
     store.set({ events: {
-      ...s().events, error: err.message, searching: false,
+      ...s().events, error: api.errorText(err, 'Events could not be loaded.'), searching: false,
     } });
   }
 }
@@ -263,11 +293,11 @@ async function loadAlerts(live = false) {
   if (a.q) q.q = a.q;
   if (a.severity) q.filters = [{ field: 'data.alert.severity_label', op: 'eq', value: a.severity }];
   const since = sinceISO(s().range); if (since) q.since = since;
-  store.set({ alerts: { ...s().alerts, searching: true, error: null } });
+  if (!live) store.set({ alerts: { ...s().alerts, searching: true, error: null } });
   try {
     const prevTop = a.data && a.data.hits && a.data.hits[0] ? a.data.hits[0].timestamp : null;
     const [summary, data] = await Promise.all([api.alertsSummary(), api.search(q)]);
-    if (!summary) throw new Error('Alert summary is unavailable');
+    if (!summary) throw new Error('The alert summary is unavailable.');
     const top = data && data.hits && data.hits[0] ? data.hits[0].timestamp : null;
     const fresh = !!live && !!top && (!prevTop || String(top) > String(prevTop));
     store.set({ alerts: {
@@ -275,7 +305,7 @@ async function loadAlerts(live = false) {
     } });
   } catch (e) {
     store.set({ alerts: {
-      ...s().alerts, error: e.message, searching: false,
+      ...s().alerts, error: api.errorText(e, 'Alerts could not be loaded.'), searching: false,
     } });
   }
 }
@@ -337,7 +367,7 @@ async function loadNetwork() {
     store.set({ network: { data, alerts, error: null, searching: false } });
   } catch (e) {
     store.set({ network: {
-      ...(s().network || {}), error: e.message, searching: false,
+      ...(s().network || {}), error: api.errorText(e, 'Network telemetry could not be loaded.'), searching: false,
     } });
   }
 }
@@ -367,7 +397,7 @@ async function loadHunting() {
     } });
   } catch (e) {
     store.set({ hunt: {
-      ...s().hunt, error: e.message, searching: false,
+      ...s().hunt, error: api.errorText(e, 'Threat hunting results could not be loaded.'), searching: false,
     } });
   }
 }
@@ -419,6 +449,7 @@ function applyHash() {
   const v = sec === 'cases' ? 'cases'
     : sec === 'hunting' ? 'hunting'
     : sec === 'mitre' ? 'mitre'
+    : sec === 'wyrmwood' ? 'wyrmwood'
     : sec === 'settings' ? 'settings'
     : sec === 'setup' ? 'setup'
     : sec === 'headless' ? 'headless'
@@ -435,7 +466,7 @@ function applyHash() {
     setupStep: sec === 'setup' && params.has('step')
       ? Math.min(4, Math.max(0, parseInt(params.get('step'), 10) || 0))
       : null,
-    q: params.get('q') || '', range: params.get('range') || 'all',
+    q: params.get('q') || '', range: params.get('range') || 'today',
     eventType: params.get('type') || '', page: parseInt(params.get('page') || '0', 10) || 0,
     sort: {
       key: params.get('sort') || 'timestamp',
@@ -477,9 +508,9 @@ function applyHash() {
   }
   if (v === 'reports' || v === 'sc-overview') { load(); return; }
   if (v === 'siem' || v === 'cases' || v === 'hunting' || v === 'mitre'
-      || v === 'settings' || v === 'setup' || v === 'headless'
-      || v === 'alerts' || v === 'events' || v === 'network'
-      || v === 'reports' || v === 'sc-overview') load(); else render();
+      || v === 'wyrmwood' || v === 'settings' || v === 'setup'
+      || v === 'headless' || v === 'alerts' || v === 'events'
+      || v === 'network' || v === 'reports' || v === 'sc-overview') load(); else render();
 }
 function syncControls() {
   const q = $('#search');
@@ -489,10 +520,11 @@ function syncControls() {
     q.placeholder = s().view === 'events' ? 'Search event payloads…'
       : s().view === 'alerts' ? 'Search alerts…'
         : s().view === 'network' ? 'Search network telemetry…'
-          : 'Search events, hosts, IPs…';
+          : s().view === 'wyrmwood' ? 'Search edge events…'
+            : 'Search events, hosts, IPs…';
   }
   const r = $('#range');
-  if (r && r.value !== (s().range || 'all')) r.value = s().range || 'all';
+  if (r && r.value !== (s().range || 'today')) r.value = s().range || 'today';
 }
 function syncHash() {
   const p = new URLSearchParams();
@@ -519,7 +551,7 @@ function syncHash() {
   if (s().view === 'setup' && s().setupStep !== null && s().setupStep !== undefined) {
     p.set('step', String(s().setupStep));
   }
-  if (s().range && s().range !== 'all') p.set('range', s().range);
+  if (s().range && s().range !== 'today') p.set('range', s().range);
   if ((s().view === 'sc' || s().view === 'dependencies') && s().reportId) p.set('report', String(s().reportId));
   if (s().groupField && s().groupField !== 'data.src_ip') p.set('g', s().groupField);
   if (s().geoField && s().geoField !== 'data.geoip.src_ip.iso') p.set('m', s().geoField);
@@ -571,7 +603,14 @@ function setNavOpen(open) {
   }
 }
 
+let lastRenderKey = '';
 function render() {
+  const renderKey = `${s().view || ''}:${s().sec || ''}`;
+  const keepScroll = renderKey === lastRenderKey;
+  lastRenderKey = renderKey;
+  const scrollY = window.scrollY;
+  const active = document.activeElement;
+  const focusID = active && active.id ? '#' + active.id : '';
   const scMode = ['sc', 'dependencies', 'reports', 'sc-overview'].includes(s().view);
   const logoMark = document.getElementById('logoMark');
   if (logoMark) logoMark.classList.toggle('web', scMode);
@@ -588,11 +627,15 @@ function render() {
   document.body.dataset.product = scMode ? 'sc' : 'siem';
   document.body.dataset.view = s().view || 'overview';
   const toolbar = document.getElementById('toolbar');
-  if (toolbar) toolbar.hidden = !['siem', 'overview', 'alerts', 'events', 'network'].includes(s().view);
+  if (toolbar) toolbar.hidden = !['siem', 'overview', 'alerts', 'events', 'network', 'wyrmwood'].includes(s().view);
+  const searchWrap = document.querySelector('.toolbar .searchwrap');
+  if (searchWrap) searchWrap.hidden = s().view === 'wyrmwood';
   const siemNav = document.getElementById('nav-siem');
   const scNav = document.getElementById('nav-sc');
+  const wyrmNav = document.getElementById('nav-wyrm');
   if (siemNav) siemNav.hidden = scMode;
   if (scNav) scNav.hidden = !scMode;
+  if (wyrmNav) wyrmNav.hidden = scMode || s().wyrmAvailable !== true;
   if (s().siemAvailable === false && !scMode) {
     if (siemNav) siemNav.hidden = true;
     if (scNav) scNav.hidden = true;
@@ -607,7 +650,7 @@ function render() {
     if (t.dataset.view === 'siem') t.hidden = s().siemAvailable === false;
     t.classList.toggle('on', t.dataset.view === (scMode ? 'sc' : 'siem'));
   });
-  const offline = !!s().error || s().live === false;
+  const offline = !!s().error || s().live === false || s().serverUnreachable;
   const standalone = s().siemAvailable === false;
   $('#liveTxt').textContent = standalone ? 'Standalone' : offline ? 'Offline' : 'Live';
   $('#live').className = 'live' + (standalone ? ' warn' : offline ? ' bad' : '');
@@ -627,6 +670,7 @@ function render() {
     : s().view === 'cases' ? renderCases(s())
     : s().view === 'hunting' ? renderHunting(s())
     : s().view === 'mitre' ? renderMitre(s())
+    : s().view === 'wyrmwood' ? renderWyrmwood(s())
     : s().view === 'settings' ? (s().settingsSub === 'protection' ? renderProtection(s()) : renderSettings(s()))
     : s().view === 'alerts' ? renderAlerts(s())
     : s().view === 'events' ? renderEvents(s())
@@ -642,6 +686,12 @@ function render() {
   app.innerHTML = html;
   labelTables(app);
   wireChips(app);
+  wireDetails(app);
+  if (focusID) {
+    const el = document.querySelector(focusID);
+    if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
+  }
+  window.scrollTo(0, keepScroll ? scrollY : 0);
   wirePanels();
   applyMap(); wireMap(); wireFlowMap(); syncHash();
   if (s().view === 'hunting') wireHunting();
@@ -669,6 +719,22 @@ function togglePanel(panel) {
     if (panel.classList.contains('collapsed')) collapsedPanels.add(key);
     else collapsedPanels.delete(key);
   }
+}
+
+function detailKey(details) {
+  const summary = details.querySelector(':scope > summary');
+  return summary ? summary.textContent.replace(/\s+/g, ' ').trim() : '';
+}
+
+function wireDetails(root) {
+  root.querySelectorAll('details').forEach((details) => {
+    const key = detailKey(details);
+    // Keep an operator's open/closed choice across the periodic live refresh.
+    if (key && detailState.has(key)) details.open = detailState.get(key);
+    details.addEventListener('toggle', () => {
+      if (key) detailState.set(key, details.open);
+    });
+  });
 }
 
 function wirePanels() {
@@ -812,23 +878,31 @@ function wireMap() {
     mapView.cx = drag.cx - (e.clientX - drag.x) * (W / s) / r.width; mapView.cy = drag.cy - (e.clientY - drag.y) * (H / s) / r.height; applyMap(); });
   window.addEventListener('mouseup', () => { drag = null; svg.style.cursor = 'grab'; });
 }
+function canBackgroundRefresh() {
+  if (document.hidden) return false;
+  if (document.body.dataset.navOpen === 'true') return false;
+  const active = document.activeElement;
+  if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return false;
+  if (document.querySelector('dialog[open], #flyout:not([hidden])')) return false;
+  return true;
+}
 function scheduleReload() {
   if (reloadTimer) return;
   reloadTimer = setTimeout(() => {
     reloadTimer = null;
-    if (document.hidden) return;                       // no work for a hidden tab
-    if (s().view === 'siem') load();
-  }, 15000);                                           // coalesce bursts; avoid rebuilding the dashboard every few seconds
+    const liveRange = s().view === 'wyrmwood'
+      || ['today', '1h'].includes(s().range);
+    if ((s().view === 'siem' || s().view === 'wyrmwood')
+        && liveRange && canBackgroundRefresh()) load(true);
+  }, 30000);                                           // keep live data fresh without rebuilding while the operator is working
 }
 function scheduleAlertReload() {
   if (alertTimer) return;
   alertTimer = setTimeout(() => {
     alertTimer = null;
-    if (document.hidden) return;
-    const fly = document.getElementById('flyout');
-    if (fly && !fly.hidden) return;                       // don't clobber an open triage form
+    if (!canBackgroundRefresh()) return;
     if (s().view === 'alerts' && (s().alerts.page || 0) === 0) loadAlerts(true);
-  }, 5000);
+  }, 30000);
 }
 
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
@@ -1730,7 +1804,7 @@ function onClick(e) {
     (async () => {
       const o = await api.getObject(huntLoad.dataset.huntLoad); if (!o) return;
       const p = o.payload || {};
-      store.set({ range: p.range || 'all', sec: 'hunting', view: 'hunting',
+      store.set({ range: p.range || 'today', sec: 'hunting', view: 'hunting',
         hunt: { ...(s().hunt || {}), q: p.q || '', eventType: p.eventType || '', filters: p.filters || [], page: 0, data: null } });
       loadHunting();
     })();
@@ -1892,11 +1966,14 @@ async function boot() {
   currentUser = await api.me();
   renderUser();
   const probe = await api.tabsProbe();
-  const hasSiem = probe.tabs.some((t) => t && (t.view === 'siem' || t.id === 'ocelli'));
+  const serverDown = !probe.ok && probe.status === 0;
+  const hasSiem = serverDown
+    || probe.tabs.some((t) => t && (t.view === 'siem' || t.id === 'ocelli'));
   // Do not notify subscribers yet: a render before applyHash() would
   // syncHash() the still-default SIEM state over a deep link.
   store.state.siemAvailable = hasSiem;
   store.state.standalone = !hasSiem;
+  store.state.serverUnreachable = serverDown;
   if (!hasSiem && (!location.hash || location.hash === '#/overview')) {
     history.replaceState(null, '', '#/sc-overview');
   }
@@ -1999,9 +2076,13 @@ async function boot() {
       tick();
       return;
     }
-    if (res.status === 0) { if (err) err.textContent = 'Cannot reach the server. Try again.'; return; }
+    if (res.status === 0) { if (err) err.textContent = 'Ocelli server is unreachable. Check that the service is running.'; return; }
     if (res.status === 403) { if (err) err.textContent = 'Sign-in is handled by your identity provider.'; return; }
-    if (err) err.textContent = 'Invalid username, password, or code';
+    if (res.status >= 500) {
+      if (err) err.textContent = 'The identity service is temporarily unavailable. Try again.';
+      return;
+    }
+    if (err) err.textContent = 'Invalid username, password, or code.';
   });
   // Show the login form only after its submit handler is wired. This avoids a
   // native form submit if an operator clicks before the boot sequence finishes.
@@ -2022,6 +2103,9 @@ async function boot() {
   });
   if (!location.hash || !/^#\//.test(location.hash)) history.replaceState(null, '', '#/overview');
   applyHash();
+  // Probe Wyrmwood once so its tab appears even when the operator lands on a
+  // settings or case page instead of the overview.
+  if (s().siemAvailable !== false) loadWyrmwood().catch(() => {});
   const applySearch = (value) => {
     const text = String(value || '').trim();
     if (s().view === 'events') store.set({ events: { ...(s().events || {}), q: text, page: 0 } });
@@ -2158,10 +2242,9 @@ async function boot() {
     api.stream((ev) => { scheduleReload(); if (ev && ev.event_type === 'alert') scheduleAlertReload(); }, (ok) => store.set({ live: ok }));
   }
   setInterval(() => {
-    if (document.hidden) return;
     if (s().siemAvailable === false) return;
-    if (s().view === 'siem') load();
-  }, 20000);
+    if (s().view === 'siem' && canBackgroundRefresh()) load();
+  }, 60000);
 
   // saved objects (dashboards/searches)
   const menu = document.getElementById('savedMenu');
@@ -2194,7 +2277,7 @@ async function boot() {
       const p = o.payload || {};
       const view = p.view || (p.sec === 'events' ? 'events' : p.sec === 'alerts' ? 'alerts' : p.sec === 'network' ? 'network' : p.sec === 'hunting' ? 'hunting' : 'siem');
       const patch = {
-        sec: p.sec || 'overview', view, q: p.q || '', range: p.range || 'all',
+        sec: p.sec || 'overview', view, q: p.q || '', range: p.range || 'today',
         eventType: p.eventType || '', page: p.page || 0, sort: p.sort || s().sort,
         groupField: p.groupField || 'data.src_ip', geoField: p.geoField || 'data.geoip.src_ip.iso',
       };

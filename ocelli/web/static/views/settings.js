@@ -84,8 +84,16 @@ export function controlPlaneBanner(state) {
   const cs = capsStatus(state);
   if (cs === 'loading' || cs === 'unknown') return C.loading('Checking Ocelli control plane…');
   if (cs === 'unavailable') {
-    return C.callout('warn', 'Ocelli control plane not available',
-      `${connectBody(state)} The capabilities endpoint returned HTTP ${C.esc((state.capabilities && state.capabilities.http) || 404)}.`,
+    const http = Number((state.capabilities && state.capabilities.http) || 0);
+    const detail = http === 404 || http === 501
+      ? 'The capabilities endpoint is not available on this server.'
+      : http >= 500
+        ? `The capabilities endpoint returned a server error (HTTP ${C.esc(http)}).`
+        : http
+          ? `The capabilities endpoint returned HTTP ${C.esc(http)}.`
+          : 'The capabilities endpoint did not answer.';
+    return C.callout('warn', 'Ocelli server is unreachable',
+      `${connectBody(state)} ${detail}`,
       '<button type="button" class="btn" data-settings-refresh>Retry</button>');
   }
   if (cs === 'forbidden') {
@@ -509,7 +517,7 @@ export function renderSettings(state) {
 export async function ensureCapabilities(force = false) {
   const state = store.state;
   if (!state.siemAvailable) {
-    store.set({ capabilities: { status: 'standalone', http: 0, data: null, error: 'Ocelli control plane not available', at: Date.now() } });
+    store.set({ capabilities: { status: 'standalone', http: 0, data: null, error: 'Ocelli server is unreachable. Check that the service is running.', at: Date.now() } });
     return store.state.capabilities;
   }
   const current = state.capabilities || {};
@@ -548,7 +556,7 @@ export async function loadIdentity(force = false) {
       api.identityUsers(),
       api.identitySsoUsers().catch(() => null),
     ]);
-    const sso = !ssoRes ? { status: 'unavailable', users: [], error: 'request failed' }
+    const sso = !ssoRes ? { status: 'unavailable', users: [], error: 'The SSO account directory request failed.' }
       : ssoRes.ok ? { status: 'ok', users: normalizeSsoUsers(ssoRes.data) }
         : { status: ssoRes.status === 404 || ssoRes.status === 501 ? 'unavailable' : 'error',
             users: [], error: ssoRes.error, http: ssoRes.status };
@@ -575,7 +583,7 @@ export async function loadStatusData(force = false) {
       ]);
       store.set({ status, audit, detections, statusAt: Date.now() });
     } catch (e) {
-      store.set({ status: null, audit: [], detections: null, statusAt: Date.now(), statusError: e.message });
+      store.set({ status: null, audit: [], detections: null, statusAt: Date.now(), statusError: api.errorText(e, 'Server status is unavailable.') });
     }
   })().finally(() => { statusPromise = null; });
   return statusPromise;
