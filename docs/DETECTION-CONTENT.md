@@ -96,7 +96,9 @@ FIM, HTTP, DNS, TLS, flow, wireless, and honeypot rules.
 
 Every shipped rule should carry:
 
-- stable `id`
+- stable `id`; generated Sigma alerts use that id as `signature_id` and carry
+  a `signature_rev` content revision (the manifest SHA-256 for pack rules, a
+  canonical rule hash otherwise)
 - `status` (`stable`, `test`, `experimental`)
 - `description`
 - ATT&CK `tags` (`attack.t...`)

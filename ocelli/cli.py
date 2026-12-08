@@ -996,10 +996,14 @@ def _cmd_content(args) -> int:
             for warning in result["warnings"]:
                 print(f"  warn:  {warning}")
             counts = result["counts"]
+            fixtures = result.get("fixtures") or {}
             print(
                 f"  {counts.get('rules', 0)} rules, "
                 f"{counts.get('correlations', 0)} correlations, "
-                f"{counts.get('files', 0)} files")
+                f"{counts.get('files', 0)} files, "
+                f"{fixtures.get('executed', 0)} fixtures executed"
+                + (f", {fixtures.get('skipped', 0)} skipped"
+                   if fixtures.get("skipped") else ""))
             print("PACK OK" if result["ok"] else "PACK INVALID")
         return 0 if result["ok"] else 1
 
@@ -1075,6 +1079,7 @@ def _cmd_rules(args) -> int:
     from datetime import datetime, timezone
     from pathlib import Path
     from . import config as config_mod
+    from . import content as content_pack
     from . import sigma as sigma_engine
     from .correlate import Correlator
     from .pgstorage import open_storage
@@ -1105,6 +1110,17 @@ def _cmd_rules(args) -> int:
             seen.add(key)
 
     storage = open_storage(cfg)
+    try:
+        pack_rules = content_pack.load_active_pack_rules(storage)
+    except Exception as exc:  # noqa: BLE001
+        print(f"rules: active content pack rules were not loaded: {exc}",
+              file=sys.stderr)
+        pack_rules = []
+    if pack_rules:
+        unique = {}
+        for rule in [*sigma_rules, *pack_rules]:
+            unique[rule.get("id") or rule.get("title") or id(rule)] = rule
+        sigma_rules = list(unique.values())
     limit = max(0, int(getattr(args, "limit", 20000) or 0))
     batch_size = max(1, min(int(getattr(args, "batch_size", 2000) or 2000),
                            10_000))

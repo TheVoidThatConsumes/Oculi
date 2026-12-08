@@ -491,6 +491,30 @@ def test_sigma_loads_nested_rule_directories(tmp_path: Path):
     assert [r["id"] for r in rules] == ["NESTED-1"]
 
 
+def test_sigma_loads_multi_document_yaml(tmp_path: Path):
+    from ocelli import sigma
+
+    (tmp_path / "multi.yml").write_text(
+        "title: first\n"
+        "id: MULTI-1\n"
+        "detection:\n"
+        "  selection:\n"
+        "    event_type: alert\n"
+        "  condition: selection\n"
+        "---\n"
+        "title: second\n"
+        "id: MULTI-2\n"
+        "detection:\n"
+        "  selection:\n"
+        "    event_type: flow\n"
+        "  condition: selection\n"
+    )
+    # A pack file is a stream, not a single YAML document. Loading only the
+    # first document would silently drop every later rule in the pack.
+    assert [rule["id"] for rule in sigma.load_rules(tmp_path / "multi.yml")] == [
+        "MULTI-1", "MULTI-2"]
+
+
 def test_bundled_sigma_pack_loads_and_matches():
     from pathlib import Path
     from ocelli import sigma

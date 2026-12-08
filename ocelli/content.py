@@ -98,6 +98,135 @@ def _text(value: Any, label: str, errors: list[str]) -> str | None:
     return value.strip()
 
 
+def load_pack_rules(pack_dir: str | Path,
+                    manifest: dict | None = None) -> list[dict]:
+    """Load rule documents from a pack, carrying their manifest identity.
+
+    The verifier is still the authority on whether a pack is safe. This helper
+    is for runtime evaluation and fixture execution, and fails closed by
+    returning no rules for a missing or unsafe source.
+    """
+    root = Path(pack_dir)
+    if manifest is None:
+        try:
+            manifest = json.loads(
+                (root / "pack.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+    if not isinstance(manifest, dict):
+        return []
+    from . import sigma
+
+    by_file: dict[str, dict[str, dict]] = {}
+    for item in manifest.get("rules") or []:
+        if not isinstance(item, dict):
+            continue
+        rel = str(item.get("file") or "")
+        rule_id = str(item.get("id") or "")
+        if rel and rule_id:
+            by_file.setdefault(rel, {})[rule_id] = item
+    rules: list[dict] = []
+    root_resolved = root.resolve()
+    for rel, items in by_file.items():
+        path = (root / rel).resolve()
+        try:
+            path.relative_to(root_resolved)
+        except ValueError:
+            continue
+        if not path.is_file():
+            continue
+        for rule in sigma.load_rules(path):
+            meta = items.get(str(rule.get("id") or ""))
+            if not meta:
+                continue
+            item = dict(rule)
+            item["_content"] = {
+                "pack_id": manifest.get("pack_id"),
+                "version": manifest.get("version"),
+                "revision": meta.get("sha256"),
+                "file": rel,
+                "name": meta.get("name"),
+            }
+            rules.append(item)
+    return rules
+
+
+def execute_fixtures(root: Path, manifest: dict,
+                     fixtures: dict) -> dict:
+    """Evaluate positive/negative rule fixtures against the pack's rules.
+
+    This is deliberately read-only and uses the same Sigma evaluator as
+    ingest. Timeframe/aggregation rules need a sequence rather than one event,
+    so they are reported as skipped instead of being scored incorrectly.
+    """
+    from . import sigma
+
+    entries = fixtures.get("fixtures") if isinstance(fixtures, dict) else {}
+    entries = entries if isinstance(entries, dict) else {}
+    rules = {str(r.get("id") or ""): r
+             for r in load_pack_rules(root, manifest)}
+    errors: list[str] = []
+    warnings: list[str] = []
+    executed = 0
+    skipped = 0
+    for item in manifest.get("rules") or []:
+        if not isinstance(item, dict):
+            continue
+        rule_id = str(item.get("id") or "")
+        entry = entries.get(rule_id)
+        if not isinstance(entry, dict):
+            continue
+        rule = rules.get(rule_id)
+        if rule is None:
+            errors.append(
+                f"fixture {rule_id} has no matching rule source")
+            continue
+        if sigma.AggregationEngine.parse(rule):
+            warnings.append(
+                f"fixture {rule_id} skipped: timeframe rules need an "
+                "event sequence")
+            skipped += 1
+            continue
+        positive = entry.get("positive")
+        negative = entry.get("negative")
+        if not isinstance(positive, dict) or not isinstance(negative, dict):
+            errors.append(
+                f"fixture {rule_id} needs positive and negative objects")
+            continue
+        try:
+            positive_match = sigma.evaluate(rule, positive)
+            negative_match = sigma.evaluate(rule, negative)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"fixture {rule_id} could not run: {exc}")
+            continue
+        if not positive_match:
+            errors.append(
+                f"fixture {rule_id} positive event did not match")
+        if negative_match:
+            errors.append(
+                f"fixture {rule_id} negative event matched")
+        executed += 1
+    return {"executed": executed, "skipped": skipped,
+            "errors": errors, "warnings": warnings}
+
+
+def load_active_pack_rules(storage) -> list[dict]:
+    """Load the currently active registry pack from its local source path."""
+    try:
+        registry = storage.content_registry()
+    except Exception:  # noqa: BLE001
+        return []
+    active = registry.get("active") if isinstance(registry, dict) else None
+    if not isinstance(active, dict):
+        return []
+    source = str(active.get("source") or "")
+    if not source:
+        return []
+    manifest = active.get("manifest")
+    return load_pack_rules(
+        source, manifest if isinstance(manifest, dict) else None)
+
+
 def verify_pack(pack_dir: str | Path) -> dict:
     """Return a verification result. Never raises for malformed packs."""
     root = Path(pack_dir)
@@ -261,6 +390,17 @@ def verify_pack(pack_dir: str | Path) -> dict:
         if extra_correlations:
             warnings.append(
                 f"fixtures contain {len(extra_correlations)} unused correlation entries")
+
+    fixture_execution = {"executed": 0, "skipped": 0}
+    if fixtures:
+        executed = execute_fixtures(root, manifest, fixtures)
+        errors.extend(executed["errors"])
+        warnings.extend(executed["warnings"])
+        fixture_execution = {
+            "executed": executed["executed"],
+            "skipped": executed["skipped"],
+        }
+    result["fixtures"] = fixture_execution
 
     deprecated = _list(manifest.get("deprecated"), "deprecated", errors)
     for index, entry in enumerate(deprecated):

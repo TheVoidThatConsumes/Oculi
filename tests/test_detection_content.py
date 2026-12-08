@@ -185,6 +185,20 @@ def test_correlation_sequences_and_metadata():
     assert len(c.evaluate(sqli, now=_ts(10))) == 1
 
 
+def test_sigma_signature_identity_and_revision_are_stable():
+    rule = _rules()["SIGMA-LNX-LD-PRELOAD"]
+    event = _event("fim", {"file": {"path": "/etc/ld.so.preload"}},
+                   change="added")
+    first = sigma.to_alert(rule, event)
+    again = sigma.to_alert(rule, event)
+    alert = first["data"]["alert"]
+    assert alert["signature_id"] == rule["id"]
+    assert len(alert["signature_rev"]) == 64
+    assert alert["signature_rev"] == again["data"]["alert"]["signature_rev"]
+    assert alert["metadata"]["sigma_revision"] == [alert["signature_rev"]]
+    assert first["data"]["sigma"]["revision"] == alert["signature_rev"]
+
+
 def test_sigma_alert_metadata_and_rule_coverage():
     rule = _rules()["SIGMA-LNX-LD-PRELOAD"]
     alert = sigma.to_alert(rule, _event("fim", {

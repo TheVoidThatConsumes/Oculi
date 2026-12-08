@@ -21,15 +21,16 @@ def _make_pack(tmp_path: Path) -> Path:
     (root / "rules").mkdir(parents=True)
     (root / "correlations").mkdir()
     (root / "fixtures").mkdir()
-    rule = root / "rules" / "test.yml"
-    rule.write_text("title: Test rule\ndetection:\n  condition: selection\n"
-                    "  selection:\n    event_type: alert\n")
-    correlation = root / "correlations" / "test.yml"
-    correlation.write_text("title: Test correlation\n"
-                           "correlation:\n  type: event_count\n")
     pack_id = str(uuid.uuid4())
     rule_id = str(uuid.uuid4())
     corr_id = str(uuid.uuid4())
+    rule = root / "rules" / "test.yml"
+    rule.write_text(f"title: Test rule\nid: {rule_id}\ndetection:\n"
+                    "  condition: selection\n"
+                    "  selection:\n    event_type: alert\n")
+    correlation = root / "correlations" / "test.yml"
+    correlation.write_text(f"title: Test correlation\nid: {corr_id}\n"
+                           "correlation:\n  type: event_count\n")
     fixtures = {
         "pack_id": pack_id,
         "fixtures": {
@@ -99,13 +100,64 @@ def _make_pack(tmp_path: Path) -> Path:
     return root
 
 
+def _rewrite_fixtures(root: Path, fixtures: dict) -> None:
+    fixtures_path = root / "fixtures" / "events.json"
+    fixtures_path.write_text(json.dumps(fixtures, sort_keys=True) + "\n")
+    manifest = json.loads((root / "pack.json").read_text())
+    manifest["fixtures_sha256"] = _sha(fixtures_path.read_bytes())
+    manifest["pack_sha256"] = _sha(_canonical({
+        "files": sorted(manifest["files"], key=lambda item: item["path"]),
+        "fixtures_sha256": manifest["fixtures_sha256"],
+        "rules": sorted(item["id"] for item in manifest["rules"]),
+        "correlations": sorted(
+            item["id"] for item in manifest["correlations"]),
+    }).encode())
+    (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+
 def test_valid_pack_verifies(tmp_path: Path):
     root = _make_pack(tmp_path)
     result = verify_pack(root)
     assert result["ok"] is True, result["errors"]
     assert result["counts"] == {
         "files": 2, "rules": 1, "correlations": 1, "deprecated": 0}
+    assert result["fixtures"] == {"executed": 1, "skipped": 0}
     assert load_pack(root)["pack_id"] == result["pack_id"]
+
+
+def test_fixture_execution_rejects_matching_negative(tmp_path: Path):
+    root = _make_pack(tmp_path)
+    fixtures = json.loads(
+        (root / "fixtures" / "events.json").read_text())
+    rule_id = next(iter(fixtures["fixtures"]))
+    fixtures["fixtures"][rule_id]["negative"] = {"event_type": "alert"}
+    _rewrite_fixtures(root, fixtures)
+    result = verify_pack(root)
+    assert result["ok"] is False
+    assert any("negative event matched" in error
+               for error in result["errors"])
+    assert result["fixtures"]["executed"] == 1
+
+
+def test_pack_rules_carry_manifest_identity(tmp_path: Path):
+    from ocelli.content import load_pack_rules
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    rules = load_pack_rules(root, manifest)
+    assert len(rules) == 1
+    meta = rules[0]["_content"]
+    assert meta["pack_id"] == manifest["pack_id"]
+    assert meta["version"] == "1.0.0"
+    assert meta["revision"] == manifest["rules"][0]["sha256"]
+
+    from ocelli import sigma
+    fixtures = json.loads(
+        (root / "fixtures" / "events.json").read_text())
+    alert = sigma.to_alert(
+        rules[0], fixtures["fixtures"][manifest["rules"][0]["id"]]["positive"])
+    assert alert["data"]["alert"]["signature_id"] == manifest["rules"][0]["id"]
+    assert alert["data"]["alert"]["signature_rev"] == meta["revision"]
 
 
 def test_file_hash_mismatch_fails(tmp_path: Path):
@@ -214,6 +266,11 @@ def test_storage_install_is_idempotent_and_keeps_history(tmp_path: Path):
         assert len(registry["installs"]) == 2
         assert registry["active"]["version"] == "1.0.1"
         assert sum(1 for item in registry["packs"] if item["active"]) == 1
+
+        from ocelli.content import load_active_pack_rules
+        active_rules = load_active_pack_rules(storage)
+        assert [rule["id"] for rule in active_rules] == [
+            manifest["rules"][0]["id"]]
     finally:
         storage.close()
 

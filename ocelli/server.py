@@ -47,6 +47,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse, parse_qs, quote
 
 from . import config
+from . import content as content_pack
 from . import control
 from . import maintenance
 from . import protectionsecrets
@@ -3318,6 +3319,15 @@ def run(config_path: str) -> None:
     sigma_rules = sigma_engine.load_rules(bundled_sigma)
     if configured_sigma and Path(configured_sigma).resolve() != bundled_sigma.resolve():
         sigma_rules += sigma_engine.load_rules(configured_sigma)
+    # The active content registry is the source of truth for installed packs.
+    # Load its rules so installing a pack actually changes evaluation.
+    try:
+        pack_rules = content_pack.load_active_pack_rules(storage)
+        if pack_rules:
+            sigma_rules += pack_rules
+    except Exception as exc:  # noqa: BLE001
+        print(f"ocelli: active content pack rules were not loaded: {exc}",
+              file=sys.stderr)
     if sigma_rules:
         unique = {}
         for rule in sigma_rules:

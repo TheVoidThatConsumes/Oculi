@@ -14,6 +14,7 @@ the rule (graceful).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -32,27 +33,38 @@ LEVEL_SEV = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM",
 SEV_NUM = {"CRITICAL": 1, "HIGH": 2, "MEDIUM": 3, "LOW": 4, "INFO": 5}
 
 
-def _load_file(p: Path):
+def _load_file(p: Path) -> list:
     txt = p.read_text()
     if p.suffix.lower() in (".yml", ".yaml"):
-        return yaml.safe_load(txt) if yaml else None
-    return json.loads(txt)
+        if not yaml:
+            return []
+        # Packs commonly store many rules in one multi-document YAML file.
+        # safe_load() would reject the file and silently drop every rule.
+        return [doc for doc in yaml.safe_load_all(txt) if doc is not None]
+    obj = json.loads(txt)
+    return obj if isinstance(obj, list) else [obj]
 
 
 def load_rules(d: str | Path) -> list[dict]:
     d = Path(d)
     rules = []
-    if not d.is_dir():
+    if d.is_file():
+        files = [d] if d.suffix.lower() in (".yml", ".yaml", ".json") else []
+    elif d.is_dir():
+        files = [p for p in sorted(d.rglob("*"))
+                 if p.is_file()
+                 and p.suffix.lower() in (".yml", ".yaml", ".json")]
+    else:
         return rules
-    for p in sorted(d.rglob("*")):
-        if not p.is_file() or p.suffix.lower() not in (".yml", ".yaml", ".json"):
-            continue
+    for p in files:
         try:
-            obj = _load_file(p)
+            docs = _load_file(p)
         except Exception:
             continue
-        for r in (obj if isinstance(obj, list) else [obj]):
-            if isinstance(r, dict) and isinstance(r.get("detection"), dict) and r.get("detection", {}).get("condition"):
+        for r in docs:
+            if isinstance(r, dict) and isinstance(
+                    r.get("detection"), dict) and r.get("detection", {}).get(
+                    "condition"):
                 rules.append(r)
     return rules
 
@@ -249,12 +261,28 @@ def evaluate(rule: dict, event: dict, flat: dict | None = None) -> bool:
         return False
 
 
+def rule_revision(rule: dict) -> str:
+    """Stable content revision for a rule.
+
+    Content packs carry the manifest SHA-256 as ``_content.revision``. Rules
+    loaded outside a pack get a canonical hash of their own definition so the
+    alert still names an immutable revision instead of a derived number.
+    """
+    meta = rule.get("_content")
+    if isinstance(meta, dict) and meta.get("revision"):
+        return str(meta["revision"])
+    payload = {key: value for key, value in rule.items()
+               if key != "_content"}
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                   default=str).encode("utf-8")).hexdigest()
+
+
 def to_alert(rule: dict, event: dict) -> dict:
-    import zlib
     level = str(rule.get("level", "medium")).lower()
     sev = LEVEL_SEV.get(level, "MEDIUM")
     rid = str(rule.get("id") or rule.get("title") or "SIGMA")
-    sig = zlib.crc32(rid.encode()) % 100000
+    revision = rule_revision(rule)
     d = event.get("data") or {}
     tags = [str(t) for t in (rule.get("tags") or [])]
     confidence = 70
@@ -270,6 +298,7 @@ def to_alert(rule: dict, event: dict) -> dict:
     meta = {
         "signature_severity": [sev.capitalize()],
         "sigma_rule": [rid],
+        "sigma_revision": [revision],
         "confidence": [confidence],
         "status": [status],
         "author": [author],
@@ -303,15 +332,16 @@ def to_alert(rule: dict, event: dict) -> dict:
             "src_ip": d.get("src_ip"), "dest_ip": d.get("dest_ip"), "proto": d.get("proto"),
             "src_port": d.get("src_port"), "dest_port": d.get("dest_port"),
             "alert": {
-                "signature_id": sig,
+                "signature_id": rid,
+                "signature_rev": revision,
                 "signature": rule.get("title", "Sigma rule"),
                 "category": category,
                 "severity": SEV_NUM.get(sev, 3),
                 "metadata": meta,
             },
             "sigma": {
-                "rule": rid, "level": level, "tags": tags,
-                "confidence": confidence, "status": status,
+                "rule": rid, "revision": revision, "level": level,
+                "tags": tags, "confidence": confidence, "status": status,
                 "description": description, "author": author,
                 "references": references, "falsepositives": falsepositives,
             },
