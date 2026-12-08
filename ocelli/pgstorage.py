@@ -1822,13 +1822,31 @@ class PostgresStorage(Storage):
         return item
 
     def install_content_pack(self, manifest: dict, *, actor: str = "system",
-                             source: str | None = None) -> dict:
+                             source: str | None = None,
+                             allow_downgrade: bool = False) -> dict:
         pack_id, name, version, digest = self._content_pack_fields(manifest)
         rules = manifest.get("rules") if isinstance(
             manifest.get("rules"), list) else []
         correlations = manifest.get("correlations") if isinstance(
             manifest.get("correlations"), list) else []
         with self._cur() as cur:
+            cur.execute(
+                "SELECT pack_id, version FROM content_packs "
+                "WHERE name=%s AND active=true", (name,))
+            active_row = cur.fetchone()
+            active = (
+                self._content_pack_detail_pg(
+                    cur, active_row["pack_id"], active_row["version"])
+                if active_row else None)
+            if (active and active["version"] != version
+                    and not allow_downgrade
+                    and self._semver_tuple(version)
+                    < self._semver_tuple(active["version"])):
+                raise ValueError(
+                    "refusing to downgrade a content pack; use content "
+                    "rollback to activate an installed older version")
+            diff = self._content_diff(active, manifest)
+            self._content_deprecation_check(active, manifest, diff)
             cur.execute(
                 "SELECT pack_sha256, active FROM content_packs "
                 "WHERE pack_id=%s AND version=%s FOR UPDATE",
@@ -1852,7 +1870,10 @@ class PostgresStorage(Storage):
                         "action) VALUES (%s,%s,%s,%s,%s,%s)",
                         (pack_id, version, digest, str(actor), source,
                          "activate"))
-                return self._content_pack_detail_pg(cur, pack_id, version) or {}
+                detail = self._content_pack_detail_pg(
+                    cur, pack_id, version) or {}
+                detail["upgrade"] = diff
+                return detail
 
             cur.execute(
                 "UPDATE content_packs SET active=false WHERE name=%s", (name,))
@@ -1899,7 +1920,63 @@ class PostgresStorage(Storage):
                 "(pack_id, version, pack_sha256, installed_by, source, action) "
                 "VALUES (%s,%s,%s,%s,%s,%s)",
                 (pack_id, version, digest, str(actor), source, "install"))
-            return self._content_pack_detail_pg(cur, pack_id, version) or {}
+            detail = self._content_pack_detail_pg(
+                cur, pack_id, version) or {}
+            detail["upgrade"] = diff
+            return detail
+
+    def activate_content_pack(self, name: str, version: str, *,
+                              actor: str = "system",
+                              action: str = "rollback") -> dict:
+        """Activate an already installed pack version without re-verifying."""
+        name = str(name or "").strip()
+        version = str(version or "").strip()
+        if not name or not version:
+            raise ValueError("pack name and version are required")
+        with self._cur() as cur:
+            cur.execute(
+                "SELECT pack_id, manifest, pack_sha256, source FROM "
+                "content_packs WHERE name=%s AND version=%s",
+                (name, version))
+            row = cur.fetchone()
+            if not row:
+                raise ValueError("content pack version is not installed")
+            cur.execute(
+                "SELECT pack_id, version FROM content_packs "
+                "WHERE name=%s AND active=true", (name,))
+            active_row = cur.fetchone()
+            active = (
+                self._content_pack_detail_pg(
+                    cur, active_row["pack_id"], active_row["version"])
+                if active_row else None)
+            manifest = row["manifest"]
+            if isinstance(manifest, str):
+                try:
+                    manifest = json.loads(manifest)
+                except ValueError:
+                    manifest = {}
+            if active and active["pack_id"] == row["pack_id"] \
+                    and active["version"] == version:
+                detail = self._content_pack_detail_pg(
+                    cur, row["pack_id"], version) or {}
+                detail["upgrade"] = self._content_diff(active, manifest)
+                return detail
+            diff = self._content_diff(active, manifest)
+            cur.execute(
+                "UPDATE content_packs SET active=false WHERE name=%s", (name,))
+            cur.execute(
+                "UPDATE content_packs SET active=true "
+                "WHERE pack_id=%s AND version=%s", (row["pack_id"], version))
+            cur.execute(
+                "INSERT INTO content_installs "
+                "(pack_id, version, pack_sha256, installed_by, source, action) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (row["pack_id"], version, row["pack_sha256"], str(actor),
+                 row["source"], str(action)[:32]))
+            detail = self._content_pack_detail_pg(
+                cur, row["pack_id"], version) or {}
+            detail["upgrade"] = diff
+            return detail
 
     def get_content_pack(self, pack_id: str, version: str) -> dict | None:
         with self._cur() as cur:

@@ -1812,8 +1812,74 @@ class Storage:
                 "pack_sha256")
         return pack_id, name, version, digest
 
+    @staticmethod
+    def _semver_tuple(version: str) -> tuple[int, int, int]:
+        parts = str(version or "").split(".")
+        try:
+            return tuple(int(part) for part in parts[:3])  # type: ignore[return-value]
+        except (TypeError, ValueError):
+            return (0, 0, 0)
+
+    @staticmethod
+    def _content_diff(old: dict | None, manifest: dict) -> dict:
+        """Rule/correlation changes between the active pack and a target."""
+        def normalize(items, key):
+            out = {}
+            for item in items or []:
+                if isinstance(item, dict):
+                    ident = str(item.get(key) or "")
+                    if ident:
+                        out[ident] = str(
+                            item.get("sha256") or item.get("revision") or "")
+            return out
+
+        old_rules = normalize((old or {}).get("rules"), "rule_id")
+        new_rules = normalize(manifest.get("rules"), "id")
+        old_corr = normalize((old or {}).get("correlations"), "correlation_id")
+        new_corr = normalize(manifest.get("correlations"), "id")
+
+        def delta(before: dict, after: dict) -> dict:
+            return {
+                "added": sorted(set(after) - set(before)),
+                "removed": sorted(set(before) - set(after)),
+                "changed": sorted(
+                    key for key in set(before) & set(after)
+                    if before[key] != after[key]),
+            }
+
+        return {"rules": delta(old_rules, new_rules),
+                "correlations": delta(old_corr, new_corr)}
+
+    @staticmethod
+    def _content_deprecation_check(active: dict | None, manifest: dict,
+                                   diff: dict) -> None:
+        declared = {
+            str(item.get("id"))
+            for item in (manifest.get("deprecated") or [])
+            if isinstance(item, dict) and item.get("id")
+        }
+        removed = set(diff["rules"]["removed"]) | set(
+            diff["correlations"]["removed"])
+        missing = sorted(removed - declared)
+        if missing:
+            raise ValueError(
+                "removed content must be declared in deprecated: "
+                + ", ".join(missing))
+        current_deprecated = {
+            str(item.get("id"))
+            for item in (manifest.get("rules") or [])
+            if isinstance(item, dict)
+            and str(item.get("status") or "").lower() == "deprecated"
+        }
+        missing_current = sorted(current_deprecated - declared)
+        if missing_current:
+            raise ValueError(
+                "deprecated rules need a deprecated ledger entry: "
+                + ", ".join(missing_current))
+
     def install_content_pack(self, manifest: dict, *, actor: str = "system",
-                             source: str | None = None) -> dict:
+                             source: str | None = None,
+                             allow_downgrade: bool = False) -> dict:
         """Install or activate a verified pack. Idempotent for same digest."""
         pack_id, name, version, digest = self._content_pack_fields(manifest)
         rules = manifest.get("rules") if isinstance(
@@ -1822,6 +1888,19 @@ class Storage:
             manifest.get("correlations"), list) else []
         body = json.dumps(manifest, sort_keys=True)
         with self._lock:
+            active_row = self._conn.execute(
+                "SELECT * FROM content_packs WHERE name=? AND active=1",
+                (name,)).fetchone()
+            active = self._content_pack_detail(active_row) if active_row else None
+            if (active and active["version"] != version
+                    and not allow_downgrade
+                    and self._semver_tuple(version)
+                    < self._semver_tuple(active["version"])):
+                raise ValueError(
+                    "refusing to downgrade a content pack; use content "
+                    "rollback to activate an installed older version")
+            diff = self._content_diff(active, manifest)
+            self._content_deprecation_check(active, manifest, diff)
             existing = self._conn.execute(
                 "SELECT * FROM content_packs WHERE pack_id=? AND version=?",
                 (pack_id, version)).fetchone()
@@ -1831,7 +1910,9 @@ class Storage:
                         "content pack version already exists with a different "
                         "digest")
                 if existing["active"]:
-                    return self._content_pack_detail(existing)
+                    detail = self._content_pack_detail(existing)
+                    detail["upgrade"] = diff
+                    return detail
                 with self._conn:
                     self._conn.execute(
                         "UPDATE content_packs SET active=0 WHERE name=?", (name,))
@@ -1848,7 +1929,9 @@ class Storage:
                     "SELECT * FROM content_packs "
                     "WHERE pack_id=? AND version=?",
                     (pack_id, version)).fetchone()
-                return self._content_pack_detail(reactivated)
+                detail = self._content_pack_detail(reactivated)
+                detail["upgrade"] = diff
+                return detail
 
             with self._conn:
                 self._conn.execute(
@@ -1894,7 +1977,53 @@ class Storage:
                     "(pack_id, version, pack_sha256, installed_by, source, "
                     "action) VALUES (?,?,?,?,?,?)",
                     (pack_id, version, digest, str(actor), source, "install"))
-        return self.get_content_pack(pack_id, version) or {}
+        detail = self.get_content_pack(pack_id, version) or {}
+        detail["upgrade"] = diff
+        return detail
+
+    def activate_content_pack(self, name: str, version: str, *,
+                              actor: str = "system",
+                              action: str = "rollback") -> dict:
+        """Activate an already installed pack version without re-verifying."""
+        name = str(name or "").strip()
+        version = str(version or "").strip()
+        if not name or not version:
+            raise ValueError("pack name and version are required")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM content_packs WHERE name=? AND version=?",
+                (name, version)).fetchone()
+            if not row:
+                raise ValueError("content pack version is not installed")
+            active_row = self._conn.execute(
+                "SELECT * FROM content_packs WHERE name=? AND active=1",
+                (name,)).fetchone()
+            active = self._content_pack_detail(active_row) if active_row else None
+            if active and active["pack_id"] == row["pack_id"] \
+                    and active["version"] == row["version"]:
+                detail = self._content_pack_detail(row)
+                detail["upgrade"] = self._content_diff(active, detail["manifest"])
+                return detail
+            diff = self._content_diff(active, json.loads(row["manifest"] or "{}"))
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE content_packs SET active=0 WHERE name=?", (name,))
+                self._conn.execute(
+                    "UPDATE content_packs SET active=1 "
+                    "WHERE pack_id=? AND version=?",
+                    (row["pack_id"], row["version"]))
+                self._conn.execute(
+                    "INSERT INTO content_installs "
+                    "(pack_id, version, pack_sha256, installed_by, source, "
+                    "action) VALUES (?,?,?,?,?,?)",
+                    (row["pack_id"], row["version"], row["pack_sha256"],
+                     str(actor), row["source"], str(action)[:32]))
+            result = self._conn.execute(
+                "SELECT * FROM content_packs WHERE pack_id=? AND version=?",
+                (row["pack_id"], row["version"])).fetchone()
+            detail = self._content_pack_detail(result)
+            detail["upgrade"] = diff
+            return detail
 
     def get_content_pack(self, pack_id: str, version: str) -> dict | None:
         with self._lock:

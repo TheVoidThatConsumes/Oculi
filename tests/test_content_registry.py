@@ -237,6 +237,136 @@ def test_cli_install_and_status(tmp_path: Path, capsys):
     assert "test_rule" in out
 
 
+def test_cli_content_rollback(tmp_path: Path, capsys):
+    from types import SimpleNamespace
+    from ocelli.cli import _cmd_content
+    from ocelli.storage import Storage
+
+    root = _make_pack(tmp_path)
+    cfg = tmp_path / "server.json"
+    cfg.write_text(json.dumps({
+        "role": "server",
+        "storage": {"backend": "sqlite", "path": str(tmp_path / "events.db")},
+    }))
+    manifest = json.loads((root / "pack.json").read_text())
+    storage = Storage(tmp_path / "events.db")
+    try:
+        storage.install_content_pack(
+            manifest, actor="tester", source=str(root))
+        second = json.loads(json.dumps(manifest))
+        second["version"] = "1.0.1"
+        second["pack_sha256"] = "e" * 64
+        storage.install_content_pack(
+            second, actor="tester", source=str(root))
+    finally:
+        storage.close()
+    assert _cmd_content(SimpleNamespace(
+        content_action="rollback", config=str(cfg), name="test-pack",
+        version="1.0.0", actor="tester", json=True)) == 0
+    out = capsys.readouterr().out
+    assert '"version": "1.0.0"' in out
+
+
+def test_content_upgrade_diff_downgrade_guard_and_rollback(tmp_path: Path):
+    from ocelli.storage import Storage
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    storage = Storage(tmp_path / "events.db")
+    try:
+        storage.install_content_pack(
+            manifest, actor="tester", source=str(root))
+        second = json.loads(json.dumps(manifest))
+        second["version"] = "1.0.1"
+        second["pack_sha256"] = "c" * 64
+        old_rule = manifest["rules"][0]["id"]
+        new_rule = str(uuid.uuid4())
+        second["rules"][0]["id"] = new_rule
+        second["deprecated"] = [{
+            "id": old_rule, "date": "2026-12-08", "reason": "replaced",
+            "replaced_by": new_rule,
+        }]
+        installed = storage.install_content_pack(
+            second, actor="tester", source=str(root))
+        assert installed["upgrade"]["rules"]["added"] == [new_rule]
+        assert installed["upgrade"]["rules"]["removed"] == [old_rule]
+
+        with pytest.raises(ValueError, match="downgrade"):
+            storage.install_content_pack(
+                manifest, actor="tester", source=str(root))
+        rolled = storage.activate_content_pack(
+            "test-pack", "1.0.0", actor="tester")
+        assert rolled["version"] == "1.0.0"
+        assert rolled["upgrade"]["rules"]["added"] == [old_rule]
+        assert rolled["upgrade"]["rules"]["removed"] == [new_rule]
+        registry = storage.content_registry()
+        assert registry["active"]["version"] == "1.0.0"
+        assert any(item["action"] == "rollback"
+                   for item in registry["installs"])
+    finally:
+        storage.close()
+
+
+def test_content_removal_requires_deprecated_ledger(tmp_path: Path):
+    from ocelli.storage import Storage
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    storage = Storage(tmp_path / "events.db")
+    try:
+        storage.install_content_pack(
+            manifest, actor="tester", source=str(root))
+        target = json.loads(json.dumps(manifest))
+        target["version"] = "1.1.0"
+        target["pack_sha256"] = "d" * 64
+        target["rules"] = []
+        target["correlations"] = []
+        with pytest.raises(ValueError, match="deprecated"):
+            storage.install_content_pack(
+                target, actor="tester", source=str(root))
+        target["deprecated"] = [
+            {"id": manifest["rules"][0]["id"], "date": "2026-12-08",
+             "reason": "removed"},
+            {"id": manifest["correlations"][0]["id"], "date": "2026-12-08",
+             "reason": "removed"},
+        ]
+        installed = storage.install_content_pack(
+            target, actor="tester", source=str(root))
+        assert installed["upgrade"]["rules"]["removed"] == [
+            manifest["rules"][0]["id"]]
+        assert installed["upgrade"]["correlations"]["removed"] == [
+            manifest["correlations"][0]["id"]]
+    finally:
+        storage.close()
+
+
+def test_deprecated_rule_requires_ledger_and_is_not_evaluated(tmp_path: Path):
+    from ocelli.content import load_active_pack_rules
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    rule_id = manifest["rules"][0]["id"]
+    manifest["rules"][0]["status"] = "deprecated"
+    (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    result = verify_pack(root)
+    assert result["ok"] is False
+    assert any("deprecated ledger" in error for error in result["errors"])
+
+    manifest["deprecated"] = [{
+        "id": rule_id, "date": "2026-12-08", "reason": "retired",
+        "replaced_by": str(uuid.uuid4()),
+    }]
+    (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    assert verify_pack(root)["ok"] is True
+
+    class FakeStorage:
+        @staticmethod
+        def content_registry():
+            return {"active": {"source": str(root), "manifest": manifest}}
+
+    assert load_active_pack_rules(FakeStorage()) == []
+
+
 def test_storage_install_is_idempotent_and_keeps_history(tmp_path: Path):
     from ocelli.storage import Storage
 

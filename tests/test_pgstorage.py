@@ -1,6 +1,7 @@
 """PostgreSQL runtime storage integration tests (Docker required)."""
 from __future__ import annotations
 
+import json
 import shutil
 import socket
 import subprocess
@@ -181,9 +182,60 @@ def test_postgres_content_registry_install_and_idempotency(pg, tmp_path: Path):
         again = s.install_content_pack(pack, actor="tester", source="test")
         assert again["pack_sha256"] == first["pack_sha256"]
         registry = s.content_registry()
+        assert registry["active"]["name"] == "test-pack"
         assert registry["active"]["version"] == "1.0.0"
-        assert len(registry["packs"]) == 1
-        assert len(registry["installs"]) == 1
+        assert len([item for item in registry["packs"]
+                    if item["name"] == "test-pack"]) == 1
+        assert len([item for item in registry["installs"]
+                    if item["pack_id"] == first["pack_id"]]) == 1
+    finally:
+        s.close()
+
+
+def test_postgres_content_upgrade_rollback_and_deprecation(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path),
+                        tenant="tenant-a")
+    name = "upgrade-pack-" + uuid.uuid4().hex[:8]
+    rule_one = str(uuid.uuid4())
+    rule_two = str(uuid.uuid4())
+    base = {
+        "pack_id": str(uuid.uuid4()), "name": name, "version": "1.0.0",
+        "pack_sha256": "a" * 64,
+        "rules": [{"id": rule_one, "name": "one", "title": "One",
+                   "source": "wyrm-ids", "owner": "wyrmwood",
+                   "status": "test", "sha256": "b" * 64,
+                   "file": "rules/one.yml", "fixture": "fixtures/events.json"}],
+        "correlations": [], "deprecated": [],
+    }
+    try:
+        s.install_content_pack(base, actor="tester", source="test")
+        target = json.loads(json.dumps(base))
+        target["version"] = "1.1.0"
+        target["pack_sha256"] = "c" * 64
+        target["rules"][0]["id"] = rule_two
+        target["deprecated"] = [{
+            "id": rule_one, "date": "2026-12-08", "reason": "replaced",
+            "replaced_by": rule_two,
+        }]
+        installed = s.install_content_pack(
+            target, actor="tester", source="test")
+        assert installed["upgrade"]["rules"]["added"] == [rule_two]
+        assert installed["upgrade"]["rules"]["removed"] == [rule_one]
+
+        with pytest.raises(ValueError, match="downgrade"):
+            s.install_content_pack(base, actor="tester", source="test")
+        rolled = s.activate_content_pack(name, "1.0.0", actor="tester")
+        assert rolled["version"] == "1.0.0"
+        assert rolled["upgrade"]["rules"]["added"] == [rule_one]
+        assert rolled["upgrade"]["rules"]["removed"] == [rule_two]
+
+        removal = json.loads(json.dumps(base))
+        removal["version"] = "2.0.0"
+        removal["pack_sha256"] = "d" * 64
+        removal["rules"] = []
+        with pytest.raises(ValueError, match="deprecated"):
+            s.install_content_pack(removal, actor="tester", source="test")
     finally:
         s.close()
 

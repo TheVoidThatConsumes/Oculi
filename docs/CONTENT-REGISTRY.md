@@ -17,6 +17,8 @@ ocelli content install --pack /path/to/pack --config server.json
 ocelli content status --config server.json
 ocelli content verify --pack /path/to/pack --json
 ocelli content status --config server.json --json
+ocelli content rollback --name wyrmwood-sigma --version 1.0.0 \
+  --config server.json
 ```
 
 The commands are hidden from the four-command public help surface. Exit code
@@ -38,8 +40,10 @@ The commands are hidden from the four-command public help surface. Exit code
 - Every correlation has at least two sequence events.
 - `pack_sha256` matches the canonical digest of files, fixture hash, rule IDs,
   and correlation IDs.
-- Deprecation entries have an ID, date, reason, and optional replacement.
-- Pack content is never executed; it is treated as data.
+- Deprecation entries have a unique ID, date, reason, and optional replacement.
+- A rule with `status: deprecated` must have a deprecation ledger entry.
+- Pack content is never executed as code; rule fixtures are evaluated through
+  the normal Sigma matcher, and the pack is otherwise treated as data.
 
 ## Persisted state
 
@@ -67,6 +71,21 @@ and the revision as `signature_rev` (also exposed as
 `data.alert.metadata.sigma_revision`). Rules loaded outside a pack get a
 canonical rule-definition hash. A pack source that is missing or unsafe fails
 closed by loading no pack rules.
+
+## Upgrade, rollback, and deprecation
+
+Installing a newer version returns an upgrade diff: added, removed, and
+changed rule IDs and correlation IDs. The diff is written to the audit record.
+
+- A normal `content install` refuses to downgrade below the active version.
+  Use `content rollback` to activate an already installed older version.
+- Removing a rule or correlation from the next version is rejected unless the
+  removed ID appears in the new manifest's `deprecated` ledger.
+- A rule marked `status: deprecated` must have a ledger entry. Its fixture
+  still runs, but runtime evaluation skips it so it cannot silently keep
+  firing.
+- Rollback and activation are recorded as `rollback` or `activate` actions in
+  the install history.
 
 ## API and CLI
 
@@ -98,8 +117,9 @@ now persists the registry state.
 ## Still pending
 
 - Execute correlation fixtures (rule fixtures run now).
-- Enforce deprecation and compatibility during upgrade.
-- Add pack upgrade diffs, rollback, and a signed-pack path.
+- Enforce the pack compatibility ranges beyond event-schema and version
+  ordering checks.
+- Add a signed-pack path.
 - Add the Ocelli-owned central registry UI.
 - Add per-tenant policy over which installed content is enabled.
 

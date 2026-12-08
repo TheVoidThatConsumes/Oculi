@@ -1039,12 +1039,45 @@ def _cmd_content(args) -> int:
                 actor, "content_install", str(pack.get("pack_id") or ""),
                 detail={"version": pack.get("version"),
                         "pack_sha256": pack.get("pack_sha256"),
-                        "active": pack.get("active")})
+                        "active": pack.get("active"),
+                        "upgrade": pack.get("upgrade")})
             if args.json:
                 print(json.dumps(pack, indent=2, sort_keys=True))
             else:
                 print(
                     f"Installed {pack.get('name')} {pack.get('version')} "
+                    f"({len(pack.get('rules') or [])} rules, "
+                    f"{len(pack.get('correlations') or [])} correlations)")
+                upgrade = pack.get("upgrade") or {}
+                for kind in ("rules", "correlations"):
+                    delta = upgrade.get(kind) or {}
+                    added = delta.get("added") or []
+                    removed = delta.get("removed") or []
+                    changed = delta.get("changed") or []
+                    if added or removed or changed:
+                        print(f"  {kind.capitalize()}: "
+                              f"+{len(added)} -{len(removed)} "
+                              f"~{len(changed)}")
+            return 0
+
+        if action == "rollback":
+            actor = args.actor or getpass.getuser()
+            try:
+                pack = storage.activate_content_pack(
+                    args.name, args.version, actor=actor)
+            except ValueError as exc:
+                print(f"content rollback: {exc}", file=sys.stderr)
+                return 1
+            storage.audit(
+                actor, "content_rollback", str(pack.get("pack_id") or ""),
+                detail={"version": pack.get("version"),
+                        "source_version": args.version,
+                        "upgrade": pack.get("upgrade")})
+            if args.json:
+                print(json.dumps(pack, indent=2, sort_keys=True))
+            else:
+                print(
+                    f"Activated {pack.get('name')} {pack.get('version')} "
                     f"({len(pack.get('rules') or [])} rules, "
                     f"{len(pack.get('correlations') or [])} correlations)")
             return 0
@@ -1826,6 +1859,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_cstatus.add_argument("--config", default=_config_path())
     p_cstatus.add_argument("--json", action="store_true")
     p_cstatus.set_defaults(func=_cmd_content)
+
+    p_crollback = csub.add_parser("rollback", help=argparse.SUPPRESS)
+    p_crollback.add_argument("--name", required=True,
+                             help="pack name, e.g. wyrmwood-sigma")
+    p_crollback.add_argument("--version", required=True,
+                             help="installed version to activate")
+    p_crollback.add_argument("--config", default=_config_path())
+    p_crollback.add_argument("--actor", default=None)
+    p_crollback.add_argument("--json", action="store_true")
+    p_crollback.set_defaults(func=_cmd_content)
 
     p_rules = sub.add_parser("rules", help=argparse.SUPPRESS)
     rsub = p_rules.add_subparsers(dest="rules_action", required=True)

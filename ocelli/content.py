@@ -117,6 +117,11 @@ def load_pack_rules(pack_dir: str | Path,
         return []
     from . import sigma
 
+    deprecated_ids = {
+        str(item.get("id"))
+        for item in (manifest.get("deprecated") or [])
+        if isinstance(item, dict) and item.get("id")
+    }
     by_file: dict[str, dict[str, dict]] = {}
     for item in manifest.get("rules") or []:
         if not isinstance(item, dict):
@@ -146,6 +151,9 @@ def load_pack_rules(pack_dir: str | Path,
                 "revision": meta.get("sha256"),
                 "file": rel,
                 "name": meta.get("name"),
+                "deprecated": (
+                    str(meta.get("status") or "").lower() == "deprecated"
+                    or str(rule.get("id") or "") in deprecated_ids),
             }
             rules.append(item)
     return rules
@@ -223,8 +231,12 @@ def load_active_pack_rules(storage) -> list[dict]:
     if not source:
         return []
     manifest = active.get("manifest")
-    return load_pack_rules(
+    rules = load_pack_rules(
         source, manifest if isinstance(manifest, dict) else None)
+    # A deprecated rule must not silently keep firing. It remains in the
+    # registry and its fixture still runs, but runtime evaluation skips it.
+    return [rule for rule in rules
+            if not (rule.get("_content") or {}).get("deprecated")]
 
 
 def verify_pack(pack_dir: str | Path) -> dict:
@@ -298,6 +310,7 @@ def verify_pack(pack_dir: str | Path) -> dict:
 
     rules: list[dict] = []
     rule_ids: set[str] = set()
+    deprecated_status_ids: set[str] = set()
     for index, entry in enumerate(_list(manifest.get("rules"), "rules",
                                         errors)):
         label = f"rules[{index}]"
@@ -310,6 +323,8 @@ def verify_pack(pack_dir: str | Path) -> dict:
         for field in ("name", "title", "level", "status", "source", "file",
                       "owner", "fixture"):
             _text(item.get(field), f"{label}.{field}", errors)
+        if rid and str(item.get("status") or "").lower() == "deprecated":
+            deprecated_status_ids.add(rid)
         digest = _sha(item.get("sha256"), f"{label}.sha256", errors)
         rel = str(item.get("file") or "")
         if rel and rel not in files:
@@ -403,16 +418,27 @@ def verify_pack(pack_dir: str | Path) -> dict:
     result["fixtures"] = fixture_execution
 
     deprecated = _list(manifest.get("deprecated"), "deprecated", errors)
+    deprecated_ids: set[str] = set()
     for index, entry in enumerate(deprecated):
         label = f"deprecated[{index}]"
         item = _dict(entry, label, errors)
         did = _uuid(item.get("id"), f"{label}.id", errors)
         _text(item.get("date"), f"{label}.date", errors)
         _text(item.get("reason"), f"{label}.reason", errors)
+        if did:
+            if did in deprecated_ids:
+                errors.append(f"{label}.id is duplicated")
+            deprecated_ids.add(did)
         if item.get("replaced_by") is not None:
-            _uuid(item.get("replaced_by"), f"{label}.replaced_by", errors)
-        if did and did not in rule_ids and did not in correlation_ids:
-            warnings.append(f"{label}.id does not name a current content item")
+            replacement = _uuid(
+                item.get("replaced_by"), f"{label}.replaced_by", errors)
+            if replacement and replacement == did:
+                errors.append(f"{label}.replaced_by cannot be itself")
+    missing_ledger = sorted(deprecated_status_ids - deprecated_ids)
+    if missing_ledger:
+        errors.append(
+            "deprecated rules need a deprecated ledger entry: "
+            + ", ".join(missing_ledger))
 
     expected_pack_sha = _sha_bytes(_canonical({
         "files": sorted(file_entries, key=lambda item: item["path"]),
