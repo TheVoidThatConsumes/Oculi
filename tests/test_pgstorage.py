@@ -217,6 +217,37 @@ def test_postgres_first_class_case_object(pg, tmp_path: Path):
         s.close()
 
 
+def test_postgres_search_joins_case_links_and_bulk_ack(pg, tmp_path: Path):
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path),
+                        tenant="tenant-a")
+    try:
+        s.insert({
+            "event_type": "alert", "timestamp": "2026-12-03T12:00:00Z",
+            "source": "wyrm-ids", "host": "sensor-a",
+            "data": {"alert": {"signature": "Edge signature",
+                               "severity": 2,
+                               "metadata": {}},
+                     "src_ip": "192.0.2.10"},
+        })
+        hit = s.search(event_type="alert", tenant="tenant-a")["hits"][0]
+        assert hit["case_links"] == []
+        case = s.create_case(
+            "Edge group case", tenant="tenant-a", severity="HIGH",
+            alert_ids=[str(hit["_eid"])], actor="alice")
+        linked = s.search(event_type="alert", tenant="tenant-a")["hits"][0]
+        assert linked["case_links"][0]["id"] == case["id"]
+
+        result = s.set_alert_states(
+            [hit["_eid"], 999999], status="ack", assignee="ana",
+            tenant="tenant-a")
+        assert result["updated"] == 1 and result["requested"] == 2
+        acked = s.search(event_type="alert", tenant="tenant-a")["hits"][0]
+        assert (acked["ack_status"], acked["ack_assignee"]) == ("ack", "ana")
+    finally:
+        s.close()
+
+
 def test_postgres_backfill_groups_legacy_case_state(pg, tmp_path: Path):
     _, app_dsn = pg
     s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path),

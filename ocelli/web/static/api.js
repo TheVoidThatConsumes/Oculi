@@ -555,6 +555,36 @@ export async function audit(limit = 50) {
   } catch (_) { return []; }
 }
 
+// First-class case object API (v1). These return the full apiFetch envelope
+// so the UI can distinguish an empty list from a failed request.
+export async function v1CaseList(status = '') {
+  const suffix = status ? '?status=' + encodeURIComponent(status) : '';
+  return apiFetch('/api/v1/cases' + suffix);
+}
+
+export async function v1CaseGet(id) {
+  return apiFetch('/api/v1/cases/' + encodeURIComponent(id));
+}
+
+export async function v1CaseCreate(payload) {
+  return apiFetch('/api/v1/cases', { method: 'POST', body: payload });
+}
+
+export async function v1CaseUpdate(id, payload) {
+  return apiFetch('/api/v1/cases/' + encodeURIComponent(id),
+    { method: 'POST', body: payload });
+}
+
+export async function v1CaseObservable(id, payload) {
+  return apiFetch('/api/v1/cases/' + encodeURIComponent(id) + '/observables',
+    { method: 'POST', body: payload });
+}
+
+export async function v1AlertAck(ids, payload = {}) {
+  return apiFetch('/api/v1/alerts/ack',
+    { method: 'POST', body: { ids, ...payload } });
+}
+
 export async function updateAlert(eid, payload) {
   try {
     const r = await req('/api/alerts/' + encodeURIComponent(eid), {

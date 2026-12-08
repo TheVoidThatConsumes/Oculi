@@ -198,6 +198,25 @@ def test_tenant_isolation_ingest_query_and_cases(tenant_server: str):
         alert = event(host, etype="alert",
                       alert={"signature": "Tenant alert", "severity": 2})
         assert request(base, "/ingest", "POST", alert, token)[0] == 200
+
+    def alert_eid(token):
+        status, body, _ = request(base, "/api/search", "POST",
+                                  {"event_types": ["alert"], "size": 10}, token)
+        assert status == 200
+        return json.loads(body)["hits"][0]["_eid"]
+
+    alice_eid = alert_eid(alice)
+    bob_eid = alert_eid(bob)
+    # Single and bulk acknowledgement must not cross tenant boundaries.
+    assert request(base, f"/api/alerts/{bob_eid}", "POST",
+                   {"status": "ack"}, alice)[0] == 400
+    assert request(base, f"/api/alerts/{alice_eid}", "POST",
+                   {"status": "ack"}, alice)[0] == 200
+    status, body, _ = request(base, "/api/v1/alerts/ack", "POST",
+                              {"ids": [bob_eid], "status": "ack"}, alice)
+    assert status == 200
+    assert json.loads(body)["updated"] == 0
+
     a_cases = [c for c in json.loads(request(
         base, "/api/cases?window_seconds=0", token=alice)[1])["cases"]
         if c["title"] == "Tenant alert"]
@@ -226,6 +245,51 @@ def test_tenant_isolation_ingest_query_and_cases(tenant_server: str):
     oid = json.loads(body)["id"]
     assert request(base, f"/api/objects/{oid}", token=alice)[0] == 200
     assert request(base, f"/api/objects/{oid}", token=bob)[0] == 404
+
+
+def test_bulk_alert_ack_and_case_link_join(http_server: str):
+    base = http_server
+    admin = login(base, "admin")
+    viewer = login(base, "viewer")
+    event = {
+        "event_type": "alert", "timestamp": "2026-12-03T12:00:00Z",
+        "source": "wyrm-ids", "host": "sensor-a", "id": "edge-alert-1",
+        "data": {"alert": {"signature": "Edge signature", "severity": 2,
+                           "metadata": {"signature_severity": ["High"]}},
+                 "src_ip": "192.0.2.10"},
+    }
+    assert request(base, "/ingest", "POST", event, admin)[0] == 200
+    status, body, _ = request(base, "/api/search", "POST",
+                              {"event_types": ["alert"], "size": 10}, admin)
+    assert status == 200
+    hit = json.loads(body)["hits"][0]
+    assert hit["case_links"] == []
+    assert hit["ack_status"] == "open"
+
+    # A viewer cannot batch-ack; an admin can, and invalid ids are ignored.
+    assert request(base, "/api/v1/alerts/ack", "POST",
+                   {"ids": [hit["_eid"]]}, viewer)[0] == 401
+    status, body, _ = request(base, "/api/v1/alerts/ack", "POST",
+                              {"ids": [hit["_eid"], 999999],
+                               "status": "ack", "assignee": "ana"}, admin)
+    assert status == 200
+    ack = json.loads(body)
+    assert ack["updated"] == 1 and ack["requested"] == 2
+
+    # Case creation links the alert, and search exposes the link.
+    status, body, _ = request(base, "/api/v1/cases", "POST", {
+        "title": "Edge group case", "severity": "HIGH",
+        "alert_ids": [str(hit["_eid"])],
+    }, admin)
+    assert status == 201
+    case_id = json.loads(body)["id"]
+    status, body, _ = request(base, "/api/search", "POST",
+                              {"event_types": ["alert"], "size": 10}, admin)
+    linked = json.loads(body)["hits"][0]
+    assert linked["case_links"][0]["id"] == case_id
+    assert linked["case_links"][0]["title"] == "Edge group case"
+    assert linked["ack_status"] == "ack"
+    assert linked["ack_assignee"] == "ana"
 
 
 def test_http_mfa_challenge_replay_and_recovery(http_server: str):

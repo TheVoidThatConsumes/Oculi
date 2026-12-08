@@ -1593,7 +1593,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(400, {"error": "invalid JSON"}); return
             try:
                 state = self.storage.set_alert_state(
-                    eid, body.get("status"), body.get("assignee"), body.get("note"))
+                    eid, body.get("status"), body.get("assignee"),
+                    body.get("note"), tenant=self._tenant_filter())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("alert_state", target=str(eid), detail=state)
@@ -2473,6 +2474,23 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(400, {"error": str(exc)}); return
             self._audit("setup_admin", target=username, critical=True)
             self._json(200, control.setup_state(self)); return
+
+        if path == "/api/v1/alerts/ack":
+            if not self._ok("alert_ack"):
+                self._json(401, {"error": "unauthorized"}); return
+            try:
+                result = self.storage.set_alert_states(
+                    body.get("ids"),
+                    status=str(body.get("status") or "ack").strip().lower(),
+                    assignee=body.get("assignee"),
+                    note=body.get("note"),
+                    tenant=self._tenant_filter())
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._audit("alert_ack_bulk", target=str(result["updated"]),
+                        detail={"status": result["status"],
+                                "requested": result["requested"]})
+            self._json(200, result); return
 
         if path == "/api/v1/cases":
             if not self._ok("save_search"):

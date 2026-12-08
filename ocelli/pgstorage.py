@@ -1225,6 +1225,22 @@ class PostgresStorage(Storage):
                     "SELECT eid, status, assignee, note FROM alert_state "
                     "WHERE eid = ANY(%s)", (eids,))
                 states = {int(r["eid"]): r for r in cur.fetchall()}
+                cur.execute(
+                    "SELECT ca.alert_id, ca.role, c.id AS case_id, "
+                    "c.title, c.status, c.severity FROM case_alerts ca "
+                    "JOIN cases c ON c.id=ca.case_id "
+                    "AND c.tenant_id=ca.tenant_id "
+                    "WHERE ca.alert_id = ANY(%s)",
+                    ([str(eid) for eid in eids],))
+                links: dict[str, list[dict]] = {}
+                for row in cur.fetchall():
+                    links.setdefault(str(row["alert_id"]), []).append({
+                        "id": row["case_id"],
+                        "title": row["title"],
+                        "status": row["status"],
+                        "severity": row["severity"],
+                        "role": row["role"],
+                    })
                 for h in hits:
                     if h.get("event_type") != "alert":
                         continue
@@ -1232,6 +1248,7 @@ class PostgresStorage(Storage):
                     h["ack_status"] = st["status"] if st else "open"
                     h["ack_assignee"] = st["assignee"] if st else None
                     h["ack_note"] = st["note"] if st else None
+                    h["case_links"] = links.get(str(h["_eid"]), [])
         return {"total": total,
                 "total_capped": count_capped and total > 10000,
                 "hits": hits, "aggregations": out_aggs}
@@ -1947,15 +1964,17 @@ class PostgresStorage(Storage):
     # ---- alerts ------------------------------------------------------------
     def set_alert_state(self, eid: int, status: str | None = None,
                         assignee: str | None = None,
-                        note: str | None = None) -> dict:
+                        note: str | None = None,
+                        tenant: str | None = None) -> dict:
         if status is not None and status not in ("open", "ack", "closed"):
             raise ValueError("status must be open, ack or closed")
-        tenant = self.default_tenant
+        tenant = self._tenant(tenant)
         with self._cur(tenant) as cur:
             self._ensure_tenant(cur, tenant)
             cur.execute(
-                "SELECT status,assignee,note FROM alert_state WHERE eid=%s",
-                (int(eid),))
+                "SELECT status,assignee,note FROM alert_state "
+                "WHERE tenant_id=%s AND eid=%s",
+                (tenant, int(eid)))
             row = cur.fetchone()
             cur_state = {
                 "status": row["status"] if row else "open",
@@ -1978,6 +1997,63 @@ class PostgresStorage(Storage):
                 (tenant, int(eid), cur_state["status"],
                  cur_state["assignee"], cur_state["note"]))
         return {"eid": int(eid), **cur_state}
+
+    def set_alert_states(self, eids: list, status: str = "ack",
+                         assignee: str | None = None,
+                         note: str | None = None,
+                         tenant: str | None = None) -> dict:
+        """Set state on a bounded set of alert event ids for one tenant."""
+        if status not in ("open", "ack", "closed"):
+            raise ValueError("status must be open, ack or closed")
+        if not isinstance(eids, (list, tuple, set)):
+            raise ValueError("ids must be an array")
+        ids: list[int] = []
+        for item in eids:
+            try:
+                eid = int(item)
+            except (TypeError, ValueError):
+                continue
+            if eid > 0 and eid not in ids:
+                ids.append(eid)
+        if not ids:
+            raise ValueError("ids must contain alert event ids")
+        if len(ids) > 500:
+            raise ValueError("at most 500 alert ids are allowed")
+        tenant = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            self._ensure_tenant(cur, tenant)
+            cur.execute(
+                "SELECT id FROM events WHERE event_type='alert' "
+                "AND tenant_id=%s AND id = ANY(%s)",
+                (tenant, ids))
+            allowed_set = {int(r["id"]) for r in cur.fetchall()}
+            allowed = [eid for eid in ids if eid in allowed_set]
+            for eid in allowed:
+                cur.execute(
+                    "SELECT status,assignee,note FROM alert_state "
+                    "WHERE tenant_id=%s AND eid=%s", (tenant, eid))
+                row = cur.fetchone()
+                cur_state = {
+                    "status": row["status"] if row else "open",
+                    "assignee": row["assignee"] if row else None,
+                    "note": row["note"] if row else None,
+                }
+                cur_state["status"] = status
+                if assignee is not None:
+                    cur_state["assignee"] = str(assignee)[:200]
+                if note is not None:
+                    cur_state["note"] = str(note)[:10_000]
+                cur.execute(
+                    """INSERT INTO alert_state
+                         (tenant_id,eid,status,assignee,note,updated)
+                       VALUES (%s,%s,%s,%s,%s,now())
+                       ON CONFLICT (tenant_id,eid) DO UPDATE SET
+                         status=EXCLUDED.status, assignee=EXCLUDED.assignee,
+                         note=EXCLUDED.note, updated=now()""",
+                    (tenant, eid, cur_state["status"],
+                     cur_state["assignee"], cur_state["note"]))
+        return {"status": status, "updated": len(allowed),
+                "requested": len(ids), "eids": allowed}
 
     def alert_meta_events(self, limit: int = 50000,
                           tenant: str | None = None) -> list[dict]:

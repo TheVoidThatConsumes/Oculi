@@ -1053,6 +1053,30 @@ class Storage:
                     f"SELECT eid, status, assignee, note FROM alert_state WHERE eid IN ({marks})",
                     eids,
                 ).fetchall()}
+                # One join for every alert in the page: ack state and the
+                # first-class cases each alert is already linked to. This is
+                # what makes edge group actions truthful without an N+1
+                # request per group.
+                alert_keys = [str(eid) for eid in eids]
+                link_marks = ",".join("?" * len(alert_keys))
+                link_sql = (
+                    "SELECT ca.alert_id, ca.role, c.id AS case_id, "
+                    "c.title, c.status, c.severity FROM case_alerts ca "
+                    "JOIN cases c ON c.id=ca.case_id AND c.tenant=ca.tenant "
+                    f"WHERE ca.alert_id IN ({link_marks})")
+                link_params: list[Any] = list(alert_keys)
+                if tenant:
+                    link_sql += " AND ca.tenant=?"
+                    link_params.append(tenant)
+                links: dict[str, list[dict]] = {}
+                for row in self._conn.execute(link_sql, link_params).fetchall():
+                    links.setdefault(str(row["alert_id"]), []).append({
+                        "id": row["case_id"],
+                        "title": row["title"],
+                        "status": row["status"],
+                        "severity": row["severity"],
+                        "role": row["role"],
+                    })
                 for h in hits:
                     if h.get("event_type") != "alert":
                         continue
@@ -1060,6 +1084,7 @@ class Storage:
                     h["ack_status"] = st["status"] if st else "open"
                     h["ack_assignee"] = st["assignee"] if st else None
                     h["ack_note"] = st["note"] if st else None
+                    h["case_links"] = links.get(str(h["_eid"]), [])
         return {"total": total, "hits": hits, "aggregations": out_aggs}
 
     def close(self) -> None:
@@ -1952,10 +1977,17 @@ class Storage:
         return [dict(r) for r in rows]
 
     def set_alert_state(self, eid: int, status: str | None = None,
-                        assignee: str | None = None, note: str | None = None) -> dict:
+                        assignee: str | None = None, note: str | None = None,
+                        tenant: str | None = None) -> dict:
         if status is not None and status not in ("open", "ack", "closed"):
             raise ValueError("status must be open, ack or closed")
         with self._lock:
+            if tenant is not None:
+                exists = self._conn.execute(
+                    "SELECT 1 FROM events WHERE id=? AND event_type='alert' "
+                    "AND tenant=?", (int(eid), tenant)).fetchone()
+                if not exists:
+                    raise ValueError("alert not found")
             row = self._conn.execute(
                 "SELECT status, assignee, note FROM alert_state WHERE eid=?", (int(eid),)
             ).fetchone()
@@ -1977,6 +2009,71 @@ class Storage:
             )
             self._conn.commit()
         return {"eid": int(eid), **cur}
+
+    def set_alert_states(self, eids: list, status: str = "ack",
+                         assignee: str | None = None,
+                         note: str | None = None,
+                         tenant: str | None = None) -> dict:
+        """Set state on a bounded set of alert event ids.
+
+        Used by grouped edge-alert actions. Ids are checked against the
+        caller's tenant before any state is written, so a batched action can
+        never acknowledge another tenant's alerts.
+        """
+        if status not in ("open", "ack", "closed"):
+            raise ValueError("status must be open, ack or closed")
+        if not isinstance(eids, (list, tuple, set)):
+            raise ValueError("ids must be an array")
+        ids: list[int] = []
+        for item in eids:
+            try:
+                eid = int(item)
+            except (TypeError, ValueError):
+                continue
+            if eid > 0 and eid not in ids:
+                ids.append(eid)
+        if not ids:
+            raise ValueError("ids must contain alert event ids")
+        if len(ids) > 500:
+            raise ValueError("at most 500 alert ids are allowed")
+        with self._lock:
+            marks = ",".join("?" * len(ids))
+            if tenant:
+                rows = self._conn.execute(
+                    "SELECT id FROM events WHERE event_type='alert' "
+                    f"AND tenant=? AND id IN ({marks})",
+                    [tenant, *ids]).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT id FROM events WHERE event_type='alert' "
+                    f"AND id IN ({marks})", ids).fetchall()
+            found = {int(r[0]) for r in rows}
+            allowed = [eid for eid in ids if eid in found]
+            for eid in allowed:
+                row = self._conn.execute(
+                    "SELECT status, assignee, note FROM alert_state WHERE eid=?",
+                    (eid,)).fetchone()
+                cur = {
+                    "status": row["status"] if row else "open",
+                    "assignee": row["assignee"] if row else None,
+                    "note": row["note"] if row else None,
+                }
+                cur["status"] = status
+                if assignee is not None:
+                    cur["assignee"] = str(assignee)[:200]
+                if note is not None:
+                    cur["note"] = str(note)[:10_000]
+                self._conn.execute(
+                    """INSERT INTO alert_state (eid, status, assignee, note, updated)
+                       VALUES (?,?,?,?,datetime('now'))
+                       ON CONFLICT(eid) DO UPDATE SET
+                         status=excluded.status, assignee=excluded.assignee,
+                         note=excluded.note, updated=datetime('now')""",
+                    (eid, cur["status"], cur["assignee"], cur["note"]),
+                )
+            self._conn.commit()
+        return {"status": status, "updated": len(allowed),
+                "requested": len(ids), "eids": allowed}
 
     def set_case_state(self, case_id: str, status: str | None = None,
                        assignee: str | None = None, note: str | None = None,

@@ -2,7 +2,7 @@
 import * as api from './api.js';
 import * as store from './store.js';
 import * as router from './router.js';
-import { renderSiem, renderWyrmwood } from './views/siem.js';
+import { renderSiem, renderWyrmwood, wyrmGroupAlerts } from './views/siem.js';
 import { renderSupply } from './views/supply.js';
 import { renderCases } from './views/cases.js';
 import { renderHunting } from './views/hunting.js';
@@ -117,9 +117,23 @@ async function loadRoute(background = false) {
     return;
   }
   if (s().view === 'cases') {
-    store.set({ cases: undefined, casesError: null, casePage: 0 });
-    try { store.set({ cases: await api.cases(s().caseWindow) }); }
-    catch (e) { store.set({ cases: undefined, casesError: api.errorText(e, 'Cases could not be loaded.') }); }
+    store.set({
+      cases: undefined, casesError: null, casePage: 0,
+      caseObjects: undefined, caseObjectsError: null,
+    });
+    const [queue, objects] = await Promise.allSettled([
+      api.cases(s().caseWindow),
+      api.v1CaseList(),
+    ]);
+    if (queue.status === 'fulfilled') store.set({ cases: queue.value });
+    else store.set({ cases: undefined, casesError: api.errorText(queue.reason, 'Cases could not be loaded.') });
+    if (objects.status === 'fulfilled') {
+      const res = objects.value;
+      if (res.ok) store.set({ caseObjects: (res.data || {}).cases || [] });
+      else store.set({ caseObjects: undefined, caseObjectsError: res.error });
+    } else {
+      store.set({ caseObjects: undefined, caseObjectsError: api.errorText(objects.reason, 'Cases could not be loaded.') });
+    }
     return;
   }
   if (s().view === 'hunting') { await loadHunting(); return; }
@@ -1291,6 +1305,262 @@ function openFinding(f, report) {
   modal.hidden = false;
 }
 
+function parseCaseTime(value) {
+  const raw = String(value || '');
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw)
+    ? raw.replace(' ', 'T') + 'Z' : raw;
+  return new Date(normalized);
+}
+
+function caseObjectDateInput(value) {
+  if (!value) return '';
+  const date = parseCaseTime(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function caseObjectDateIso(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : '';
+}
+
+function parseAlertIds(text) {
+  const ids = [];
+  for (const part of String(text || '').split(/[\s,]+/)) {
+    const id = part.trim();
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+function parseObservables(text) {
+  const items = [];
+  for (const line of String(text || '').split('\n')) {
+    const raw = line.trim();
+    if (!raw) continue;
+    const match = raw.match(/^([a-zA-Z0-9_.-]+)\s*[:=]\s*(.+)$/);
+    if (!match) continue;
+    items.push({ type: match[1].slice(0, 64), value: match[2].trim().slice(0, 500) });
+  }
+  return items;
+}
+
+function edgeObservables(group) {
+  const value = String(group.entity || '').trim();
+  if (!value || value === 'edge') return [];
+  let type = 'text';
+  if (/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(value)) type = 'mac';
+  else if (/^(\d{1,3}\.){3}\d{1,3}$/.test(value)) type = 'ip';
+  else if (/^[0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,}$/i.test(value)) type = 'ipv6';
+  else if (group.kind === 'WIDS' || group.kind === 'RF') type = 'ssid';
+  return [{ type, value, source: 'wyrmwood' }];
+}
+
+function caseStatusClass(status) {
+  if (status === 'resolved' || status === 'closed') return 'closed';
+  if (status === 'acknowledged' || status === 'investigating') return 'ack';
+  return 'open';
+}
+
+function caseActivityText(entry) {
+  const detail = entry.detail || {};
+  if (entry.action === 'case.create') return 'created the case';
+  if (entry.action === 'case.update') {
+    const keys = Object.keys(detail.changes || {});
+    return keys.length ? `updated ${keys.join(', ')}` : 'updated the case';
+  }
+  if (entry.action === 'case.observable') {
+    return `added ${detail.type || 'observable'} ${detail.value || ''}`.trim();
+  }
+  if (entry.action === 'case.backfill') return 'created by legacy backfill';
+  return String(entry.action || 'activity').replace(/[._]/g, ' ');
+}
+
+async function openNewCaseDialog() {
+  const dialog = C.openDialog('caseNewDialog');
+  if (!dialog) return;
+  const form = dialog.querySelector('#caseNewForm');
+  if (!form || form._wired) return;
+  form._wired = true;
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = dialog.querySelector('#caseNewSubmit');
+    const title = (dialog.querySelector('#caseNewTitle').value || '').trim();
+    if (!title) { C.toast('A case title is required.', 'warn'); return; }
+    if (submit) submit.disabled = true;
+    const payload = {
+      title,
+      severity: dialog.querySelector('#caseNewSeverity').value || null,
+      assignee: dialog.querySelector('#caseNewAssignee').value.trim() || null,
+      category: dialog.querySelector('#caseNewCategory').value.trim() || null,
+      summary: dialog.querySelector('#caseNewSummary').value.trim() || null,
+      sla_due_at: caseObjectDateIso(dialog.querySelector('#caseNewSla').value) || null,
+      alert_ids: parseAlertIds(dialog.querySelector('#caseNewAlerts').value),
+      observables: parseObservables(dialog.querySelector('#caseNewObservables').value),
+    };
+    const res = await api.v1CaseCreate(payload);
+    if (submit) submit.disabled = false;
+    if (!res.ok) { C.toast(res.error || 'The case could not be created.', 'bad'); return; }
+    C.closeDialog('caseNewDialog');
+    form.reset();
+    C.toast('Case created.', 'ok');
+    if (s().view === 'cases') load();
+    openFirstClassCase(res.data.id, true);
+  });
+}
+
+async function openFirstClassCase(id, force = false) {
+  const flyout = document.getElementById('flyout');
+  if (!flyout) return;
+  let item = (s().caseObjects || []).find((c) => c.id === id);
+  // List rows carry counts only; the detail arrays require the full record.
+  if (force || !item || !Array.isArray(item.alerts)
+      || !Array.isArray(item.observables)) {
+    const fetched = await api.v1CaseGet(id);
+    if (!fetched.ok || !fetched.data) {
+      C.toast(fetched.error || 'The case could not be loaded.', 'bad');
+      return;
+    }
+    item = fetched.data;
+  }
+  const statuses = ['open', 'acknowledged', 'investigating', 'resolved', 'closed'];
+  const severity = item.severity || '';
+  document.getElementById('flyKicker').textContent = 'Case investigation';
+  document.getElementById('flyTitle').textContent = item.title || 'Case';
+  const alerts = (item.alerts || []).map((a) => `<tr>
+      <td class="mono">${esc(a.alert_id)}</td>
+      <td><span class="cst st-${a.role === 'primary' ? 'ack' : 'open'}">${esc(a.role || 'primary')}</span></td>
+      <td class="dim">${esc(a.added_by || '—')}</td>
+      <td class="dim">${esc(a.added_at ? parseCaseTime(a.added_at).toLocaleString() : '—')}</td>
+    </tr>`).join('') || '<tr><td colspan="4" class="empty">No linked alerts yet.</td></tr>';
+  const observables = (item.observables || []).map((o) => `<tr>
+      <td>${esc(o.type)}</td>
+      <td class="mono">${esc(o.value)}</td>
+      <td class="dim">${esc(o.source || '—')}</td>
+      <td class="dim">${esc(o.confidence ?? '—')}</td>
+      <td class="dim">${esc(o.last_seen ? parseCaseTime(o.last_seen).toLocaleString() : '—')}</td>
+    </tr>`).join('') || '<tr><td colspan="5" class="empty">No observables yet.</td></tr>';
+  const activity = (item.activity || []).slice(-40).reverse().map((a) => `<li>
+      <span class="dim">${esc(a.ts ? parseCaseTime(a.ts).toLocaleString() : '')}</span>
+      <b>${esc(a.actor || 'system')}</b> ${esc(caseActivityText(a))}
+    </li>`).join('');
+  const body = document.getElementById('flyBody');
+  body.innerHTML = `<div class="detail-meta">${C.severityBadge(severity || 'INFO')}
+      <span class="cst st-${caseStatusClass(item.status)}">${esc(String(item.status || 'open'))}</span>
+      ${esc(String(item.alert_count ?? 0))} linked alerts · ${esc(String(item.observable_count ?? 0))} observables
+      ${item.sla_due_at ? ` · SLA ${esc(parseCaseTime(item.sla_due_at).toLocaleString())}` : ''}</div>
+    <form id="caseObjectForm" class="caseform">
+      <label>Title<input id="caseObjectTitle" class="search" value="${esc(item.title || '')}"></label>
+      <div class="cfrow">
+        <label>Status<select id="caseObjectStatus" class="sel">${statuses.map((s) => `<option value="${s}"${(item.status || 'open') === s ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
+        <label>Assignee<input id="caseObjectAssignee" class="search" value="${esc(item.assignee || '')}" placeholder="analyst"></label>
+      </div>
+      <div class="cfrow">
+        <label>Severity<select id="caseObjectSeverity" class="sel"><option value="">Unset</option>${['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'].map((s) => `<option value="${s}"${severity === s ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
+        <label>Category<input id="caseObjectCategory" class="search" value="${esc(item.category || '')}" placeholder="credential-access"></label>
+      </div>
+      <div class="cfrow">
+        <label>SLA due<input id="caseObjectSla" class="search" type="datetime-local" value="${esc(caseObjectDateInput(item.sla_due_at))}"></label>
+      </div>
+      <label class="cfnote">Summary<textarea id="caseObjectSummary" class="search" rows="3">${esc(item.summary || '')}</textarea></label>
+      <div class="cfactions"><button class="btn pri" type="submit" id="caseObjectSave">Save case</button><span id="caseObjectMsg" class="loginerr"></span></div>
+    </form>
+    <div class="detail-section"><h4>Linked alerts</h4>
+      <table class="edgetable"><thead><tr><th>Alert id</th><th>Role</th><th>Linked by</th><th>Linked at</th></tr></thead><tbody>${alerts}</tbody></table>
+      <div class="mnote">Alert ids refer to stored alert events. Open the alert queue or hunt the signature to inspect the underlying event.</div>
+    </div>
+    <div class="detail-section"><h4>Observables</h4>
+      <table class="edgetable"><thead><tr><th>Type</th><th>Value</th><th>Source</th><th>Confidence</th><th>Last seen</th></tr></thead><tbody>${observables}</tbody></table>
+      <form id="caseObjectObsForm" class="caseform">
+        <div class="cfrow">
+          <label>Type<input id="caseObjectObsType" class="search" placeholder="ip, user, domain"></label>
+          <label>Value<input id="caseObjectObsValue" class="search" placeholder="192.0.2.10"></label>
+          <label>Source<input id="caseObjectObsSource" class="search" placeholder="dns"></label>
+        </div>
+        <div class="cfactions"><button class="btn" type="submit">Add observable</button><span id="caseObjectObsMsg" class="loginerr"></span></div>
+      </form>
+    </div>
+    <div class="detail-section"><h4>Activity</h4>
+      <ul class="case-activity">${activity || '<li class="dim">No activity recorded.</li>'}</ul>
+    </div>`;
+  flyout.hidden = false;
+  const form = document.getElementById('caseObjectForm');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const msg = document.getElementById('caseObjectMsg');
+    const save = document.getElementById('caseObjectSave');
+    if (save) save.disabled = true;
+    const res = await api.v1CaseUpdate(item.id, {
+      title: document.getElementById('caseObjectTitle').value.trim(),
+      status: document.getElementById('caseObjectStatus').value,
+      assignee: document.getElementById('caseObjectAssignee').value.trim(),
+      severity: document.getElementById('caseObjectSeverity').value || null,
+      category: document.getElementById('caseObjectCategory').value.trim(),
+      sla_due_at: caseObjectDateIso(document.getElementById('caseObjectSla').value),
+      summary: document.getElementById('caseObjectSummary').value,
+    });
+    if (save) save.disabled = false;
+    if (!res.ok) { if (msg) msg.textContent = res.error || 'Save failed'; return; }
+    C.toast('Case updated.', 'ok');
+    flyout.hidden = true;
+    if (s().view === 'cases') load();
+  });
+  const obsForm = document.getElementById('caseObjectObsForm');
+  obsForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const msg = document.getElementById('caseObjectObsMsg');
+    const type = document.getElementById('caseObjectObsType').value.trim();
+    const value = document.getElementById('caseObjectObsValue').value.trim();
+    if (!type || !value) { if (msg) msg.textContent = 'Type and value are required'; return; }
+    const res = await api.v1CaseObservable(item.id, {
+      type, value,
+      source: document.getElementById('caseObjectObsSource').value.trim() || null,
+    });
+    if (!res.ok) { if (msg) msg.textContent = res.error || 'Add failed'; return; }
+    C.toast('Observable added.', 'ok');
+    await openFirstClassCase(item.id, true);
+    if (s().view === 'cases') load();
+  });
+}
+
+async function ackEdgeGroup(group) {
+  if (!group || !Array.isArray(group.openEids) || !group.openEids.length) {
+    C.toast('All alerts in this group are already acknowledged.', 'info');
+    return;
+  }
+  const res = await api.v1AlertAck(group.openEids, { status: 'ack' });
+  if (!res.ok) { C.toast(res.error || 'Acknowledge failed.', 'bad'); return; }
+  C.toast(`Acknowledged ${res.data.updated} alert(s).`, 'ok');
+  wyrmCache = null; wyrmAt = 0;
+  const wyrm = await loadWyrmwood(true);
+  store.set({ wyrm: wyrm || { error: 'Wyrmwood is not connected' } });
+  if (s().view === 'alerts') loadAlerts();
+}
+
+async function createCaseFromEdgeGroup(group) {
+  if (!group || !Array.isArray(group.eids) || !group.eids.length) {
+    C.toast('This group has no alert ids to link.', 'warn');
+    return;
+  }
+  const payload = {
+    title: group.signature || 'Edge alert group',
+    summary: `${group.count} ${group.kind} alert(s) on ${group.entity}${group.sensor ? ` from ${group.sensor}` : ''}.`,
+    severity: group.severity,
+    category: group.category || null,
+    alert_ids: group.eids.map((eid) => ({ id: String(eid), role: 'primary' })),
+    observables: edgeObservables(group),
+  };
+  const res = await api.v1CaseCreate(payload);
+  if (!res.ok) { C.toast(res.error || 'The case could not be created.', 'bad'); return; }
+  C.toast('Case created from the edge alert group.', 'ok');
+  wyrmCache = null; wyrmAt = 0;
+  const wyrm = await loadWyrmwood(true);
+  store.set({ wyrm: wyrm || { error: 'Wyrmwood is not connected' } });
+  openFirstClassCase(res.data.id, true);
+}
+
 async function openCaseById(id) {
   let target = (s().cases || []).find((c) => c.id === id);
   if (!target) target = (await api.cases(0)).find((c) => c.id === id);
@@ -1706,6 +1976,24 @@ async function verifyWyrmVpn(button) {
 function onClick(e) {
   const vpnVerify = e.target.closest('[data-wyrm-vpn-verify]');
   if (vpnVerify) { verifyWyrmVpn(vpnVerify); return; }
+  const caseNew = e.target.closest('[data-case-new]');
+  if (caseNew) { openNewCaseDialog(); return; }
+  const edgeAck = e.target.closest('[data-edge-ack]');
+  if (edgeAck) {
+    const groups = wyrmGroupAlerts(((s().wyrm || {}).alerts || {}).hits || []);
+    ackEdgeGroup(groups[Number(edgeAck.dataset.edgeAck)]);
+    return;
+  }
+  const edgeCase = e.target.closest('[data-edge-case]');
+  if (edgeCase) {
+    const groups = wyrmGroupAlerts(((s().wyrm || {}).alerts || {}).hits || []);
+    createCaseFromEdgeGroup(groups[Number(edgeCase.dataset.edgeCase)]);
+    return;
+  }
+  const caseOpen = e.target.closest('[data-case-open]');
+  if (caseOpen) { openFirstClassCase(caseOpen.dataset.caseOpen); return; }
+  const v1row = e.target.closest('#app tbody tr[data-v1cid]');
+  if (v1row) { openFirstClassCase(v1row.dataset.v1cid); return; }
   const reveal = e.target.closest('[data-reveal-password]');
   if (reveal) {
     const input = reveal.parentElement && reveal.parentElement.querySelector('input');
@@ -1802,6 +2090,12 @@ function onClick(e) {
   if (casePg) {
     store.set({ casePage: Math.max(0, (s().casePage || 0)
       + parseInt(casePg.dataset.casePg, 10)) });
+    return;
+  }
+  const caseObjectPg = e.target.closest('[data-case-object-pg]');
+  if (caseObjectPg) {
+    store.set({ caseObjectPage: Math.max(0, (s().caseObjectPage || 0)
+      + parseInt(caseObjectPg.dataset.caseObjectPg, 10)) });
     return;
   }
   const alertPg = e.target.closest('[data-alert-pg]');
@@ -2275,12 +2569,17 @@ async function boot() {
       store.set({ caseStatus: e.target.value, casePage: 0 });
     } else if (e.target.id === 'caseSearch') {
       store.set({ caseQ: e.target.value, casePage: 0 });
+    } else if (e.target.id === 'caseObjectStatus') {
+      store.set({ caseObjectStatus: e.target.value, caseObjectPage: 0 });
+    } else if (e.target.id === 'caseObjectSearch') {
+      store.set({ caseObjectQ: e.target.value, caseObjectPage: 0 });
     }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.target && e.target.id === 'caseSearch' && e.key === 'Enter') {
+    if (e.target && (e.target.id === 'caseSearch' || e.target.id === 'caseObjectSearch') && e.key === 'Enter') {
       e.preventDefault();
-      store.set({ caseQ: e.target.value, casePage: 0 });
+      if (e.target.id === 'caseSearch') store.set({ caseQ: e.target.value, casePage: 0 });
+      else store.set({ caseObjectQ: e.target.value, caseObjectPage: 0 });
     }
   });
   const loadBtn = $('#loadBtn');

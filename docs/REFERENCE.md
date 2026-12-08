@@ -346,8 +346,11 @@ ocelli rules test --config server.json --limit 20000 --json
   activity stream. Overdue open cases emit a throttled `CASE-SLA` alert,
   duplicate cases can be merged without losing history, the case flyout shows
   the host/entity timeline, related cases sharing entities, and bounded
-  evidence attachments, and a
-  case can be exported as JSON. All mutations are admin/analyst actions and
+  evidence attachments, and a case can be exported as JSON. The Cases page
+  now lists first-class cases with create, status, assignee, SLA, linked
+  alerts, observables, and activity editing; the grouped queue stays on the
+  same page for alert triage. Wyrmwood edge groups carry Ack and Create case
+  actions backed by the alert search join. All mutations are admin/analyst actions and
   are audited. Attachments are capped
   at 8 MiB, stored in the configured backend so `ocelli backup` includes them,
   and served only as `application/octet-stream` downloads.
@@ -538,6 +541,7 @@ fetch only — nothing is downloaded automatically.
 | `GET/POST` | `/api/v1/cases` | list or create first-class cases |
 | `GET/POST` | `/api/v1/cases/<uuid>` | read or update a case |
 | `POST` | `/api/v1/cases/<uuid>/observables` | add a case observable |
+| `POST` | `/api/v1/alerts/ack` | batch open/ack/close up to 500 tenant-scoped alert ids |
 | `POST` | `/api/v1/wyrm/vpn/verify` | ask Wyrmwood for live VPN verification |
 | `GET/POST` | `/api/wyrm/profiles` | list or issue local VPN profile metadata |
 | `POST` | `/api/wyrm/profiles/<id>/rotate` | revoke and reissue a local VPN profile |

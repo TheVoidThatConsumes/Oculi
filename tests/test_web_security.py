@@ -107,9 +107,11 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
             counts[str(path.relative_to(STATIC))] = count
     # New settings/protection dialogs use C.dialog/C.field with escaped
     # values. Keep this inventory narrow and reviewed. The VPN dialogs add
-    # four reviewed sinks for issue, rotate, replacement, and revoke.
+    # four reviewed sinks for issue, rotate, replacement, and revoke. The
+    # first-class case detail adds one sink in main.js; every interpolated
+    # case, alert, observable, and activity value passes through esc().
     assert counts == {
-        "main.js": 13,
+        "main.js": 14,
         "views/protection.js": 6,
         "views/settings.js": 11,
     }

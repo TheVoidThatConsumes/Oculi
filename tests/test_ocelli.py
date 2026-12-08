@@ -219,6 +219,32 @@ def test_report_store_and_alert_summary():
             assert summ["signatures"][0]["signature"] == "sig"
 
 
+def test_search_joins_case_links_and_bulk_alert_ack():
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            s.insert(_ev("alert", "2026-12-01T01:00:00Z", {
+                "alert": {"signature": "edge sig", "severity": 2,
+                          "metadata": {"signature_severity": ["High"]}},
+                "src_ip": "192.0.2.10",
+            }, source="wyrm-ids"))
+            hit = s.search(event_type="alert")["hits"][0]
+            assert hit["case_links"] == []
+
+            case = s.create_case(
+                "Edge alert group", tenant="default", severity="HIGH",
+                alert_ids=[hit["_eid"]])
+            linked = s.search(event_type="alert")["hits"][0]
+            assert linked["case_links"][0]["id"] == case["id"]
+            assert linked["case_links"][0]["title"] == "Edge alert group"
+
+            result = s.set_alert_states(
+                [hit["_eid"], 999999], status="ack", assignee="ana")
+            assert result["updated"] == 1
+            assert result["requested"] == 2
+            acked = s.search(event_type="alert")["hits"][0]
+            assert (acked["ack_status"], acked["ack_assignee"]) == ("ack", "ana")
+
+
 def test_per_alert_ack_and_sbom_normalization():
     from ocelli import sbom
 

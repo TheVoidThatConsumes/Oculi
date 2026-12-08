@@ -6,6 +6,40 @@ const V = (a) => (a && a.value) || 0;
 
 const WYRM_LEVELS = { 1: 'CRITICAL', 2: 'HIGH', 3: 'MEDIUM', 4: 'LOW', 5: 'INFO' };
 const WYRM_TONE = { ok: 'ok', warn: 'warn', bad: 'bad', unknown: 'unknown' };
+const WYRM_REASON_LABELS = {
+  'capture.inactive': 'capture inactive',
+  'capture.not_monitor': 'interface not in monitor mode',
+  'capture.stale': 'pcap stale',
+  'capture.drop_budget': 'capture drop budget exceeded',
+  'capture.drop_warn': 'capture drops elevated',
+  'detector.inactive': 'detector inactive',
+  'detector.backlog': 'detector backlog',
+  'detector.stalled': 'detector stalled',
+  'outbox.blocked': 'outbox blocked',
+  'outbox.dead': 'outbox dead events',
+  'outbox.oldest': 'outbox backlog age',
+  'outbox.dropped': 'outbox dropped events',
+  'disk.critical': 'disk below critical threshold',
+  'disk.low': 'disk headroom low',
+  'network.endpoint_not_ready': 'stable LAN name not advertised',
+  'network.endpoint_unverified': 'explicit LAN name unverified',
+  'network.firewall_mismatch': 'firewall does not match LAN',
+  'network.mdns_unresolved': 'host cannot resolve .local',
+  'vpn.down': 'VPN down',
+  'vpn.unverified': 'VPN not verified',
+  'fleet.unverified': 'fleet config not verified',
+  'fleet.stale': 'fleet config stale',
+  'fleet.error': 'fleet config error',
+  'honeypot.down': 'honeypot down',
+  'honeypot.stale': 'honeypot stale',
+  'honeypot.dropped': 'honeypot event drops',
+  'mirror.missing': 'mirror interface missing',
+  'mirror.not_promiscuous': 'mirror interface not promiscuous',
+  'mirror.stale': 'mirror capture stale',
+  'vpn_suricata.detached': 'VPN L7 inspection detached',
+  'clock.unsynced': 'clock not synchronized',
+  'clock.unknown': 'clock state unknown',
+};
 
 function wyrmSev(alert) {
   if (!alert) return 'INFO';
@@ -33,7 +67,7 @@ function wyrmKind(source, data = {}) {
   if (String(source || '').includes('nids') || String(source || '').includes('nsm')) return 'NIDS';
   return 'WIDS';
 }
-function wyrmGroupAlerts(hits) {
+export function wyrmGroupAlerts(hits) {
   const groups = new Map();
   for (const ev of hits || []) {
     const d = ev.data || {};
@@ -48,15 +82,26 @@ function wyrmGroupAlerts(hits) {
       kind: wyrmKind(ev.source, d), signature, entity, source: ev.source,
       severity: wyrmSev(a), category: a.category || '', count: 0,
       first: ev.timestamp, last: ev.timestamp, sensor: ev.sensor_id || ev.host,
+      eids: [], openEids: [], caseMap: new Map(),
     };
     item.count += 1;
     if (!item.first || String(ev.timestamp) < String(item.first)) item.first = ev.timestamp;
     if (!item.last || String(ev.timestamp) > String(item.last)) item.last = ev.timestamp;
     const rank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
     if (rank[wyrmSev(a)] < rank[item.severity]) item.severity = wyrmSev(a);
+    const eid = Number(ev._eid);
+    if (Number.isFinite(eid)) {
+      item.eids.push(eid);
+      if ((ev.ack_status || 'open') === 'open') item.openEids.push(eid);
+    }
+    for (const link of Array.isArray(ev.case_links) ? ev.case_links : []) {
+      if (link && link.id) item.caseMap.set(String(link.id), link);
+    }
     groups.set(key, item);
   }
-  return [...groups.values()].sort((a, b) => {
+  return [...groups.values()].map((item) => ({
+    ...item, caseLinks: [...item.caseMap.values()],
+  })).sort((a, b) => {
     const rank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
     return (rank[a.severity] - rank[b.severity]) || (b.count - a.count);
   });
@@ -74,12 +119,24 @@ function wyrmVerdict(edge) {
   const vpn = hh.vpn || {};
   const vpnState = String(vpn.live_state || vpn.state || '');
   const honey = hh.honeypot || {};
+  const thresholds = Object.assign({
+    drop_warn_pct: 0.5, drop_budget_pct: 2.0, outbox_oldest_warn_s: 300,
+    detector_backlog_warn: 10, disk_warn_pct: 15, disk_critical_pct: 5,
+    vpn_handshake_warn_s: 180, honeypot_stale_after_s: 30,
+    heartbeat_interval_s: 60, stale_after_seconds: 900,
+  }, hh.thresholds || {});
+  const subsystems = hh.subsystems || {};
+  const reasonCodes = Array.isArray(data.reason_codes) ? data.reason_codes
+    : Array.isArray(hh.reason_codes) ? hh.reason_codes : [];
   const age = event && event.timestamp
     ? (Date.now() - new Date(event.timestamp).getTime()) / 1000 : null;
-  const staleAfter = Number(data.stale_after_seconds || 900);
-  const interval = Number(data.heartbeat_interval_s || 60);
-  const reasons = Array.isArray(hh.reasons) ? hh.reasons.filter(Boolean) : [];
+  const staleAfter = Number(data.stale_after_seconds || thresholds.stale_after_seconds || 900);
+  const interval = Number(data.heartbeat_interval_s || thresholds.heartbeat_interval_s || 60);
+  const reasons = reasonCodes.length
+    ? reasonCodes.map((code) => WYRM_REASON_LABELS[code] || String(code).replace(/[._]/g, ' '))
+    : (Array.isArray(hh.reasons) ? hh.reasons.filter(Boolean) : []);
   const issues = [];
+  const subState = (name) => (subsystems[name] || {}).state || '';
   let tone = 'ok';
   let label = 'Healthy';
   const issue = (t, text) => {
@@ -95,26 +152,52 @@ function wyrmVerdict(edge) {
     if (capture.state === 'inactive' || capture.state === 'failed' || capture.monitor === false || capture.fresh === false) {
       issue('bad', `Capture ${capture.state || 'unavailable'}${capture.monitor === false ? '; interface is not in monitor mode' : ''}`);
     }
-    if (detector.state === 'inactive' || detector.state === 'failed' || Number(detector.backlog_pcaps || 0) > 10) {
-      issue('bad', 'Detector is not keeping up with capture');
+    if (detector.state === 'inactive' || detector.state === 'failed') {
+      issue('bad', 'Detector is inactive');
+    } else if (Number(detector.backlog_pcaps || 0) > Number(thresholds.detector_backlog_warn)) {
+      issue('warn', 'Detector backlog');
+    } else if (subState('detector') === 'critical') {
+      issue('bad', 'Detector subsystem is critical');
+    } else if (subState('detector') === 'degraded') {
+      issue('warn', 'Detector is degraded');
     }
     if (sink.blocked === true) issue('bad', 'Outbox is blocked');
     if (Number(sink.dead || 0) > 0) issue('bad', `${sink.dead} dead deliveries`);
-    if (Number(disk.free_pct) < 5) issue('bad', `Disk free is ${wyrmNum(disk.free_pct, '%')}`);
+    const freePct = Number(disk.free_pct);
+    if (Number.isFinite(freePct) && freePct < Number(thresholds.disk_critical_pct)) {
+      issue('bad', `Disk free is ${wyrmNum(disk.free_pct, '%')}`);
+    } else if (Number.isFinite(freePct) && freePct < Number(thresholds.disk_warn_pct)) {
+      issue('warn', `Disk headroom is ${wyrmNum(disk.free_pct, '%')}`);
+    }
     if (data.status === 'critical' || hh.status === 'critical') issue('bad', 'Sensor reports critical');
     if (data.status === 'degraded' || hh.status === 'degraded') issue('warn', 'Sensor reports degraded');
-    if (vpnState === 'down') issue('bad', 'VPN is down');
-    else if (vpnState === 'configured') issue('warn', 'VPN is configured, not verified up');
+    if (vpnState === 'down' || vpnState === 'disabled') issue('bad', 'VPN is down');
+    else if (['configured', 'unverified', 'unknown'].includes(vpnState)) {
+      issue('warn', vpnState === 'configured' ? 'VPN is configured, not verified up' : 'VPN is not verified');
+    }
     if (fleet.enabled && (fleet.stale || fleet.cache_present === false || fleet.last_error)) {
       issue('warn', 'Fleet config is not verified');
     }
     if (network.mdns && network.mdns.advertising === false) {
       issue('warn', 'Stable LAN name is not advertised');
     }
-    if (sink.blocked !== true && Number(sink.oldest_pending_age_s || sink.outbox_oldest_age_s || 0) > 300) {
+    if (sink.blocked !== true && Number(sink.oldest_pending_age_s || sink.outbox_oldest_age_s || 0) > Number(thresholds.outbox_oldest_warn_s)) {
       issue('warn', 'Outbox is backing up');
     }
-    if (Number(capture.drop_pct || 0) > 1) issue('warn', `Capture drops are ${wyrmNum(capture.drop_pct, '%')}`);
+    const dropPct = Number(capture.drop_pct || 0);
+    if (capture.drop_state === 'critical' || dropPct >= Number(thresholds.drop_budget_pct)) {
+      issue('bad', `Capture drop budget exceeded (${wyrmNum(capture.drop_pct, '%')})`);
+    } else if (capture.drop_state === 'degraded' || dropPct >= Number(thresholds.drop_warn_pct)) {
+      issue('warn', `Capture drops are ${wyrmNum(capture.drop_pct, '%')}`);
+    }
+    for (const name of ['network', 'fleet', 'honeypot', 'mirror', 'vpn_suricata', 'clock']) {
+      const state = subState(name);
+      if (state === 'critical') issue(name === 'clock' ? 'warn' : 'bad', `${name.replace('_', ' ')} subsystem is critical`);
+      else if (state === 'degraded' || state === 'unknown') issue('warn', `${name.replace('_', ' ')} subsystem is ${state}`);
+    }
+    if (!Object.keys(subsystems).length && !reasonCodes.length) {
+      issue('warn', 'Subsystem states unavailable; trust only the reported status');
+    }
     if (age > interval * 2 && tone === 'ok') issue('warn', 'Heartbeat is delayed');
   }
   const bits = [];
@@ -130,7 +213,7 @@ function wyrmVerdict(edge) {
     tone, label, issues, reasons, age, staleAfter, interval,
     summary: bits.length ? bits.join(' · ') : 'Waiting for sensor detail',
     capture, detector, sink, disk, network, fleet, vpn, vpnState, honey,
-    event, data, hh,
+    thresholds, subsystems, reasonCodes, event, data, hh,
   };
 }
 function wyrmLane(id, label, tone, summary, spark, href) {
@@ -193,27 +276,43 @@ function edgeSection(state) {
   }
   const sensors = [...sensorMap.values()];
   const liveSensors = sensors.filter((s) => !s.stale).length;
-  const wirelessTone = groups.filter((g) => g.kind === 'WIDS' || g.kind === 'RF').length ? 'warn' : 'ok';
-  const networkTone = !network ? 'unknown' : networkTotal ? 'warn' : 'ok';
-  const remoteTone = verdict.vpnState === 'down' ? 'bad'
-    : verdict.vpnState === 'configured' ? 'warn'
+  const sub = (name) => (verdict.subsystems[name] || {}).state || '';
+  const wirelessTone = sub('capture') === 'critical' || sub('detector') === 'critical' ? 'bad'
+    : groups.filter((g) => g.kind === 'WIDS' || g.kind === 'RF').length
+      || sub('capture') === 'degraded' || sub('detector') === 'degraded' ? 'warn' : 'ok';
+  const networkTone = sub('network') === 'critical' ? 'bad'
+    : sub('network') === 'degraded' || sub('network') === 'unknown' ? 'warn'
+      : !network ? 'unknown' : networkTotal ? 'warn' : 'ok';
+  const remoteTone = verdict.vpnState === 'down' || verdict.vpnState === 'disabled' ? 'bad'
+    : verdict.vpnState === 'configured' || verdict.vpnState === 'unverified' ? 'warn'
       : verdict.vpnState === 'up' ? 'ok' : 'unknown';
-  const fleetTone = verdict.sink.blocked || Number(verdict.sink.dead || 0) ? 'bad'
-    : Number(verdict.sink.oldest_pending_age_s || verdict.sink.outbox_oldest_age_s || 0) > 300 ? 'warn'
-      : verdict.fleet.stale || verdict.fleet.cache_present === false ? 'warn' : 'ok';
-  const deceptionTone = verdict.honey && verdict.honey.state && verdict.honey.state !== 'listening' ? 'bad' : 'ok';
+  const fleetTone = sub('sink') === 'critical' || sub('disk') === 'critical' ? 'bad'
+    : sub('sink') === 'degraded' || sub('disk') === 'degraded' || sub('fleet') === 'degraded'
+      || verdict.fleet.stale || verdict.fleet.cache_present === false ? 'warn' : 'ok';
+  const deceptionTone = sub('honeypot') === 'critical' ? 'bad'
+    : sub('honeypot') === 'degraded' || sub('honeypot') === 'unknown'
+      || (verdict.honey && verdict.honey.state && verdict.honey.state !== 'listening') ? 'warn' : 'ok';
   const deviceTone = deviceTotal ? 'ok' : 'unknown';
-  const queueRow = (g) => `<tr>
+  const queueRow = (g) => {
+    const linked = (g.caseLinks || [])[0];
+    const canAct = Array.isArray(g.eids) && g.eids.length > 0;
+    const action = !canAct ? '<span class="table-hint">No alert ids</span>'
+      : `${g.openEids.length ? `<button type="button" class="btn" data-edge-ack="${C.esc(String(groups.indexOf(g)))}" title="Acknowledge the ${g.openEids.length} unacknowledged alert(s) in this group">Ack ${g.openEids.length}</button>` : '<span class="table-hint">acknowledged</span>'}
+         ${linked
+    ? `<button type="button" class="btn" data-case-open="${C.esc(linked.id)}" title="Open linked case">Case</button>`
+    : `<button type="button" class="btn" data-edge-case="${C.esc(String(groups.indexOf(g)))}" title="Create a first-class case from this group">Create case</button>`}`;
+    return `<tr>
     <td><span class="wyrm-sev ${C.esc(g.severity.toLowerCase())}">${C.esc(g.severity)}</span></td>
     <td><span class="wyrm-kind">${C.esc(g.kind)}</span></td>
     <td class="ti"><b>${C.esc(g.signature)}</b><div class="row-sub mono">${C.esc(g.entity)}</div></td>
     <td class="dim">${C.esc(g.category || '—')}</td>
     <td class="num">${C.esc(String(g.count))}</td>
     <td class="dim">${C.esc(wyrmAge(g.last))}</td>
-    <td><a class="btn" href="#/alerts">Open</a></td>
+    <td class="wyrm-actions">${action}<a class="btn" href="#/alerts">Open</a></td>
   </tr>`;
-  const queueRows = latest.map(queueRow).join('') || `<tr><td colspan="7" class="empty">No edge alert groups in this window. This is not a clean bill of health; check Diagnostics.</td></tr>`;
-  const allQueueRows = groups.map(queueRow).join('') || `<tr><td colspan="7" class="empty">No edge alert groups in this window.</td></tr>`;
+  };
+  const queueRows = latest.map(queueRow).join('') || `<tr><td colspan="8" class="empty">No edge alert groups in this window. This is not a clean bill of health; check Diagnostics.</td></tr>`;
+  const allQueueRows = groups.map(queueRow).join('') || `<tr><td colspan="8" class="empty">No edge alert groups in this window.</td></tr>`;
   const sigRows = signatures.length ? signatures.map((sig) => {
     const hit = hits.find((ev) => (((ev.data || {}).alert || {}).signature === sig.key));
     const alert = ((hit || {}).data || {}).alert || {};
@@ -245,6 +344,8 @@ function edgeSection(state) {
     <div><h4>Endpoint & remote access</h4><div class="kv">
       ${[['Endpoint', verdict.network.endpoint_name], ['Mode', verdict.network.endpoint_mode], ['mDNS backend', verdict.network.mdns && verdict.network.mdns.backend], ['mDNS advertising', verdict.network.mdns && verdict.network.mdns.advertising], ['Firewall matches LAN', verdict.network.firewall_matches_lan], ['VPN state', verdict.vpnState === 'configured' ? 'configured, not verified' : verdict.vpnState], ['VPN provider', verdict.vpn.provider], ['VPN peers', verdict.vpn.connected_peer_count ?? verdict.vpn.peer_count], ['Honeypot', verdict.honey && verdict.honey.state], ['Mirror', verdict.hh.mirror && verdict.hh.mirror.enabled]].map(([k, v]) => `<div><span>${k}</span><b>${v == null ? '—' : C.esc(String(v))}</b></div>`).join('')}
     </div></div>
+    <div><h4>Subsystems</h4><div class="kv">${Object.entries(verdict.subsystems).map(([name, entry]) => `<div><span>${C.esc(name.replace('_', ' '))}</span><b>${C.esc(entry && entry.state || 'unknown')}</b></div>`).join('') || '<div><span>State</span><b>unknown</b></div>'}</div></div>
+    <div><h4>Thresholds</h4><div class="kv">${Object.entries(verdict.thresholds).map(([name, value]) => `<div><span>${C.esc(name.replace(/_/g, ' '))}</span><b>${C.esc(String(value))}</b></div>`).join('')}</div></div>
     <div><h4>Sources by sensor</h4><table class="edgetable"><thead><tr><th>Sensor</th><th>Host</th><th>Sources</th><th>Last seen</th><th>State</th></tr></thead><tbody>${healthRows}</tbody></table></div>
   </div>` : '<div class="empty">No health heartbeat yet. Diagnostics are unavailable.</div>';
   const tabs = [
@@ -262,7 +363,7 @@ function edgeSection(state) {
     </section>
     <section class="wyrm-queue panel">
       <div class="panel-head"><div><div class="eyebrow">Attention queue</div><h3>${groups.length} edge groups</h3></div><div class="panel-action"><a href="#/alerts">Open all alerts</a></div></div>
-      <table class="edgetable"><thead><tr><th>Severity</th><th>Domain</th><th>Group</th><th>Category</th><th>Count</th><th>Last seen</th><th></th></tr></thead><tbody>${queueRows}</tbody></table>
+      <table class="edgetable"><thead><tr><th>Severity</th><th>Domain</th><th>Group</th><th>Category</th><th>Count</th><th>Last seen</th><th>Actions</th></tr></thead><tbody>${queueRows}</tbody></table>
     </section>
     <section class="wyrm-lanes">
       ${wyrmLane('wireless', 'Wireless & RF', wirelessTone, `${signatures.length} signatures · ${bssids.length} BSSIDs · ${rf.length} RF observations`, overTime, '#/alerts')}
@@ -272,7 +373,7 @@ function edgeSection(state) {
       ${wyrmLane('fleet', 'Fleet & Ingest', fleetTone, `${verdict.fleet.enabled ? 'config enabled' : 'config disabled'} · ${verdict.sink.pending ?? verdict.sink.outbox_pending ?? 0} pending · ${verdict.sink.dropped_total ?? 0} dropped`, overTime, '#/settings/sensors')}
       ${wyrmLane('devices', 'Devices', deviceTone, `${deviceTotal} tracked · ${devices.length} in recent sample`, [deviceTotal || 0], '#/events')}
     </section>`;
-  const alertsBody = `<div class="panel"><div class="panel-head"><div><div class="eyebrow">Edge alerts</div><h3>${groups.length} grouped alerts</h3></div><div class="panel-action"><a href="#/alerts">Open global alerts</a></div></div><table class="edgetable"><thead><tr><th>Severity</th><th>Domain</th><th>Group</th><th>Category</th><th>Count</th><th>Last seen</th><th></th></tr></thead><tbody>${allQueueRows}</tbody></table><div class="mnote">This is an edge-filtered view of the existing alert search. Acknowledge and case actions remain on the global Alerts page until the server-side ack/case join is added.</div></div>`;
+  const alertsBody = `<div class="panel"><div class="panel-head"><div><div class="eyebrow">Edge alerts</div><h3>${groups.length} grouped alerts</h3></div><div class="panel-action"><a href="#/alerts">Open global alerts</a></div></div><table class="edgetable"><thead><tr><th>Severity</th><th>Domain</th><th>Group</th><th>Category</th><th>Count</th><th>Last seen</th><th>Actions</th></tr></thead><tbody>${allQueueRows}</tbody></table><div class="mnote">This is an edge-filtered view of the existing alert search. Ack applies to the group's unacknowledged member alerts. Create case links the group's alert ids to a first-class case; an existing case link opens it.</div></div>`;
   const wirelessBody = `<div class="grid">${C.panel('Wireless signatures', `<table class="edgetable"><thead><tr><th>Severity</th><th>Signature</th><th>Category</th><th>Count</th></tr></thead><tbody>${sigRows}</tbody></table>`, '', '<a href="#/alerts">Open alerts</a>')}${C.panel('BSSID targets', C.bars(bssids), '', '<span class="table-hint">top 10</span>')}</div><div class="grid">${C.panel('RF observations', C.bars(rf), '', '<span class="table-hint">jamming and visibility</span>')}${C.panel('Recent wireless groups', `<table class="edgetable"><thead><tr><th>Severity</th><th>Group</th><th>Count</th></tr></thead><tbody>${groups.filter((g) => g.kind === 'WIDS' || g.kind === 'RF').slice(0, 8).map((g) => `<tr><td><span class="wyrm-sev ${C.esc(g.severity.toLowerCase())}">${C.esc(g.severity)}</span></td><td>${C.esc(g.signature)}<div class="row-sub mono">${C.esc(g.entity)}</div></td><td class="num">${g.count}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No wireless groups.</td></tr>'}</tbody></table>`)}</div>`;
   const networkBody = network ? `<div class="grid">${C.panel('Network event mix', C.bars(networkTypes), '', '<a href="#/hunting">Hunt network events</a>')}${C.panel('Application protocols', C.bars(networkProto))}</div><div class="grid">${C.panel('NIDS / NSM volume', C.histStacked((networkAgg.over_time && networkAgg.over_time.buckets) || []))}${C.panel('Recent NIDS groups', groups.filter((g) => g.kind === 'NIDS').length ? `<table class="edgetable"><thead><tr><th>Severity</th><th>Group</th><th>Category</th><th>Count</th></tr></thead><tbody>${groups.filter((g) => g.kind === 'NIDS').map((g) => `<tr><td><span class="wyrm-sev ${C.esc(g.severity.toLowerCase())}">${C.esc(g.severity)}</span></td><td>${C.esc(g.signature)}<div class="row-sub mono">${C.esc(g.entity)}</div></td><td class="dim">${C.esc(g.category || '—')}</td><td class="num">${g.count}</td></tr>`).join('')}</tbody></table>` : C.empty('No NIDS alert groups in this window.'))}</div>` : `<div class="panel"><div class="empty">Non-alert NIDS/NSM telemetry is still loading or unavailable. Open Threat hunting to query flows directly.</div><div class="panel-action"><a href="#/hunting">Open hunt</a></div></div>`;
   const deceptionBody = `<div class="grid">${C.panel('Honeypot listener', `<div class="kv"><div><span>State</span><b>${C.esc(verdict.honey && verdict.honey.state || 'unknown')}</b></div><div><span>Listeners</span><b>${C.esc(String((verdict.honey && verdict.honey.listeners) ?? '—'))}</b></div><div><span>Connections</span><b>${C.esc(String((verdict.honey && verdict.honey.connections) ?? '—'))}</b></div><div><span>Last error</span><b>${C.esc(verdict.honey && verdict.honey.last_error || '—')}</b></div></div>`)}${C.panel('Honeypot outcomes', C.bars(honey))}</div><div class="panel"><div class="panel-head"><h3>VPN and honeypot peers</h3><div class="panel-action"><a href="#/events">Open events</a></div></div><table class="edgetable"><thead><tr><th>Domain</th><th>Peer</th><th>Event</th><th>When</th></tr></thead><tbody>${peerRows}</tbody></table></div>`;

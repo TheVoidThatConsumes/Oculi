@@ -6,7 +6,8 @@ import { errorText } from '../ocelli/web/static/api.js';
 import { renderDependencies } from '../ocelli/web/static/views/dependencies.js';
 import { renderSupply } from '../ocelli/web/static/views/supply.js';
 import { renderReports } from '../ocelli/web/static/views/reports.js';
-import { renderSiem, renderWyrmwood } from '../ocelli/web/static/views/siem.js';
+import { renderSiem, renderWyrmwood, wyrmGroupAlerts } from '../ocelli/web/static/views/siem.js';
+import { renderCases } from '../ocelli/web/static/views/cases.js';
 
 const XSS = '<img src=x onerror="globalThis.__xss=1">';
 const POLLUTED = ['__proto__', 'constructor', 'prototype'];
@@ -111,6 +112,73 @@ assert.ok(wyrmHtml.includes('Network &amp; NSM'));
 assert.ok(wyrmHtml.includes('wyrm-tab'));
 assert.ok(wyrmHtml.includes('No Wyrmwood heartbeat received'));
 assert.ok(!wyrmHtml.includes('wyrm-verdict ok'), 'missing heartbeat rendered healthy');
+
+// Edge alert groups carry the server-side alert/case join into actions.
+const edgeHit = {
+  event_type: 'alert', source: 'wyrm-ids', host: 'sensor-a',
+  timestamp: '2026-12-03T12:00:00Z', _eid: 42, ack_status: 'open',
+  case_links: [{ id: '11111111-1111-4111-8111-111111111111',
+    title: 'Edge case', status: 'open', severity: 'HIGH', role: 'primary' }],
+  data: { alert: { signature: 'Edge scan', severity: 2, category: 'scan' },
+    src_ip: '192.0.2.10' },
+};
+const edgeGroups = wyrmGroupAlerts([edgeHit]);
+assert.equal(edgeGroups.length, 1);
+assert.deepEqual(edgeGroups[0].eids, [42]);
+assert.deepEqual(edgeGroups[0].openEids, [42]);
+assert.equal(edgeGroups[0].caseLinks[0].id,
+  '11111111-1111-4111-8111-111111111111');
+
+const edgeActionHtml = renderWyrmwood({
+  range: 'today',
+  wyrm: {
+    alerts: { total: 1, hits: [edgeHit], aggregations: {} },
+    status: { sources: [] }, health: null, devices: null,
+  },
+});
+assert.ok(edgeActionHtml.includes('data-edge-ack'), 'edge group lacks Ack');
+assert.ok(edgeActionHtml.includes('data-case-open'), 'linked case is not openable');
+assert.ok(!edgeActionHtml.includes('data-edge-case'),
+  'a linked group still offers duplicate case creation');
+
+const unlinkedGroups = wyrmGroupAlerts([{ ...edgeHit, case_links: [] }]);
+assert.equal(unlinkedGroups[0].caseLinks.length, 0);
+assert.ok(renderWyrmwood({
+  range: 'today',
+  wyrm: {
+    alerts: {
+      total: 1,
+      hits: [{ ...edgeHit, case_links: [] }],
+      aggregations: {},
+    },
+    status: { sources: [] }, health: null, devices: null,
+  },
+}).includes('data-edge-case'));
+
+// First-class case list and create flow render from the v1 shape.
+const casesHtml = renderCases({
+  caseWindow: 86400, caseQ: '', caseStatus: '', casePage: 0,
+  caseObjectQ: '', caseObjectStatus: '', caseObjectPage: 0,
+  caseObjects: [{
+    id: '22222222-2222-4222-8222-222222222222',
+    title: 'Credential theft', summary: XSS, status: 'acknowledged',
+    severity: 'HIGH', assignee: 'alice', category: 'credential-access',
+    alert_count: 2, observable_count: 1,
+    sla_due_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
+    alerts: [], observables: [], activity: [],
+  }],
+  cases: [{
+    id: 'legacy-group', title: 'Edge scan', host: 'sensor-a', count: 3,
+    status: 'open', severity: 'HIGH', last: '2026-12-03T12:00:00Z',
+  }],
+});
+assert.ok(casesHtml.includes('data-case-new'), 'New case action is missing');
+assert.ok(casesHtml.includes('data-v1cid'), 'first-class row is not clickable');
+assert.ok(casesHtml.includes('Credential theft'));
+assert.ok(casesHtml.includes('data-cidx'), 'grouped triage queue is missing');
+assert.ok(!casesHtml.includes('<img'), 'case summary rendered as raw HTML');
+assert.ok(casesHtml.includes('&lt;img'), 'case summary was not escaped');
 
 // Keep the known local prototype-map sinks visible to reviewers. They are
 // local key-confusion cases, not global prototype pollution.
