@@ -60,6 +60,14 @@ PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
 PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
     pg_dumpall -U postgres --globals-only > "$STAGING/globals.sql"
 
+# The edge backend is SQLite. Back it up from the live file with SQLite's
+# online backup API so a concurrent writer cannot produce a torn copy.
+SQLITE_DB="$HOME_DIR/.local/state/ocelli/events-recovery.db"
+if [ -f "$SQLITE_DB" ] && command -v sqlite3 >/dev/null 2>&1; then
+    sqlite3 "$SQLITE_DB" ".backup '$STAGING/events-recovery.db'"
+    echo "sqlite backup: ok"
+fi
+
 # Consistent OpenBao raft snapshot; config and recovery material are also in
 # the file set below.
 BAO_ROOT_FILE="$STATE/openbao-root-token"
