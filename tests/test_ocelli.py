@@ -245,6 +245,21 @@ def test_search_joins_case_links_and_bulk_alert_ack():
             assert (acked["ack_status"], acked["ack_assignee"]) == ("ack", "ana")
 
 
+def test_search_degrades_when_case_tables_are_missing():
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            s.insert(_ev("alert", "2026-12-01T01:00:00Z", {
+                "alert": {"signature": "legacy alert", "severity": 2},
+            }, source="wyrm-ids"))
+            with s._lock:
+                s._conn.execute("DROP TABLE case_alerts")
+                s._conn.commit()
+            # Alert search is core; a missing case projection must yield no
+            # links rather than take the whole search offline.
+            hit = s.search(event_type="alert")["hits"][0]
+            assert hit["case_links"] == []
+
+
 def test_per_alert_ack_and_sbom_normalization():
     from ocelli import sbom
 

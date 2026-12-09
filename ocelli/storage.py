@@ -1069,14 +1069,20 @@ class Storage:
                     link_sql += " AND ca.tenant=?"
                     link_params.append(tenant)
                 links: dict[str, list[dict]] = {}
-                for row in self._conn.execute(link_sql, link_params).fetchall():
-                    links.setdefault(str(row["alert_id"]), []).append({
-                        "id": row["case_id"],
-                        "title": row["title"],
-                        "status": row["status"],
-                        "severity": row["severity"],
-                        "role": row["role"],
-                    })
+                try:
+                    for row in self._conn.execute(
+                            link_sql, link_params).fetchall():
+                        links.setdefault(str(row["alert_id"]), []).append({
+                            "id": row["case_id"],
+                            "title": row["title"],
+                            "status": row["status"],
+                            "severity": row["severity"],
+                            "role": row["role"],
+                        })
+                except sqlite3.Error:
+                    # Older/partial databases can lack the case tables. Alert
+                    # search is core and must degrade to "no links", not fail.
+                    links = {}
                 for h in hits:
                     if h.get("event_type") != "alert":
                         continue

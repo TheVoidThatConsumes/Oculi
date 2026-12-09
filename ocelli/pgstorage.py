@@ -1225,22 +1225,31 @@ class PostgresStorage(Storage):
                     "SELECT eid, status, assignee, note FROM alert_state "
                     "WHERE eid = ANY(%s)", (eids,))
                 states = {int(r["eid"]): r for r in cur.fetchall()}
-                cur.execute(
-                    "SELECT ca.alert_id, ca.role, c.id AS case_id, "
-                    "c.title, c.status, c.severity FROM case_alerts ca "
-                    "JOIN cases c ON c.id=ca.case_id "
-                    "AND c.tenant_id=ca.tenant_id "
-                    "WHERE ca.alert_id = ANY(%s)",
-                    ([str(eid) for eid in eids],))
                 links: dict[str, list[dict]] = {}
-                for row in cur.fetchall():
-                    links.setdefault(str(row["alert_id"]), []).append({
-                        "id": row["case_id"],
-                        "title": row["title"],
-                        "status": row["status"],
-                        "severity": row["severity"],
-                        "role": row["role"],
-                    })
+                cur.execute("SAVEPOINT case_links")
+                try:
+                    cur.execute(
+                        "SELECT ca.alert_id, ca.role, c.id AS case_id, "
+                        "c.title, c.status, c.severity FROM case_alerts ca "
+                        "JOIN cases c ON c.id=ca.case_id "
+                        "AND c.tenant_id=ca.tenant_id "
+                        "WHERE ca.alert_id = ANY(%s)",
+                        ([str(eid) for eid in eids],))
+                    for row in cur.fetchall():
+                        links.setdefault(str(row["alert_id"]), []).append({
+                            "id": row["case_id"],
+                            "title": row["title"],
+                            "status": row["status"],
+                            "severity": row["severity"],
+                            "role": row["role"],
+                        })
+                except Exception:
+                    # A legacy schema without case tables must not break
+                    # alert search. Roll back only this projection.
+                    cur.execute("ROLLBACK TO SAVEPOINT case_links")
+                    links = {}
+                finally:
+                    cur.execute("RELEASE SAVEPOINT case_links")
                 for h in hits:
                     if h.get("event_type") != "alert":
                         continue

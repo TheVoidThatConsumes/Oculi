@@ -1154,6 +1154,19 @@ def _cmd_rules(args) -> int:
         for rule in [*sigma_rules, *pack_rules]:
             unique[rule.get("id") or rule.get("title") or id(rule)] = rule
         sigma_rules = list(unique.values())
+    else:
+        try:
+            registry = storage.content_registry()
+            active = (registry or {}).get("active") or {}
+            source = str(active.get("source") or "")
+            if source:
+                print(
+                    "rules: active content pack "
+                    f"{active.get('name')} {active.get('version')} "
+                    f"loaded no rules from {source}",
+                    file=sys.stderr)
+        except Exception:  # noqa: BLE001
+            pass
     limit = max(0, int(getattr(args, "limit", 20000) or 0))
     batch_size = max(1, min(int(getattr(args, "batch_size", 2000) or 2000),
                            10_000))

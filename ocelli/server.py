@@ -3325,6 +3325,19 @@ def run(config_path: str) -> None:
         pack_rules = content_pack.load_active_pack_rules(storage)
         if pack_rules:
             sigma_rules += pack_rules
+        else:
+            try:
+                registry = storage.content_registry()
+                active = (registry or {}).get("active") or {}
+                source = str(active.get("source") or "")
+                if source:
+                    print(
+                        "ocelli: active content pack "
+                        f"{active.get('name')} {active.get('version')} "
+                        f"loaded no rules from {source}",
+                        file=sys.stderr)
+            except Exception:  # noqa: BLE001
+                pass
     except Exception as exc:  # noqa: BLE001
         print(f"ocelli: active content pack rules were not loaded: {exc}",
               file=sys.stderr)

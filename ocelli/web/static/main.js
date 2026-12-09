@@ -1981,13 +1981,13 @@ function onClick(e) {
   const edgeAck = e.target.closest('[data-edge-ack]');
   if (edgeAck) {
     const groups = wyrmGroupAlerts(((s().wyrm || {}).alerts || {}).hits || []);
-    ackEdgeGroup(groups[Number(edgeAck.dataset.edgeAck)]);
+    ackEdgeGroup(groups.find((group) => group.key === edgeAck.dataset.edgeAck));
     return;
   }
   const edgeCase = e.target.closest('[data-edge-case]');
   if (edgeCase) {
     const groups = wyrmGroupAlerts(((s().wyrm || {}).alerts || {}).hits || []);
-    createCaseFromEdgeGroup(groups[Number(edgeCase.dataset.edgeCase)]);
+    createCaseFromEdgeGroup(groups.find((group) => group.key === edgeCase.dataset.edgeCase));
     return;
   }
   const caseOpen = e.target.closest('[data-case-open]');

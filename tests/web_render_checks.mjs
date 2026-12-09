@@ -124,6 +124,7 @@ const edgeHit = {
 };
 const edgeGroups = wyrmGroupAlerts([edgeHit]);
 assert.equal(edgeGroups.length, 1);
+assert.equal(edgeGroups[0].key, 'WIDS|Edge scan|192.0.2.10');
 assert.deepEqual(edgeGroups[0].eids, [42]);
 assert.deepEqual(edgeGroups[0].openEids, [42]);
 assert.equal(edgeGroups[0].caseLinks[0].id,

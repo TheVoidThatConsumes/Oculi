@@ -46,26 +46,51 @@ export RESTIC_PASSWORD_FILE="$PASSWORD_FILE"
 rm -rf "$STAGING"
 mkdir -p "$STAGING"
 
-# Consistent logical dumps. The physical WAL/base backup remains a separate
-# PITR layer; these dumps are the portable recovery set.
+# The live backend is SQLite. Back it up first, with SQLite's online backup
+# API, so a concurrent writer cannot produce a torn copy. This must not depend
+# on PostgreSQL, Keycloak, or OpenBao being reachable.
+SQLITE_DB="$HOME_DIR/.local/state/ocelli/events-recovery.db"
+if [ -f "$SQLITE_DB" ]; then
+    if command -v sqlite3 >/dev/null 2>&1; then
+        sqlite3 "$SQLITE_DB" ".backup '$STAGING/events-recovery.db'"
+        echo "sqlite backup: ok"
+    else
+        echo "WARNING: sqlite3 missing; live SQLite database was not backed up" >&2
+    fi
+else
+    echo "WARNING: live SQLite database not found: $SQLITE_DB" >&2
+fi
+
+# Secondary portable dumps. These are best-effort: a stopped PostgreSQL or
+# Keycloak container must not prevent the live SQLite backup from reaching
+# restic. Remove any partial dump before continuing.
 PGPW_FILE="$STATE/pg-password"
 if [ -n "$CREDENTIALS" ] && [ -s "$CREDENTIALS/ocelli-pg-password" ]; then
     PGPW_FILE="$CREDENTIALS/ocelli-pg-password"
 fi
-PGPW="$(cat "$PGPW_FILE")"
-PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
-    pg_dump -U postgres -Fc -Z 9 -d ocelli > "$STAGING/ocelli.dump"
-PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
-    pg_dump -U postgres -Fc -Z 9 -d keycloak > "$STAGING/keycloak.dump"
-PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
-    pg_dumpall -U postgres --globals-only > "$STAGING/globals.sql"
-
-# The edge backend is SQLite. Back it up from the live file with SQLite's
-# online backup API so a concurrent writer cannot produce a torn copy.
-SQLITE_DB="$HOME_DIR/.local/state/ocelli/events-recovery.db"
-if [ -f "$SQLITE_DB" ] && command -v sqlite3 >/dev/null 2>&1; then
-    sqlite3 "$SQLITE_DB" ".backup '$STAGING/events-recovery.db'"
-    echo "sqlite backup: ok"
+if [ -s "$PGPW_FILE" ] && command -v docker >/dev/null 2>&1; then
+    PGPW="$(cat "$PGPW_FILE")"
+    if PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
+            pg_dump -U postgres -Fc -Z 9 -d ocelli > "$STAGING/ocelli.dump"; then
+        echo "postgres backup: ok"
+    else
+        rm -f "$STAGING/ocelli.dump"
+        echo "WARNING: postgres dump failed; continuing with SQLite backup" >&2
+    fi
+    if PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
+            pg_dump -U postgres -Fc -Z 9 -d keycloak > "$STAGING/keycloak.dump"; then
+        echo "keycloak backup: ok"
+    else
+        rm -f "$STAGING/keycloak.dump"
+        echo "WARNING: keycloak dump failed; continuing" >&2
+    fi
+    if ! PGPASSWORD="$PGPW" docker exec -i -e PGPASSWORD ocelli-free-postgres \
+            pg_dumpall -U postgres --globals-only > "$STAGING/globals.sql"; then
+        rm -f "$STAGING/globals.sql"
+        echo "WARNING: postgres globals dump failed; continuing" >&2
+    fi
+else
+    echo "WARNING: no PostgreSQL password or docker; skipping secondary dumps" >&2
 fi
 
 # Consistent OpenBao raft snapshot; config and recovery material are also in
