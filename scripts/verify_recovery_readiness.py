@@ -35,7 +35,8 @@ def _safe_mode(path: Path, mode: int = 0o600) -> bool:
 
 
 def verify(units_dir: Path, sqlite_path: Path,
-           spool_dir: Path | None = None) -> dict:
+           spool_dir: Path | None = None,
+           backup_script: Path | None = None) -> dict:
     checks: list[dict] = []
     for unit in UNITS:
         path = units_dir / unit
@@ -88,6 +89,16 @@ def verify(units_dir: Path, sqlite_path: Path,
         except sqlite3.Error as exc:
             checks.append(_check("SQLite integrity", False, str(exc)))
 
+    if backup_script is not None:
+        checks.append(_check("installed backup script present",
+                             backup_script.is_file(), str(backup_script)))
+        if backup_script.is_file():
+            text = backup_script.read_text(encoding="utf-8")
+            checks.append(_check(
+                "installed backup script includes SQLite",
+                "events-recovery.db" in text and "sqlite" in text.lower(),
+                "re-install enterprise/free/backup/ocelli-backup.sh"))
+
     if spool_dir is not None and spool_dir.exists():
         files = [p for p in spool_dir.rglob("*") if p.is_file()]
         size = sum(p.stat().st_size for p in files)
@@ -105,12 +116,14 @@ def main(argv: list[str] | None = None) -> int:
         "--sqlite",
         default="~/.local/state/ocelli/events-recovery.db")
     parser.add_argument("--spool-dir", default="~/.config/ocelli/spool")
+    parser.add_argument("--backup-script", default="~/.local/bin/ocelli-backup")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     result = verify(
         Path(os.path.expanduser(args.units_dir)),
         Path(os.path.expanduser(args.sqlite)),
         Path(os.path.expanduser(args.spool_dir)),
+        Path(os.path.expanduser(args.backup_script)),
     )
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
