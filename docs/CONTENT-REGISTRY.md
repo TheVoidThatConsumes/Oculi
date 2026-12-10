@@ -1,8 +1,8 @@
 # Content registry
 
-Status: persisted registry, fixture execution, and runtime pack evaluation
-implemented.
-Date: 2026-12-08.
+Status: persisted registry, fixture execution, runtime pack evaluation,
+optional signed-pack verification, and a read-only registry UI implemented.
+Date: 2026-12-10.
 
 Ocelli consumes Wyrmwood's Sigma content pack as data. The pack is never
 executed by the verifier. Verification is read-only and fails closed on a
@@ -16,6 +16,7 @@ ocelli content verify --pack /path/to/pack
 ocelli content install --pack /path/to/pack --config server.json
 ocelli content status --config server.json
 ocelli content verify --pack /path/to/pack --json
+ocelli content verify --pack /path/to/pack --public-key pack.pub.pem
 ocelli content status --config server.json --json
 ocelli content rollback --name wyrmwood-sigma --version 1.0.0 \
   --config server.json
@@ -42,8 +43,24 @@ The commands are hidden from the four-command public help surface. Exit code
   and correlation IDs.
 - Deprecation entries have a unique ID, date, reason, and optional replacement.
 - A rule with `status: deprecated` must have a deprecation ledger entry.
+- If `--public-key` is supplied, `pack.json.sig` must be a valid Ed25519
+  signature over the canonical manifest.
 - Pack content is never executed as code; rule fixtures are evaluated through
   the normal Sigma matcher, and the pack is otherwise treated as data.
+
+## Signed packs
+
+A pack may ship `pack.json.sig`:
+
+```json
+{"algorithm": "ed25519", "signature": "<base64 signature>"}
+```
+
+The signature covers the canonical JSON of the full manifest. Verification is
+opt-in: `content verify` and `content install` accept `--public-key PEM`.
+Without a key, a present signature is reported as unverified rather than
+silently trusted. Unsigned packs remain installable for local development; a
+deployment that requires signatures should always pass the trusted key.
 
 ## Persisted state
 
@@ -92,6 +109,8 @@ changed rule IDs and correlation IDs. The diff is written to the audit record.
 - `GET /api/v1/content/packs` returns the active pack, its rules and
   correlations, installed versions, and install history. It requires the
   `read` action.
+- Settings > Data renders that registry read-only. Install, upgrade, and
+  rollback remain explicit CLI actions.
 - `ocelli content install` verifies the pack, persists it, and writes an audit
   record.
 - `ocelli content status` reports the active pack and history.
@@ -116,11 +135,11 @@ now persists the registry state.
 
 ## Still pending
 
-- Execute correlation fixtures (rule fixtures run now).
-- Enforce the pack compatibility ranges beyond event-schema and version
-  ordering checks.
-- Add a signed-pack path.
-- Add the Ocelli-owned central registry UI.
+- Execute correlation fixtures (rule fixtures run now). The pack's Sigma
+  correlation schema still needs a runtime adapter; fixtures are not faked.
+- Enforce a full support matrix beyond the optional Ocelli semver range.
+- Add pack signing-key distribution/rotation policy; verification is
+  implemented, key delivery is operational.
 - Add per-tenant policy over which installed content is enabled.
 
 No release claim is made here. The 0.3.0 gate remains open.

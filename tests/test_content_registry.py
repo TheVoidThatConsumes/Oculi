@@ -1,6 +1,7 @@
 """Tests for the read-only content pack verifier."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import uuid
@@ -181,6 +182,40 @@ def test_compatibility_ranges_are_enforced(tmp_path: Path):
     result = verify_pack(root)
     assert result["ok"] is False
     assert any("unsupported version constraint" in error
+               for error in result["errors"])
+
+
+def test_signed_pack_verification(tmp_path: Path):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+    )
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    key = Ed25519PrivateKey.generate()
+    public_path = tmp_path / "pack.pub.pem"
+    public_path.write_bytes(key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo))
+    signature = key.sign(json.dumps(
+        manifest, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False).encode())
+    (root / "pack.json.sig").write_text(json.dumps({
+        "algorithm": "ed25519",
+        "signature": base64.b64encode(signature).decode(),
+    }))
+
+    result = verify_pack(root, public_key=public_path)
+    assert result["ok"] is True, result["errors"]
+    assert result["signature"] == "verified"
+
+    manifest["rules"][0]["title"] = "tampered"
+    (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    result = verify_pack(root, public_key=public_path)
+    assert result["ok"] is False
+    assert result["signature"] == "invalid"
+    assert any("signature verification failed" in error
                for error in result["errors"])
 
 

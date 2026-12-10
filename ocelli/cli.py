@@ -986,7 +986,8 @@ def _cmd_content(args) -> int:
 
     action = getattr(args, "content_action", "verify")
     if action == "verify":
-        result = verify_pack(args.pack)
+        result = verify_pack(
+            args.pack, public_key=getattr(args, "public_key", None))
         if args.json:
             print(json.dumps(result, indent=2, sort_keys=True))
         else:
@@ -1004,6 +1005,7 @@ def _cmd_content(args) -> int:
                 f"{fixtures.get('executed', 0)} fixtures executed"
                 + (f", {fixtures.get('skipped', 0)} skipped"
                    if fixtures.get("skipped") else ""))
+            print(f"  signature: {result.get('signature', 'unsigned')}")
             print("PACK OK" if result["ok"] else "PACK INVALID")
         return 0 if result["ok"] else 1
 
@@ -1015,7 +1017,8 @@ def _cmd_content(args) -> int:
     storage = open_storage(cfg)
     try:
         if action == "install":
-            result = verify_pack(args.pack)
+            result = verify_pack(
+                args.pack, public_key=getattr(args, "public_key", None))
             if not result["ok"]:
                 if args.json:
                     print(json.dumps(result, indent=2, sort_keys=True))
@@ -1857,12 +1860,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_cverify = csub.add_parser("verify", help=argparse.SUPPRESS)
     p_cverify.add_argument("--pack", required=True,
                            help="directory containing pack.json")
+    p_cverify.add_argument("--public-key", default=None,
+                           help="Ed25519 PEM public key for pack.json.sig")
     p_cverify.add_argument("--json", action="store_true")
     p_cverify.set_defaults(func=_cmd_content)
 
     p_cinstall = csub.add_parser("install", help=argparse.SUPPRESS)
     p_cinstall.add_argument("--pack", required=True,
                             help="directory containing pack.json")
+    p_cinstall.add_argument("--public-key", default=None,
+                            help="Ed25519 PEM public key for pack.json.sig")
     p_cinstall.add_argument("--config", default=_config_path())
     p_cinstall.add_argument("--actor", default=None)
     p_cinstall.add_argument("--json", action="store_true")

@@ -7,6 +7,7 @@ rules or execute anything from the pack.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -277,7 +278,48 @@ def load_active_pack_rules(storage) -> list[dict]:
             if not (rule.get("_content") or {}).get("deprecated")]
 
 
-def verify_pack(pack_dir: str | Path) -> dict:
+SIGNATURE_FILE = "pack.json.sig"
+
+
+def _manifest_bytes(manifest: dict) -> bytes:
+    return json.dumps(
+        manifest, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False).encode("utf-8")
+
+
+def _verify_signature(root: Path, manifest: dict,
+                      public_key: str | Path,
+                      errors: list[str]) -> bool:
+    signature_path = root / SIGNATURE_FILE
+    try:
+        payload = json.loads(signature_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        errors.append(f"signed pack requires {SIGNATURE_FILE}")
+        return False
+    except (OSError, ValueError) as exc:
+        errors.append(f"cannot read {SIGNATURE_FILE}: {exc}")
+        return False
+    if not isinstance(payload, dict):
+        errors.append(f"{SIGNATURE_FILE} must contain an object")
+        return False
+    if str(payload.get("algorithm") or "").lower() != "ed25519":
+        errors.append(f"{SIGNATURE_FILE}.algorithm must be ed25519")
+        return False
+    try:
+        signature = base64.b64decode(
+            str(payload.get("signature") or ""), validate=True)
+        from cryptography.hazmat.primitives import serialization
+        key = serialization.load_pem_public_key(
+            Path(public_key).read_bytes())
+        key.verify(signature, _manifest_bytes(manifest))
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"pack signature verification failed: {exc}")
+        return False
+    return True
+
+
+def verify_pack(pack_dir: str | Path,
+                public_key: str | Path | None = None) -> dict:
     """Return a verification result. Never raises for malformed packs."""
     root = Path(pack_dir)
     errors: list[str] = []
@@ -524,6 +566,20 @@ def verify_pack(pack_dir: str | Path) -> dict:
     if declared_pack_sha is not None and declared_pack_sha != expected_pack_sha:
         errors.append("pack_sha256 does not match the manifest content")
 
+    if public_key is not None:
+        if not Path(public_key).is_file():
+            errors.append(f"public key is missing: {public_key}")
+        elif _verify_signature(root, manifest, public_key, errors):
+            result["signature"] = "verified"
+        else:
+            result["signature"] = "invalid"
+    elif (root / SIGNATURE_FILE).is_file():
+        result["signature"] = "unverified"
+        warnings.append(
+            f"{SIGNATURE_FILE} is present but no --public-key was supplied")
+    else:
+        result["signature"] = "unsigned"
+
     result["counts"] = {
         "files": len(files),
         "rules": len(rule_ids),
@@ -534,9 +590,10 @@ def verify_pack(pack_dir: str | Path) -> dict:
     return result
 
 
-def load_pack(path: str | Path) -> dict:
+def load_pack(path: str | Path,
+              public_key: str | Path | None = None) -> dict:
     """Verify and return the manifest, or raise ContentPackError."""
-    result = verify_pack(path)
+    result = verify_pack(path, public_key=public_key)
     if not result["ok"]:
         raise ContentPackError("; ".join(result["errors"][:5]))
     return json.loads((Path(path) / "pack.json").read_text(encoding="utf-8"))
