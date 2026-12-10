@@ -125,6 +125,15 @@ predicate; a time-only index would still scan every tenant's events. After a
 bulk load, run `VACUUM (ANALYZE, PARALLEL 0) events_YYYY_MM` so index-only
 scans can use the visibility map.
 
+## Restore drill evidence
+
+Validated on 2026-12-10 against snapshot `eaf14af0`: the restore helper
+restored the logical dump into a disposable side database and verified
+**4,235,495 events**, **1 tenant**, **20 RLS policies**, `relrowsecurity=true`
+for `events`, and `ocelli_app` SELECT privilege. The side database was dropped
+after the check. This proves the PostgreSQL restore and RLS path; it does not
+decrypt payloads sealed by the lost 2026-12-09 TPM/OpenBao key.
+
 ## Restore client version
 
 `pg_restore` must match the PostgreSQL server major version. A newer client
