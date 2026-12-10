@@ -6,6 +6,7 @@ import * as api from '../api.js';
 import * as store from '../store.js';
 import { normalizeCapabilities, capState, fmtDate, fmtDuration, timeAgo, firstDefined, exactConfirm, normalizeMfaEnrollment, buildOtpauthUri, nodeState } from '../lib/format.js';
 import { renderHealthPanels } from './status.js';
+import { renderContentRegistry } from './content.js';
 
 const PAGE_META = {
   identity: {
@@ -43,6 +44,7 @@ let capsPromise = null;
 let identityPromise = null;
 let statusPromise = null;
 let vpnPromise = null;
+let contentPromise = null;
 
 function capsOf(state) {
   return normalizeCapabilities((state.capabilities && state.capabilities.data) || {});
@@ -344,6 +346,7 @@ function dataPage(state) {
         ${C.capabilityRow('Restore', capsOf(state).backup.restore)}
         <div class="mnote">An off-site copy is a separate control from local retention. Local-only backups do not satisfy an off-site requirement.</div>`)}
     </div>
+    ${renderContentRegistry(state)}
     <div class="panel">
       <h3>Edit retention · unavailable</h3>
       <fieldset class="fieldset" disabled aria-describedby="retention-unavailable">
@@ -644,6 +647,45 @@ export async function loadStatusData(force = false) {
   return statusPromise;
 }
 
+function loadContent(force = false) {
+  const current = store.state.content || {};
+  if (contentPromise) return contentPromise;
+  if (!force && current.status === 'ok'
+      && Date.now() - (current.at || 0) < 30000) {
+    return Promise.resolve(current);
+  }
+  store.set({
+    content: {
+      ...current,
+      status: current.status === 'ok' ? 'ok' : 'loading',
+      error: '',
+    },
+  });
+  contentPromise = (async () => {
+    const res = await api.contentPacks(20);
+    if (!res.ok) {
+      store.set({
+        content: {
+          status: res.status === 404 || res.status === 501
+            ? 'unavailable' : 'error',
+          http: res.status,
+          data: null,
+          error: res.error,
+          at: Date.now(),
+        },
+      });
+      return;
+    }
+    store.set({
+      content: {
+        status: 'ok', http: res.status, data: res.data || {},
+        error: '', at: Date.now(),
+      },
+    });
+  })().finally(() => { contentPromise = null; });
+  return contentPromise;
+}
+
 function loadVpnProfiles(force = false) {
   const current = store.state.vpn || {};
   if (vpnPromise) return vpnPromise;
@@ -687,6 +729,7 @@ export async function loadSettings(force = false) {
   if (hasCaps(store.state) && ['system', 'sensors', 'data', 'danger'].includes(sub)) {
     await loadStatusData(force);
   }
+  if (hasCaps(store.state) && sub === 'data') await loadContent(force);
   if (hasCaps(store.state) && sub === 'sensors') await loadVpnProfiles(force);
 }
 

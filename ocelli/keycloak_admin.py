@@ -18,6 +18,35 @@ from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 
+def last_admin_blocked(target: dict, admin_emails: set[str],
+                       local_admin_count: int,
+                       sso_users: list[dict]) -> bool:
+    """True when disabling/deleting this SSO user would remove the last admin.
+
+    Only emails in ``admin_emails`` receive the Ocelli admin role. Local
+    enabled admins and other enabled admin-email SSO users keep the deployment
+    recoverable.
+    """
+    if not isinstance(target, dict) or target.get("enabled") is False:
+        return False
+    email = str(target.get("email") or "").strip().lower()
+    if not email or email not in admin_emails:
+        return False
+    if local_admin_count > 0:
+        return False
+    target_id = str(target.get("id") or "")
+    for user in sso_users or []:
+        if not isinstance(user, dict):
+            continue
+        if str(user.get("id") or "") == target_id:
+            continue
+        if user.get("enabled") is False:
+            continue
+        if str(user.get("email") or "").strip().lower() in admin_emails:
+            return False
+    return True
+
+
 class KeycloakAdminError(Exception):
     def __init__(self, message: str, status: int = 0):
         super().__init__(message)

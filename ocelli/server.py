@@ -67,7 +67,7 @@ from .envelope import EnvelopeCipher, EnvelopeError
 from .pgstorage import PostgresStorage, PostgresKeyStore
 from .auth import Auth, RateLimiter, TokenBucketLimiter
 from .oidc import OIDCClient, OIDCError
-from .keycloak_admin import KeycloakAdmin, KeycloakAdminError
+from .keycloak_admin import KeycloakAdmin, KeycloakAdminError, last_admin_blocked
 from .saml import SAMLClient, SAMLError
 from .scim import SCIM, SCIMError, BASE as SCIM_BASE
 from .correlate import Correlator
@@ -752,6 +752,31 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     limit=500, window_seconds=window, tenant=tenant)):
                 return True
         return False
+
+    def _guard_sso_last_admin(self, user: dict) -> bool:
+        """Refuse an SSO deletion/disable that removes the last admin."""
+        if not self.oidc or not self.keycloak_admin:
+            return True
+        admin_emails = set(getattr(self.oidc, "admin_emails", set()) or set())
+        if not admin_emails:
+            return True
+        local_admin_count = sum(
+            1 for item in self.auth.list_users()
+            if item.get("role") == "admin" and not item.get("disabled"))
+        try:
+            sso_users = self.keycloak_admin.list_users(500)
+        except KeycloakAdminError as exc:
+            self._json(502, {
+                "error": "cannot verify the administrator count",
+                "detail": str(exc)[:200],
+            })
+            return False
+        if last_admin_blocked(user, admin_emails, local_admin_count,
+                              sso_users):
+            self._json(400, {
+                "error": "cannot remove the last Ocelli administrator"})
+            return False
+        return True
 
     def _audit(self, action: str, target: str | None = None, detail=None,
                actor: str | None = None, *, critical: bool = False) -> None:
@@ -2655,6 +2680,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 user = self.keycloak_admin.get_user(user_id)
                 if not user:
                     self._json(404, {"error": "SSO user not found"}); return
+                if action in ("delete", "disable") \
+                        and not self._guard_sso_last_admin(user):
+                    return
                 if action == "delete":
                     self.keycloak_admin.delete_user(user_id)
                 else:

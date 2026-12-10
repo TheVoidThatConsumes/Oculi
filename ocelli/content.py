@@ -98,6 +98,44 @@ def _text(value: Any, label: str, errors: list[str]) -> str | None:
     return value.strip()
 
 
+def _version(value: Any) -> tuple[int, int, int] | None:
+    parts = str(value or "").split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)  # type: ignore[return-value]
+
+
+def _version_satisfies(current: tuple[int, int, int], spec: str) -> bool:
+    """Small semver comparison for optional pack compatibility constraints.
+
+    Supports comma-separated clauses with ==, !=, >=, <=, >, or <.
+    """
+    for raw in str(spec or "").split(","):
+        clause = raw.strip()
+        if not clause:
+            continue
+        match = re.match(r"^(==|!=|>=|<=|>|<|=)?\s*(\d+\.\d+\.\d+)$", clause)
+        if not match:
+            raise ValueError(f"unsupported version constraint: {clause}")
+        wanted = _version(match.group(2))
+        if wanted is None:
+            raise ValueError(f"invalid version constraint: {clause}")
+        op = match.group(1) or "=="
+        if op in ("=", "==") and current != wanted:
+            return False
+        if op == "!=" and current == wanted:
+            return False
+        if op == ">=" and current < wanted:
+            return False
+        if op == "<=" and current > wanted:
+            return False
+        if op == ">" and current <= wanted:
+            return False
+        if op == "<" and current >= wanted:
+            return False
+    return True
+
+
 def load_pack_rules(pack_dir: str | Path,
                     manifest: dict | None = None) -> list[dict]:
     """Load rule documents from a pack, carrying their manifest identity.
@@ -288,6 +326,42 @@ def verify_pack(pack_dir: str | Path) -> dict:
                           errors)
     if compatibility.get("ocelli_event_schema") != 1:
         errors.append("compatibility.ocelli_event_schema must be 1")
+    from . import __version__ as ocelli_version
+    current_version = _version(ocelli_version)
+    minimum = compatibility.get("min_ocelli_version")
+    if minimum is not None:
+        parsed = _version(minimum)
+        if parsed is None:
+            errors.append("compatibility.min_ocelli_version must be semver")
+        elif current_version is not None and current_version < parsed:
+            errors.append(
+                f"pack requires Ocelli >= {minimum}; running {ocelli_version}")
+    maximum = compatibility.get("max_ocelli_version")
+    if maximum is not None:
+        parsed = _version(maximum)
+        if parsed is None:
+            errors.append("compatibility.max_ocelli_version must be semver")
+        elif current_version is not None and current_version > parsed:
+            errors.append(
+                f"pack requires Ocelli <= {maximum}; running {ocelli_version}")
+    for key in ("ocelli_version", "ocelli"):
+        constraint = compatibility.get(key)
+        if constraint is None:
+            continue
+        if not isinstance(constraint, str) or not constraint.strip():
+            errors.append(f"compatibility.{key} must be a version constraint")
+            continue
+        if current_version is None:
+            errors.append(
+                f"cannot check compatibility.{key}; server version is invalid")
+            continue
+        try:
+            if not _version_satisfies(current_version, constraint):
+                errors.append(
+                    f"pack requires Ocelli {constraint}; "
+                    f"running {ocelli_version}")
+        except ValueError as exc:
+            errors.append(f"compatibility.{key}: {exc}")
 
     files = {} if not isinstance(manifest.get("files"), list) else {}
     file_entries: list[dict] = []

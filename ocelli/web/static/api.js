@@ -580,6 +580,10 @@ export async function v1CaseObservable(id, payload) {
     { method: 'POST', body: payload });
 }
 
+export async function contentPacks(limit = 20) {
+  return apiFetch('/api/v1/content/packs?limit=' + encodeURIComponent(limit));
+}
+
 export async function v1AlertAck(ids, payload = {}) {
   return apiFetch('/api/v1/alerts/ack',
     { method: 'POST', body: { ids, ...payload } });

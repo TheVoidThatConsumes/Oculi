@@ -8,6 +8,7 @@ import { renderSupply } from '../ocelli/web/static/views/supply.js';
 import { renderReports } from '../ocelli/web/static/views/reports.js';
 import { renderSiem, renderWyrmwood, wyrmGroupAlerts } from '../ocelli/web/static/views/siem.js';
 import { renderCases } from '../ocelli/web/static/views/cases.js';
+import { renderContentRegistry } from '../ocelli/web/static/views/content.js';
 
 const XSS = '<img src=x onerror="globalThis.__xss=1">';
 const POLLUTED = ['__proto__', 'constructor', 'prototype'];
@@ -180,6 +181,31 @@ assert.ok(casesHtml.includes('Credential theft'));
 assert.ok(casesHtml.includes('data-cidx'), 'grouped triage queue is missing');
 assert.ok(!casesHtml.includes('<img'), 'case summary rendered as raw HTML');
 assert.ok(casesHtml.includes('&lt;img'), 'case summary was not escaped');
+
+// The content registry is read-only; pack and rule metadata are untrusted.
+const contentHtml = renderContentRegistry({
+  content: {
+    status: 'ok',
+    data: {
+      active: {
+        name: 'pack', version: '1.0.0', pack_id: XSS,
+        pack_sha256: 'a'.repeat(64), installed_at: XSS,
+        rules: [{
+          title: XSS, rule_id: XSS, source: XSS, status: XSS,
+          revision: XSS,
+        }],
+        correlations: [],
+      },
+      packs: [{ name: XSS, version: XSS, active: true,
+        installed_by: XSS, installed_at: XSS, pack_sha256: XSS }],
+      installs: [{ action: XSS, version: XSS, installed_by: XSS,
+        installed_at: XSS }],
+    },
+  },
+});
+assert.ok(!contentHtml.includes('<img'), 'content registry emitted raw HTML');
+assert.ok(contentHtml.includes('&lt;img'), 'content registry did not escape');
+assert.ok(contentHtml.includes('Content registry'));
 
 // Keep the known local prototype-map sinks visible to reviewers. They are
 // local key-confusion cases, not global prototype pollution.

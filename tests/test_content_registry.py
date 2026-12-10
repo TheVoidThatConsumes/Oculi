@@ -160,6 +160,30 @@ def test_pack_rules_carry_manifest_identity(tmp_path: Path):
     assert alert["data"]["alert"]["signature_rev"] == meta["revision"]
 
 
+def test_compatibility_ranges_are_enforced(tmp_path: Path):
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    manifest["compatibility"]["min_ocelli_version"] = "99.0.0"
+    (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    result = verify_pack(root)
+    assert result["ok"] is False
+    assert any("requires Ocelli >=" in error for error in result["errors"])
+
+    manifest["compatibility"] = {
+        "ocelli_event_schema": 1,
+        "ocelli": ">=0.1.0,<1.0.0",
+    }
+    (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    assert verify_pack(root)["ok"] is True
+
+    manifest["compatibility"]["ocelli"] = "not-a-range"
+    (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    result = verify_pack(root)
+    assert result["ok"] is False
+    assert any("unsupported version constraint" in error
+               for error in result["errors"])
+
+
 def test_file_hash_mismatch_fails(tmp_path: Path):
     root = _make_pack(tmp_path)
     (root / "rules" / "test.yml").write_text("tampered\n")
