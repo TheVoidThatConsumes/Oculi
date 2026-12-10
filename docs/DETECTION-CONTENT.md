@@ -47,6 +47,18 @@ ocelli rules test --config server.json --limit 0 --batch-size 2000 --json
 a read replica or exported copy for a multi-million-event backtest; the live
 server also uses bounded batches but the replay is CPU-heavy.
 
+For a repeatable retention and replay drill without touching live data:
+
+```bash
+python scripts/replay_retention_drill.py \
+  --events 2000000 --replay-limit 200000 --json
+```
+
+This builds a disposable SQLite database with a 30-day retention boundary,
+prunes it, and replays a bounded sample through the real rule runner. A full
+2,000,000-event replay is a maintenance-window run; the bounded sample proves
+the path and reports ingest, prune, and replay timings.
+
 ## Tuning baseline
 
 A 200,000-event replay of the oldest retained telemetry produced this profile:
