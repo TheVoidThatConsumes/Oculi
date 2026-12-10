@@ -117,15 +117,16 @@ changed rule IDs and correlation IDs. The diff is written to the audit record.
 
 ## Current result
 
-The live Ocelli deployment has installed `wyrmwood-sigma` `1.0.0`:
+The live Ocelli deployment has installed `wyrmwood-sigma` `1.0.1`:
 
 - 12 rules
 - 4 correlations
 - 10 files
 - Pack SHA-256
-  `d55e5c7ede84ab0e3fec7302d90b23aa8bc1b68116653724e8e770a2ac2fd6bc`
-- One active version, one install record
-- 12 positive/negative rule fixtures execute and pass (`content verify`)
+  `614e64ff1771b4b897341180319624bc34ea86675d5a7cd7f17e459414aef135`
+- Two installed versions; `1.0.1` active and `1.0.0` retained inactive
+- 12 positive/negative rule fixtures and 4 correlation fixtures execute and
+  pass (`content verify`)
 - `GET /api/v1/content/packs` returns `200`
 
 The pack declares atomic wireless rules as Wyrmwood-owned and cross-source
@@ -135,11 +136,9 @@ now persists the registry state.
 
 ## Still pending
 
-- Execute correlation fixtures (rule fixtures run now). Two blockers remain:
-  the pack's Sigma correlation schema needs a runtime adapter, and the current
-  `wyrm_corr_vpn_peer_multi_host` positive fixture has two hosts while its
-  `value_count >= 3` condition requires three. The fixture/rule mismatch is
-  reported to the Wyrmwood session; execution is not faked.
+- Wire the pack's Sigma correlation declarations into runtime evaluation.
+  Fixture execution is implemented and the Wyrmwood `1.0.1` fixtures pass;
+  runtime correlation still uses the bundled correlator.
 - Enforce a full support matrix beyond the optional Ocelli semver range.
 - Add pack signing-key distribution/rotation policy; verification is
   implemented, key delivery is operational.

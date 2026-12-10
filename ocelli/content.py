@@ -279,6 +279,200 @@ def load_active_pack_rules(storage) -> list[dict]:
 
 
 SIGNATURE_FILE = "pack.json.sig"
+_WINDOW_RE = re.compile(r"^(\d+)([smhd])$")
+
+
+def _path_get(obj: Any, path: str):
+    current = obj
+    for part in str(path or "").split("."):
+        if not isinstance(current, dict):
+            return None
+        current = current.get(part)
+    return current
+
+
+def _window_seconds(value: Any) -> int | None:
+    match = _WINDOW_RE.match(str(value or "").strip().lower())
+    if not match:
+        return None
+    return int(match.group(1)) * {
+        "s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2)]
+
+
+def _correlation_condition(matches: list[tuple], corr: dict) -> bool:
+    """Evaluate one correlation window from (timestamp, rule, event) matches."""
+    condition = (corr.get("condition") or {}) if isinstance(
+        corr.get("condition"), dict) else {}
+    try:
+        threshold = int(condition.get("gte", 0))
+    except (TypeError, ValueError):
+        return False
+    if not matches or len(matches) < threshold:
+        return False
+    kind = str(corr.get("type") or "event_count").lower()
+    if kind == "value_count":
+        field = str(condition.get("field") or "host")
+        values = {_path_get(event, field) for _, _, event in matches}
+        return len([value for value in values if value is not None]) >= threshold
+    if kind == "temporal_ordered":
+        wanted = [str(name) for name in (corr.get("rules") or [])]
+        seen = [rule for _, rule, _ in matches]
+        pos = 0
+        for name in seen:
+            if pos < len(wanted) and name == wanted[pos]:
+                pos += 1
+        return pos == len(wanted)
+    return len(matches) >= threshold
+
+
+def _correlation_fixture_matches(events: list[dict],
+                                 rules: dict[str, dict],
+                                 corr: dict) -> list[tuple]:
+    from . import sigma
+    names = [str(name) for name in (corr.get("rules") or [])]
+    matches: list[tuple] = []
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        stamp = str(event.get("timestamp") or "")
+        for name in names:
+            rule = rules.get(name)
+            if rule is None:
+                continue
+            try:
+                if sigma.evaluate(rule, event):
+                    matches.append((stamp, name, event))
+            except Exception:  # noqa: BLE001
+                continue
+    return matches
+
+
+def _correlation_fixture_satisfied(events: list[dict],
+                                   rules: dict[str, dict],
+                                   corr: dict) -> bool:
+    matches = _correlation_fixture_matches(events, rules, corr)
+    if not matches:
+        return False
+    window = _window_seconds(corr.get("timespan")) or 0
+    groups: dict[tuple, list[tuple]] = {}
+    group_by = corr.get("group-by") or []
+    for match in matches:
+        key = tuple(_path_get(match[2], field) for field in group_by) \
+            if group_by else ("",)
+        groups.setdefault(key, []).append(match)
+    for items in groups.values():
+        items.sort(key=lambda item: item[0])
+        if not window:
+            if _correlation_condition(items, corr):
+                return True
+            continue
+        for index in range(len(items)):
+            start = _parse_ts(items[index][0])
+            if start is None:
+                continue
+            bucket = []
+            for item in items[index:]:
+                moment = _parse_ts(item[0])
+                if moment is not None and moment - start <= window:
+                    bucket.append(item)
+            if _correlation_condition(bucket, corr):
+                return True
+    return False
+
+
+def _parse_ts(value: Any) -> float | None:
+    from datetime import datetime
+    try:
+        text = str(value or "").replace("Z", "+00:00")
+        return datetime.fromisoformat(text).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def execute_correlation_fixtures(root: Path, manifest: dict,
+                                 fixtures: dict) -> dict:
+    """Evaluate declared correlation fixtures without starting the server."""
+    import yaml
+
+    entries = fixtures.get("correlations") if isinstance(fixtures, dict) else {}
+    entries = entries if isinstance(entries, dict) else {}
+    rules = {str(rule.get("name") or ""): rule
+             for rule in load_pack_rules(root, manifest)}
+    errors: list[str] = []
+    warnings: list[str] = []
+    executed = 0
+    skipped = 0
+    by_file: dict[str, dict[str, dict]] = {}
+    for item in manifest.get("correlations") or []:
+        if not isinstance(item, dict):
+            continue
+        rel = str(item.get("file") or "")
+        cid = str(item.get("id") or "")
+        if rel and cid:
+            by_file.setdefault(rel, {})[cid] = item
+    for rel, items in by_file.items():
+        path = (root / rel).resolve()
+        try:
+            path.relative_to(root.resolve())
+        except ValueError:
+            continue
+        if not path.is_file():
+            continue
+        try:
+            docs = [doc for doc in yaml.safe_load_all(
+                path.read_text(encoding="utf-8")) if isinstance(doc, dict)]
+        except (OSError, ValueError):
+            continue
+        for doc in docs:
+            item = items.get(str(doc.get("id") or ""))
+            if not item:
+                continue
+            entry = entries.get(str(doc.get("id") or ""))
+            corr = doc.get("correlation")
+            if not isinstance(entry, dict) or not isinstance(corr, dict):
+                continue
+            kind = str(corr.get("type") or "").lower()
+            if not corr.get("rules") or not isinstance(
+                    corr.get("condition"), dict):
+                warnings.append(
+                    f"correlation fixture {doc.get('id')} skipped: "
+                    "incomplete correlation schema")
+                skipped += 1
+                continue
+            if kind not in ("event_count", "temporal", "temporal_ordered",
+                            "value_count"):
+                warnings.append(
+                    f"correlation fixture {doc.get('id')} skipped: "
+                    f"unsupported type {kind or 'unknown'}")
+                skipped += 1
+                continue
+            positive = entry.get("events")
+            negative = entry.get("negative_events")
+            if not isinstance(positive, list) or not isinstance(negative, list):
+                errors.append(
+                    f"correlation fixture {doc.get('id')} needs events and "
+                    "negative_events")
+                continue
+            try:
+                positive_ok = _correlation_fixture_satisfied(
+                    positive, rules, corr)
+                negative_ok = _correlation_fixture_satisfied(
+                    negative, rules, corr)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(
+                    f"correlation fixture {doc.get('id')} could not run: {exc}")
+                continue
+            if not positive_ok:
+                errors.append(
+                    f"correlation fixture {doc.get('id')} positive events "
+                    "did not satisfy the condition")
+            if negative_ok:
+                errors.append(
+                    f"correlation fixture {doc.get('id')} negative events "
+                    "satisfied the condition")
+            executed += 1
+    return {"executed": executed, "skipped": skipped,
+            "errors": errors, "warnings": warnings}
 
 
 def _manifest_bytes(manifest: dict) -> bytes:
@@ -531,6 +725,15 @@ def verify_pack(pack_dir: str | Path,
             "executed": executed["executed"],
             "skipped": executed["skipped"],
         }
+        correlations = execute_correlation_fixtures(root, manifest, fixtures)
+        errors.extend(correlations["errors"])
+        warnings.extend(correlations["warnings"])
+        if correlations["executed"]:
+            fixture_execution["correlations_executed"] = correlations[
+                "executed"]
+        if correlations["skipped"]:
+            fixture_execution["correlations_skipped"] = correlations[
+                "skipped"]
     result["fixtures"] = fixture_execution
 
     deprecated = _list(manifest.get("deprecated"), "deprecated", errors)
