@@ -127,3 +127,17 @@ Run it with:
 ```bash
 python enterprise/keycloak/validate_flow.py --browser --keep
 ```
+
+## Keycloak administrator hardening
+
+- MFA for Keycloak master/realm administrators is enforced in Keycloak, not in
+  Ocelli. Require it for the bootstrap admin and any delegated realm admin;
+  Ocelli cannot prove an IdP-side MFA ceremony from the OIDC claims it receives.
+- Ocelli maps administrators through `auth.oidc.admin_emails` plus verified
+  email. Deleting or disabling an SSO account refuses to remove the **last
+  enabled Ocelli administrator** when no enabled local admin remains. The
+  count is checked against Keycloak before the mutation.
+- Keep the Ocelli Keycloak service account limited to `view-users`,
+  `query-users`, and `manage-users`; it is not a realm administrator.
+- The local breakglass admin is separate from the IdP path. Keep it enabled
+  with MFA and an offline credential record.

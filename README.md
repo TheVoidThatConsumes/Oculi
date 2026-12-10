@@ -141,6 +141,8 @@ tested recovery runbook.
 | [PostgreSQL](docs/POSTGRES.md) | Production storage, indexes, retention, and restore |
 | [Offline install](docs/OFFLINE-INSTALL.md) | Air-gapped packages and container archives |
 | [Encryption](docs/ENCRYPTION.md) | Payload encryption and key management |
+| [Key separation](docs/KEY-SEPARATION.md) | Key inventory, ownership, and recovery blast radius |
+| [TPM incident](docs/INCIDENT-2026-12-09-TPM.md) | Seal-loss outage, SQLite cutover, and over-engineering finding |
 | [Ingest contract](docs/INGEST-CONTRACT.md) | Event schema and validation |
 | [Normalization](docs/NORMALIZATION.md) | Collector field mappings |
 | [Cases](docs/CASES.md) | First-class case object, alerts, observables, and SLA |

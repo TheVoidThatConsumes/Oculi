@@ -135,11 +135,16 @@ now persists the registry state.
 
 ## Still pending
 
-- Execute correlation fixtures (rule fixtures run now). The pack's Sigma
-  correlation schema still needs a runtime adapter; fixtures are not faked.
+- Execute correlation fixtures (rule fixtures run now). Two blockers remain:
+  the pack's Sigma correlation schema needs a runtime adapter, and the current
+  `wyrm_corr_vpn_peer_multi_host` positive fixture has two hosts while its
+  `value_count >= 3` condition requires three. The fixture/rule mismatch is
+  reported to the Wyrmwood session; execution is not faked.
 - Enforce a full support matrix beyond the optional Ocelli semver range.
 - Add pack signing-key distribution/rotation policy; verification is
   implemented, key delivery is operational.
-- Add per-tenant policy over which installed content is enabled.
+- Add per-tenant policy over which installed content is enabled. This needs
+  per-tenant rule evaluation, not a registry-only toggle; defer until that
+  engine change is designed.
 
 No release claim is made here. The 0.3.0 gate remains open.
