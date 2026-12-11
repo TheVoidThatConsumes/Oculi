@@ -13,7 +13,7 @@ import pytest
 
 from ocelli.auth import Auth
 from ocelli.correlate import Correlator
-from ocelli.server import _build_handler
+from ocelli.server import _build_handler, profile_artifact_filename
 from ocelli.storage import Storage
 from ocelli.wyrm_control import WyrmControl, WyrmControlError
 
@@ -231,7 +231,7 @@ def _request(base: str, method: str, path: str, body=None, token=None,
 
 def test_client_rejects_public_base_url(tmp_path: Path):
     with pytest.raises(ValueError, match="loopback or a private LAN address"):
-        WyrmControl({"base_url": "http://8.8.8.8:8787/api/v1",
+        WyrmControl({"base_url": "http://8.8.8.8:6666/api/v1",
                      "token_file": str(tmp_path / "missing")})
 
 
@@ -241,7 +241,7 @@ def test_client_rejects_group_or_world_readable_token(tmp_path: Path):
     token_file.write_text(TOKEN + "\n", encoding="utf-8")
     token_file.chmod(0o644)
     with pytest.raises(ValueError, match="must not be readable or writable"):
-        WyrmControl({"base_url": "http://127.0.0.1:8787/api/v1",
+        WyrmControl({"base_url": "http://127.0.0.1:6666/api/v1",
                      "token_file": str(token_file)})
 
 
@@ -262,6 +262,28 @@ def test_upstream_token_failure_is_not_an_ocelli_401(tmp_path: Path, upstream):
     with pytest.raises(WyrmControlError) as excinfo:
         client.list_profiles()
     assert excinfo.value.status == 502
+
+
+def test_profile_artifact_filename_prefers_upstream_suffix():
+    pid = "a" * 32
+    assert profile_artifact_filename(
+        pid, "application/x-apple-aspen-config", "") == "wyrm-aaaaaaaa.mobileconfig"
+    assert profile_artifact_filename(
+        pid, "text/plain; charset=utf-8",
+        'attachment; filename="tablet.txt"') == "wyrm-aaaaaaaa.txt"
+    assert profile_artifact_filename(
+        pid, "text/plain; charset=utf-8",
+        'attachment; filename="tablet.conf"') == "wyrm-aaaaaaaa.conf"
+    assert profile_artifact_filename(
+        pid, "application/vnd.strongswan.profile",
+        "") == "wyrm-aaaaaaaa.sswan"
+    # Path traversal and header injection cannot escape the suffix whitelist.
+    assert profile_artifact_filename(
+        pid, "text/plain",
+        'attachment; filename="../../etc/passwd"') == "wyrm-aaaaaaaa.conf"
+    assert profile_artifact_filename(
+        pid, "text/plain",
+        'attachment; filename="x.txt"; X-Evil: 1') == "wyrm-aaaaaaaa.txt"
 
 
 def test_proxy_issues_lists_downloads_rotates_and_revokes(proxy):

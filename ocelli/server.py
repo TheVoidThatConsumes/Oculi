@@ -226,6 +226,41 @@ def _query_timed_out(exc: BaseException) -> bool:
             or "canceling statement" in text)
 
 
+_PROFILE_SUFFIX_BY_TYPE = (
+    ("application/x-apple-aspen-config", ".mobileconfig"),
+    ("application/vnd.strongswan.profile", ".sswan"),
+    ("application/x-wireguard-profile", ".conf"),
+)
+_SAFE_PROFILE_SUFFIX = re.compile(r"^\.[A-Za-z0-9]{1,10}$")
+
+
+def profile_artifact_filename(profile_id: str, ctype: str, disposition: str) -> str:
+    """Pick a safe download name, preferring the upstream filename suffix.
+
+    Wyrmwood issues more than Apple mobileconfigs (Android IKEv2 setup sheets
+    and strongSwan ``.sswan`` profiles).  The upstream filename is the
+    authoritative format; MIME type is only a fallback for older servers.
+    """
+    suffix = None
+    match = re.search(
+        r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', disposition or "", re.I)
+    if match:
+        name = os.path.basename(match.group(1).strip())
+        candidate = os.path.splitext(name)[1]
+        if _SAFE_PROFILE_SUFFIX.fullmatch(candidate):
+            suffix = candidate
+    if suffix is None:
+        lowered = (ctype or "").lower()
+        for prefix, extension in _PROFILE_SUFFIX_BY_TYPE:
+            if lowered.startswith(prefix):
+                suffix = extension
+                break
+    if suffix is None:
+        # Legacy WireGuard artifacts are text/plain without a filename.
+        suffix = ".conf" if (ctype or "").lower().startswith("text/plain") else ".txt"
+    return f"wyrm-{profile_id[:8]}{suffix}"
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "Ocelli"
     sys_version = ""
@@ -1277,15 +1312,15 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(exc.status or 503, {"error": str(exc)}); return
             try:
                 ctype = upstream.headers.get("Content-Type") or "application/octet-stream"
-                suffix = (".mobileconfig"
-                          if ctype.startswith("application/x-apple-aspen-config")
-                          else ".conf" if ctype.startswith("text/plain") else ".txt")
+                filename = profile_artifact_filename(
+                    profile_id, ctype,
+                    upstream.headers.get("Content-Disposition") or "")
                 length = upstream.headers.get("Content-Length")
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.send_header(
                     "Content-Disposition",
-                    f'attachment; filename="wyrm-{profile_id[:8]}{suffix}"')
+                    f'attachment; filename="{filename}"')
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Pragma", "no-cache")
                 self._security_headers()

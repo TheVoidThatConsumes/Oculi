@@ -374,7 +374,10 @@ function vpnProfileRows(profiles) {
     const [state, label] = vpnProfileState(p);
     const active = state === 'yes' && label === 'active';
     const kind = p.kind === 'wireguard' ? 'WireGuard'
-      : p.kind === 'ikev2-psk' ? 'IKEv2 (PSK)' : String(p.kind || 'not reported');
+      : p.kind === 'ikev2-psk' ? 'IKEv2 (PSK, Apple)'
+      : p.kind === 'ikev2-psk-android' ? 'IKEv2 (PSK, Android)'
+      : p.kind === 'ikev2-psk-sswan' ? 'IKEv2 (PSK, strongSwan app)'
+      : String(p.kind || 'not reported');
     const id = String(p.id || '');
     return `<tr>
       <td class="ti">${C.esc(p.name || 'unnamed')}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}</div></td>
@@ -1261,14 +1264,18 @@ async function downloadVpnProfile(profile) {
     return;
   }
   const type = String(res.headers.get('content-type') || '');
+  const disposition = String(res.headers.get('content-disposition') || '');
+  const match = disposition.match(/filename="?([^";]+)"?/i);
   const safe = String(profile.name || 'profile')
     .replace(/[^A-Za-z0-9_.-]+/g, '-').slice(0, 48) || 'profile';
   const suffix = type.includes('apple-aspen-config') ? '.mobileconfig'
+    : type.includes('strongswan') ? '.sswan'
     : type.startsWith('text/plain') ? '.conf' : '.txt';
+  const upstream = match ? match[1].replace(/[^A-Za-z0-9_.-]/g, '') : '';
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `wyrm-${safe}${suffix}`;
+  link.download = upstream || `wyrm-${safe}${suffix}`;
   link.rel = 'noopener';
   document.body.appendChild(link);
   link.click();
