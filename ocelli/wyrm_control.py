@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 _PROFILE_ID = re.compile(r"^[a-f0-9]{32}$")
 _PROFILE_NAME = re.compile(r"^[A-Za-z0-9_. -]{1,64}$")
-_KINDS = {"ikev2-psk", "wireguard"}
+_KINDS = {"ikev2-psk", "ikev2-psk-android", "wireguard"}
 _METADATA_FIELDS = (
     "id", "name", "kind", "endpoint", "revision", "created_at",
     "expires_at", "consumed_at", "revoked", "rotated_to",

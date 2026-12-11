@@ -1289,7 +1289,7 @@ function openVpnIssueDialog() {
   const body = `<form id="vpnIssueForm" class="dialog-form" novalidate>
     <div class="form-grid">
       ${C.field({ id: 'vpnName', label: 'Profile name', value: 'tablet', required: true, maxlength: 64, autocomplete: 'off', help: 'Identifies the device. Not used as a secret.' })}
-      ${C.field({ id: 'vpnKind', label: 'Profile type', type: 'select', value: 'ikev2-psk', options: [{ value: 'ikev2-psk', label: 'IKEv2 (PSK)' }, { value: 'wireguard', label: 'WireGuard' }] })}
+      ${C.field({ id: 'vpnKind', label: 'Profile type', type: 'select', value: 'ikev2-psk', options: [{ value: 'ikev2-psk', label: 'IKEv2 (PSK, Apple)' }, { value: 'ikev2-psk-android', label: 'IKEv2 (PSK, Android)' }, { value: 'wireguard', label: 'WireGuard' }] })}
       ${C.field({ id: 'vpnTtl', label: 'Valid for (hours)', type: 'number', value: '24', min: 1, max: 168, help: 'The one-time download expires after this window. Maximum 7 days.' })}
     </div>
     <div class="mnote">Wyrmwood issues this profile on the local control API. Ocelli never receives the credential material in its configuration or logs.</div>

@@ -74,8 +74,13 @@ class _Upstream(BaseHTTPRequestHandler):
             body, ctype = self.artifacts[pid]
             self.served.add(pid)
             profile["consumed_at"] = "2026-12-07T15:00:00Z"
+            extension = (".txt" if ctype.startswith("text/plain")
+                         else ".mobileconfig")
             self.send_response(200)
             self.send_header("Content-Type", ctype)
+            self.send_header(
+                "Content-Disposition",
+                f'attachment; filename="tablet{extension}"')
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -87,10 +92,14 @@ class _Upstream(BaseHTTPRequestHandler):
             return
         body = self._body()
         if self.path == "/api/v1/vpn/profiles":
-            if body.get("name") != "tablet" or body.get("kind") != "ikev2-psk":
+            kind = body.get("kind")
+            if body.get("name") != "tablet" or kind not in {
+                    "ikev2-psk", "ikev2-psk-android"}:
                 self._reply(400, {"error": "invalid profile"})
                 return
-            pid = "a" * 32
+            pid = "b" * 32 if kind == "ikev2-psk-android" else "a" * 32
+            ctype = ("text/plain; charset=utf-8" if kind == "ikev2-psk-android"
+                     else "application/x-apple-aspen-config")
             profile = {
                 "id": pid,
                 "name": body["name"],
@@ -106,7 +115,7 @@ class _Upstream(BaseHTTPRequestHandler):
                 "psk": "must-not-leak",
             }
             self.profiles[pid] = profile
-            self.artifacts[pid] = (b"profile-artifact-bytes", "application/x-apple-aspen-config")
+            self.artifacts[pid] = (b"profile-artifact-bytes", ctype)
             self._reply(201, {"profile": profile})
             return
         if self.path == "/api/v1/vpn/verify":
@@ -313,7 +322,8 @@ def test_proxy_issues_lists_downloads_rotates_and_revokes(proxy):
     assert payload == b"profile-artifact-bytes"
     assert headers.get("Content-Type") == "application/x-apple-aspen-config"
     assert headers.get("Cache-Control") == "no-store"
-    assert "attachment" in headers.get("Content-Disposition", "")
+    assert "wyrm-aaaaaaaa.mobileconfig" in headers.get(
+        "Content-Disposition", "")
 
     status, body = _request(base, "GET", f"/api/wyrm/profiles/{pid}/artifact",
                             token=admin)
@@ -350,6 +360,25 @@ def test_proxy_issues_lists_downloads_rotates_and_revokes(proxy):
 
     status, body = _request(base, "GET", "/api/wyrm/profiles")
     assert status == 401
+
+
+def test_proxy_issues_android_text_sheet(proxy):
+    base, admin, _viewer = proxy
+    status, body = _request(base, "POST", "/api/wyrm/profiles",
+                            {"name": "tablet", "kind": "ikev2-psk-android",
+                             "ttl_seconds": 3600}, admin)
+    assert status == 201, body
+    profile = body["profile"]
+    assert profile["kind"] == "ikev2-psk-android"
+    pid = profile["id"]
+
+    status, payload, headers = _request(
+        base, "GET", f"/api/wyrm/profiles/{pid}/artifact", token=admin,
+        raw=True)
+    assert status == 200
+    assert payload == b"profile-artifact-bytes"
+    assert headers.get("Content-Type") == "text/plain; charset=utf-8"
+    assert "wyrm-bbbbbbbb.txt" in headers.get("Content-Disposition", "")
 
 
 def test_proxy_reports_unconfigured_api(tmp_path: Path):
