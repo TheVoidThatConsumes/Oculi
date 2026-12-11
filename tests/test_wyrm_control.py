@@ -13,7 +13,11 @@ import pytest
 
 from ocelli.auth import Auth
 from ocelli.correlate import Correlator
-from ocelli.server import _build_handler, profile_artifact_filename
+from ocelli.server import (
+    _build_handler,
+    _clone_handler,
+    profile_artifact_filename,
+)
 from ocelli.storage import Storage
 from ocelli.wyrm_control import WyrmControl, WyrmControlError
 
@@ -293,6 +297,20 @@ def test_profile_artifact_filename_prefers_upstream_suffix():
     assert profile_artifact_filename(
         pid, "text/plain",
         'attachment; filename="x.txt"; X-Evil: 1') == "wyrm-aaaaaaaa.txt"
+
+
+def test_tls_handler_clone_preserves_wyrm_control(tmp_path: Path):
+    auth = Auth(tmp_path / "users.json", require_auth=False)
+    storage = Storage(tmp_path / "events.db")
+    client = object()
+    try:
+        source = _build_handler(
+            storage, auth, Correlator(), None, [], {}, tmp_path,
+            wyrm_control=client)
+        tls_handler = _clone_handler(source, tls_enabled=True)
+        assert tls_handler.wyrm_control is client
+    finally:
+        storage.close()
 
 
 def test_proxy_issues_lists_downloads_rotates_and_revokes(proxy):
