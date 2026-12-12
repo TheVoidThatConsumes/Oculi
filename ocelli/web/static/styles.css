@@ -507,16 +507,52 @@ td.loc{font-family:var(--mono);font-size:11px;color:var(--muted);word-break:brea
 .sysmeta{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--faint);}
 
 /* ===== world map ===== */
-.mapbox{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);}
+.mapbox{
+  position:relative;overflow:hidden;border:1px solid var(--border);border-radius:10px;
+  background:
+    radial-gradient(120% 100% at 50% 0%,color-mix(in srgb,var(--primary) 7%,var(--surface-2)) 0%,var(--surface-2) 62%),
+    linear-gradient(180deg,var(--surface-2),color-mix(in srgb,var(--primary) 3%,var(--surface-2)));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--surface) 55%,transparent);
+}
 .mapbox svg{display:block;width:100%;height:auto;transform-origin:center;transition:transform .15s ease;}
-.mapcountry{cursor:pointer;transition:filter .1s;} .mapcountry:hover{filter:brightness(1.06);}
+.mapland{fill:var(--surface);stroke:var(--border);stroke-width:.6;vector-effect:non-scaling-stroke;}
+.mapcountry{cursor:pointer;transition:filter .1s;} .mapcountry:hover{filter:brightness(1.12);}
 .maplabel{pointer-events:none;}
-.maptools{position:absolute;top:9px;left:9px;display:flex;flex-direction:column;gap:4px;z-index:2;}
-.maptools .mz{width:26px;height:26px;border:0;background:color-mix(in srgb,var(--surface) 88%,transparent);color:var(--text-2);border-radius:5px;cursor:pointer;font-size:14px;line-height:1;}
-.maptools .mz:hover{color:var(--primary-text);background:var(--primary-soft);}
-.maplegend{position:absolute;bottom:9px;right:9px;background:color-mix(in srgb,var(--surface) 92%,transparent);border:1px solid var(--border);border-radius:6px;padding:6px 9px;font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);z-index:2;line-height:1.7;}
-.maplegend .lg{display:flex;align-items:center;gap:6px;} .maplegend .sw{width:9px;height:9px;border-radius:2px;}
-.mapempty{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 20px);background:var(--surface);border:1px solid var(--border);padding:5px 9px;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.05em;text-align:center;border-radius:6px;z-index:2;pointer-events:none;box-shadow:var(--shadow-sm);}
+.mapcontinent{opacity:.75;}
+.maptools{position:absolute;top:10px;left:10px;display:flex;flex-direction:column;gap:5px;z-index:2;}
+.maptools .mz{
+  width:28px;height:28px;border:1px solid var(--border);border-radius:6px;
+  background:color-mix(in srgb,var(--surface) 90%,transparent);color:var(--text-2);
+  cursor:pointer;font-size:15px;line-height:1;box-shadow:var(--shadow-sm);
+  transition:background .12s,color .12s,border-color .12s;
+}
+.maptools .mz:hover{color:var(--primary-text);background:var(--primary-soft);border-color:color-mix(in srgb,var(--primary) 40%,var(--border));}
+.maplegend{
+  position:absolute;bottom:10px;right:10px;z-index:2;
+  display:flex;gap:12px;align-items:center;
+  background:color-mix(in srgb,var(--surface) 90%,transparent);
+  border:1px solid var(--border);border-radius:7px;padding:6px 10px;
+  font-size:9.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;
+  color:var(--muted);line-height:1.5;box-shadow:var(--shadow-sm);
+}
+.maplegend .lg{display:flex;align-items:center;gap:6px;}
+.maplegend .sw{width:8px;height:8px;flex:none;}
+.maplegend .sw.dot{background:var(--primary);border-radius:50%;}
+.maplegend .sw.diamond{border:1.5px solid var(--accent);transform:rotate(45deg);}
+.mapempty{
+  position:absolute;inset:0;z-index:2;pointer-events:none;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  padding:20px;text-align:center;
+  background:color-mix(in srgb,var(--surface) 42%,transparent);
+}
+.mapempty b{font-size:12.5px;font-weight:600;color:var(--text-2);letter-spacing:0;}
+.mapempty span:last-child{font-size:11px;color:var(--muted);max-width:320px;line-height:1.45;}
+.mapempty-mark{width:30px;height:30px;margin-bottom:5px;background:url('/static/icons/spiderweb.svg') center/contain no-repeat;opacity:.4;}
+.mapbox.is-empty svg{opacity:.6;}
+@media (max-width:680px){
+  .maplegend{left:10px;right:auto;bottom:9px;font-size:9px;gap:9px;}
+  .mapcontinent{display:none;}
+}
 
 /* ===== wireless / edge panel ===== */
 .edgepanel{margin-bottom:16px;}
