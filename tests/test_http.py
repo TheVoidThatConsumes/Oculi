@@ -507,6 +507,34 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert any(e["value"] == "10.1.2.3" for e in related["entities"])
 
 
+def test_mitre_route_works_on_sqlite(tmp_path: Path):
+    auth = Auth(tmp_path / "users.json")
+    storage = Storage(tmp_path / "events.db")
+    storage.insert({
+        "event_type": "alert", "timestamp": "2026-11-30T12:00:00Z",
+        "source": "suricata", "host": "h",
+        "data": {"alert": {"signature": "ET SCAN Potential SSH Scan"}},
+    })
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [])
+    handler.tls = True
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        status, body, _ = request(base, "/api/mitre")
+        assert status == 200, body
+        payload = json.loads(body)
+        assert payload["total_alerts"] == 1
+        assert any(t["id"] == "T1046" for t in payload["techniques"])
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
+
+
 def test_static_assets_support_gzip_and_etag(http_server: str):
     import gzip
     base = http_server

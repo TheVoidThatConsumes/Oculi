@@ -125,6 +125,16 @@ def test_search_structured_filters():
             assert s.search(filters=[{"field": "data.x'; DROP TABLE events;--", "op": "eq", "value": 1}])["total"] == 2
 
 
+def test_alert_meta_events_returns_alert_payloads_on_sqlite():
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            s.insert(_ev("alert", "2026-11-30T12:00:00Z",
+                         {"alert": {"signature": "custom"}}))
+            s.insert(_ev("flow", "2026-11-30T12:01:00Z", {"src_ip": "1.2.3.4"}))
+            alerts = s.alert_meta_events()
+            assert [a["data"]["alert"]["signature"] for a in alerts] == ["custom"]
+
+
 def test_mitre_aggregate_metadata_and_heuristics():
     from ocelli import mitre
 

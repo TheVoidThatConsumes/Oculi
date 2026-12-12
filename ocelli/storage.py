@@ -1361,6 +1361,15 @@ class Storage:
                 continue
         return out
 
+    def alert_meta_events(self, limit: int = 50000,
+                          tenant: str | None = None) -> list[dict]:
+        """Alert projection for cases, dashboards, and ATT&CK aggregation.
+
+        SQLite stores alert payloads inline rather than in a separate
+        projection table, so reuse the bounded alert query.
+        """
+        return self.alert_events(limit=limit, tenant=tenant)
+
     # ---- case / incident grouping (group related alerts) ----
     @staticmethod
     def case_key(title: str, host: str, bucket: int | None = None,
