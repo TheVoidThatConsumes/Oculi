@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sqlite3
 import threading
 import urllib.error
 import urllib.request
@@ -505,6 +506,37 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     assert status == 200
     assert any(r["title"] == "Related B" for r in related["related"])
     assert any(e["value"] == "10.1.2.3" for e in related["entities"])
+
+
+def test_ingest_returns_507_when_storage_is_full(tmp_path: Path):
+    auth = Auth(tmp_path / "users.json")
+    storage = Storage(tmp_path / "events.db")
+
+    def _full(_events):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    storage.insert_many = _full
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [])
+    handler.tls = True
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        status, body, _ = request(base, "/ingest", "POST", {
+            "event_type": "syslog", "timestamp": "2026-11-30T12:00:00Z",
+            "source": "test", "host": "h", "data": {"message": "x"},
+        })
+        assert status == 507, body
+        payload = json.loads(body)
+        assert "storage is full" in payload["error"]
+        assert "disk is full" in payload["detail"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
 
 
 def test_mitre_route_works_on_sqlite(tmp_path: Path):
