@@ -55,7 +55,10 @@
       "description": "Hostname or identifier of the originating endpoint."
     },
     "sensor_id": {
-      "type": ["string", "null"],
+      "type": [
+        "string",
+        "null"
+      ],
       "maxLength": 64,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
       "description": "Stable capture-point identity; never an IP. Null when unset."
@@ -72,6 +75,12 @@
     "data": {
       "type": "object",
       "description": "Source-specific payload. Shape is validated per-source by the server's rules layer."
+    },
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1,
+      "description": "Ocelli event contract version. Current version is 1; absent means 1. Unknown versions are rejected."
     }
   },
   "additionalProperties": true

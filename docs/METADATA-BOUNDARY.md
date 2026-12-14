@@ -1,0 +1,62 @@
+# Metadata confidentiality boundary
+
+Status: current behavior, 2026-12-14.
+
+Ocelli encrypts the event payload with per-tenant envelope encryption, but a
+searchable projection is stored in clear text. This document states exactly
+what stays clear so producers and operators do not assume more protection than
+exists.
+
+## What stays clear
+
+`ocelli/envelope.py::extract_metadata()` copies an explicit allowlist
+(`_META_PATHS`) from each event:
+
+- Envelope: `event_id`, `event_type`, `source`, `host`, `sensor_id`, `ts`,
+  `severity`, `tenant`.
+- Network: source/destination IP and port, protocol, application,
+  `community_id`, GeoIP country codes and names.
+- Names and content hints: DNS query, HTTP host/URL/method, TLS SNI, JA3,
+  file path and hashes, user, process and parent process, message.
+- Detection context: alert signature/id/category/severity, rule, action,
+  status, VPN/honeypot/RF fields, WiFi BSSID/vendor/MACs, device
+  MAC/kind/vendor/SSID/stability.
+
+The payload itself is not in this projection, and the allowlist is deliberate:
+new event fields do not become clear automatically.
+
+## What this means
+
+- Anyone who can read the database, a backup, or a query result can see the
+  metadata above without any key. That includes IP addresses, domain names,
+  URLs, SNI, usernames, process names, file paths, and WiFi identifiers.
+- `ocelli/sanitize.py` only replaces control characters that would break JSON
+  or terminals. It does **not** redact passwords, tokens, or PII.
+- Metadata is retained with the event for the configured retention period
+  (90 days by default) and appears in exports and the Web UI.
+- Encryption protects message bodies and any field outside the allowlist, not
+  the metadata listed above.
+
+## Producer obligations
+
+Do not put PSKs, bearer tokens, passwords, private keys, or raw personal data
+into fields that appear in the projection. In particular, do not repurpose
+`data.message`, `data.user`, `data.path`, `data.dns.query`, `data.http.url`,
+`data.tls.sni`, or the device/WiFi fields for secrets. Wyrmwood and other
+producers are told this at the boundary.
+
+## Operator guidance
+
+- Restrict access to the database, backups, and the state directory
+  (`0700`/`0600`).
+- Treat backups as sensitive as the live database.
+- If metadata must be less sensitive, configure a redaction/retention policy
+  at the producer or in a future Ocelli policy layer; silently dropping fields
+  would break hunting and correlation.
+
+## Deduplication and retention
+
+Event deduplication uses the stable `id` (tenant-scoped unique index). It only
+survives while the event is retained: a producer replaying an event after the
+retention window cannot be deduplicated. Keep producer replay windows
+(`outbox_replay_max_days` on Wyrmwood) below Ocelli's retention period.
