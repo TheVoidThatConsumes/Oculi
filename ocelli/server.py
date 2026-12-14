@@ -220,6 +220,16 @@ def _accepts_gzip(headers) -> bool:
     return "gzip" in value and "gzip;q=0" not in value
 
 
+def privacy_mode_for(cfg: dict | None, tenant: str | None) -> str:
+    """Effective metadata-masking mode; unknown values fail safe to standard."""
+    cfg = cfg or {}
+    mode = str(cfg.get("metadata_masking", "standard")).lower()
+    override = (cfg.get("tenants") or {}).get(tenant or "default")
+    if override:
+        mode = str(override).lower()
+    return "off" if mode == "off" else "standard"
+
+
 def _query_timed_out(exc: BaseException) -> bool:
     name = exc.__class__.__name__.lower()
     text = str(exc).lower()
@@ -265,6 +275,7 @@ def profile_artifact_filename(profile_id: str, ctype: str, disposition: str) -> 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "Ocelli"
     strict_contracts = False
+    privacy = {}
     sys_version = ""
     MAX_BODY = 16 * 1024 * 1024
     timeout = 15  # slow/idle request sockets are closed
@@ -2384,8 +2395,13 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 "correlation_rules": len(self.correlator.rules),
                 "database": str(self.storage.path),
                 "web_dir": str(WEB_DIR),
+                "privacy": {"metadata_masking": self.privacy_mode()},
             },
         }
+
+    def privacy_mode(self) -> str:
+        """Effective metadata-masking mode for the requesting tenant."""
+        return privacy_mode_for(self.privacy, self._tenant_filter())
 
     def _tabs(self) -> list[dict]:
         """Dynamic tabs. NO default tab.
@@ -3488,6 +3504,7 @@ def run(config_path: str) -> None:
     handler.tenant_max_events = tenant_max_events
     handler.strict_contracts = bool(
         (cfg.get("ingest") or {}).get("strict_contracts", False))
+    handler.privacy = cfg.get("privacy") or {}
     handler.tenant_quotas = tenant_quotas
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}
     if rate_cfg.get("enabled", True):

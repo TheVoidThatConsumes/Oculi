@@ -540,7 +540,7 @@ function protoName(d) {
 }
 
 export function summarizeEvent(ev, opts = {}) {
-  const mask = !!opts.mask;
+  const mask = !!opts.mask && MASK_MODE !== 'off';
   const d = asObject(ev && ev.data);
   const type = String((ev && ev.event_type) || 'event');
   switch (type) {
@@ -757,12 +757,22 @@ export function flattenEventData(ev, limit = 90) {
 // ---- presentation masking -------------------------------------------------
 // Raw metadata stays in storage; these helpers only reduce what list views
 // and exports show. The event detail keeps the full value for authorized use.
+let MASK_MODE = 'standard';
+
+export function setMaskPolicy(policy) {
+  const mode = String((policy || {}).metadata_masking || 'standard').toLowerCase();
+  MASK_MODE = mode === 'off' ? 'off' : 'standard';
+}
+
+export function maskMode() { return MASK_MODE; }
+
 const _MULTI_LABEL = new Set([
   'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au',
   'co.jp', 'co.nz', 'co.in', 'co.za', 'com.br', 'com.cn', 'com.mx',
 ]);
 
 export function maskDomain(raw) {
+  if (MASK_MODE === 'off') return raw;
   const host = String(raw || '').trim().replace(/\.$/, '');
   if (!host) return host;
   const parts = host.split('.');
@@ -773,6 +783,7 @@ export function maskDomain(raw) {
 }
 
 export function maskUrl(raw) {
+  if (MASK_MODE === 'off') return raw;
   const value = String(raw || '');
   try {
     return new URL(value).origin;
@@ -782,11 +793,13 @@ export function maskUrl(raw) {
 }
 
 export function maskUser(raw) {
+  if (MASK_MODE === 'off') return raw;
   const value = String(raw || '');
   return value ? value.slice(0, 1) + '…' : value;
 }
 
 export function maskMac(raw) {
+  if (MASK_MODE === 'off') return raw;
   const value = String(raw || '');
   const parts = value.split(':');
   if (parts.length !== 6) return value;
@@ -794,12 +807,14 @@ export function maskMac(raw) {
 }
 
 export function maskPath(raw) {
+  if (MASK_MODE === 'off') return raw;
   const value = String(raw || '');
   const base = value.split('/').filter(Boolean).pop();
   return base ? '…/' + base : value;
 }
 
 export function maskEventData(value, depth = 0, parentKey = '') {
+  if (MASK_MODE === 'off') return value;
   if (depth > 32) return value;
   if (Array.isArray(value)) return value.map((item) => maskEventData(item, depth + 1, parentKey));
   if (!value || typeof value !== 'object') return value;

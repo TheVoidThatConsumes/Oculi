@@ -18,7 +18,7 @@ import { renderScOverview } from './views/sc_overview.js';
 import { renderNetwork } from './views/network.js';
 import { renderDependencies } from './views/dependencies.js';
 import * as C from './components.js';
-import { summarizeEvent, flattenEventData, maskEventData } from './lib/format.js';
+import { summarizeEvent, flattenEventData, maskEventData, setMaskPolicy } from './lib/format.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -236,6 +236,7 @@ async function loadWyrmwood(force = false) {
     try {
       const [alerts, status, health] = await Promise.all([
         api.search(q), api.status(), api.search(healthQ)]);
+      setMaskPolicy((status || {}).config && status.config.privacy);
       wyrmCache = {
         alerts, status, health: (health.hits || [])[0] || null,
         network: wyrmCache ? wyrmCache.network : null,

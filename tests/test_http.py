@@ -583,3 +583,13 @@ def test_static_assets_support_gzip_and_etag(http_server: str):
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen(req, timeout=5)
     assert exc.value.code == 304
+
+
+def test_privacy_mode_is_tenant_scoped():
+    from ocelli.server import privacy_mode_for
+    cfg = {"metadata_masking": "standard", "tenants": {"default": "off"}}
+    assert privacy_mode_for(cfg, None) == "off"
+    assert privacy_mode_for(cfg, "other") == "standard"
+    assert privacy_mode_for({"metadata_masking": "off",
+                             "tenants": {"default": "standard"}}, "default") == "standard"
+    assert privacy_mode_for({"metadata_masking": "nonsense"}, "default") == "standard"

@@ -69,3 +69,25 @@ List views and CSV exports mask the fields above (registrable domain, URL
 origin, initial-only user, OUI-only MAC, basename); the event detail keeps full
 values for authorized users. A tenant-configurable masking policy and a
 metadata redaction job are still future work.
+
+## Masking policy
+
+Display and export masking is server-configured:
+
+```json
+"privacy": {
+  "metadata_masking": "standard",
+  "tenants": {"tenant-a": "off"}
+}
+```
+
+`standard` masks the fields above in lists and CSV exports; `off` shows raw
+values for that tenant. The event detail keeps full values either way for
+authorized users. Invalid values fall back to `standard`.
+
+A metadata **redaction** job (rewriting stored metadata after N days) is not
+implemented. It needs an explicit retention rule and confirmation because it
+irreversibly changes historical events: the recommended shape is a
+`--dry-run` default, an explicit confirmation token, an audit entry per batch,
+and a rule that never redacts inside the active dedupe/retention window unless
+the event itself is also expired.
