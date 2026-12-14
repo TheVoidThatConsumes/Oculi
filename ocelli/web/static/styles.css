@@ -409,10 +409,11 @@ thead th{
   padding:10px 14px;
   background:var(--surface-2);color:var(--muted);
   font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;
-  text-align:left;white-space:nowrap;cursor:pointer;user-select:none;
+  text-align:left;white-space:nowrap;cursor:default;user-select:none;
   border-bottom:1px solid var(--border);
 }
-thead th:hover{color:var(--text);}
+thead th[data-k]{cursor:pointer;}
+thead th[data-k]:hover{color:var(--text);}
 thead th.sorted{color:var(--primary-text);}
 thead th .ar{margin-left:3px;font-size:9px;opacity:0;}
 thead th.sorted .ar{opacity:1;}

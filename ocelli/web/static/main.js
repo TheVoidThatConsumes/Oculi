@@ -619,6 +619,13 @@ function wireChips(root) {
     });
 }
 
+function wireSortHeaders(root) {
+  root.querySelectorAll('th[data-k]').forEach((th) => {
+    th.tabIndex = 0;
+    if (!th.hasAttribute('aria-sort')) th.setAttribute('aria-sort', 'none');
+  });
+}
+
 function labelTables(root) {
   root.querySelectorAll('table:not(.flow-table)').forEach((table) => {
     const heads = [...table.querySelectorAll('thead th')]
@@ -722,6 +729,7 @@ function render() {
   document.body.classList.remove('topology-open');
   app.innerHTML = html;
   labelTables(app);
+  wireSortHeaders(app);
   wireChips(app);
   wireDetails(app);
   if (focusID) {
@@ -2266,7 +2274,17 @@ function onClick(e) {
   if (tab) { setNavOpen(false); router.go(tab.dataset.view === 'sc' ? 'sc-overview' : 'overview'); return; }
   const pill = e.target.closest('.pill[data-type]'); if (pill) { store.set({ eventType: s().eventType === pill.dataset.type ? '' : pill.dataset.type, page: 0 }); load(); return; }
   const pg = e.target.closest('.pg[data-pg]'); if (pg) { store.set({ page: Math.max(0, s().page + parseInt(pg.dataset.pg)) }); load(); return; }
-  const th = e.target.closest('th[data-k]'); if (th) { const k = th.dataset.k; store.set({ sort: s().sort.key === k ? { key: k, dir: -s().sort.dir } : { key: k, dir: 1 }, page: 0 }); load(); return; }
+  const th = e.target.closest('th[data-k]');
+  if (th) {
+    const k = th.dataset.k;
+    const dir = s().sort.key === k ? -s().sort.dir : 1;
+    const head = th.closest('thead');
+    if (head) head.querySelectorAll('th[data-k]').forEach((h) => h.setAttribute('aria-sort', 'none'));
+    th.setAttribute('aria-sort', dir < 0 ? 'descending' : 'ascending');
+    store.set({ sort: { key: k, dir }, page: 0 });
+    load();
+    return;
+  }
   const mz = e.target.closest('.mz[data-z]'); if (mz) { const z = parseInt(mz.dataset.z); mapView.s = z === 0 ? 1 : Math.max(1, Math.min(8, mapView.s * (z > 0 ? 1.4 : 1 / 1.4))); if (z === 0) { mapView.cx = 380; mapView.cy = 180; } applyMap(); return; }
 }
 
@@ -2603,13 +2621,14 @@ async function boot() {
   new MutationObserver(() => {
     document.body.classList.toggle('modal-open', !flyout.hidden);
     if (!flyout.hidden) {
+      document.querySelectorAll('.top,.app-shell').forEach((el) => { el.inert = true; });
       labelTables(flyout);
       flyReturn = document.activeElement;
       const close = document.getElementById('flyClose');
       if (close) close.focus();
-    } else if (flyReturn) {
-      flyReturn.focus();
-      flyReturn = null;
+    } else {
+      document.querySelectorAll('.top,.app-shell').forEach((el) => { el.inert = false; });
+      if (flyReturn) { flyReturn.focus(); flyReturn = null; }
     }
   }).observe(flyout, { attributes: true, attributeFilter: ['hidden'] });
   document.addEventListener('keydown', (e) => {
@@ -2626,6 +2645,15 @@ async function boot() {
       return;
     }
     if (e.key === 'Escape' && !flyout.hidden) flyout.hidden = true;
+    if (e.key === 'Tab' && !flyout.hidden) {
+      const focusables = [...flyout.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')]
+        .filter((el) => el.offsetParent !== null);
+      if (focusables.length) {
+        const first = focusables[0], last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    }
     if (e.key === 'Escape') {
       const expanded = document.querySelector('.topo-panel.expanded');
       if (expanded) {
@@ -2652,7 +2680,9 @@ async function boot() {
           e.preventDefault();
           netTarget.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         } else {
-          const row = target && target.closest && target.closest('tr[data-eidx],tr[data-aidx],tr[data-cidx],tr[data-idx],tr[data-hidx],tr[data-finding-id]');
+          const sortTh = target && target.closest && target.closest('th[data-k]');
+          if (sortTh) { e.preventDefault(); sortTh.click(); return; }
+          const row = target && target.closest && target.closest('tr[data-eidx],tr[data-aidx],tr[data-cidx],tr[data-idx],tr[data-hidx],tr[data-finding-id],tr[data-v1cid]');
           if (row) { e.preventDefault(); row.click(); }
         }
       }
