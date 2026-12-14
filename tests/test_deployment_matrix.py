@@ -58,6 +58,7 @@ def test_missing_mode_or_failure_fails():
 def test_completed_drill_requires_evidence():
     data = copy.deepcopy(_data())
     data["drills"][0]["status"] = "completed"
+    data["drills"][0]["evidence"] = []
     errors, _ = matrix.verify(data)
     assert any("completed without evidence" in error for error in errors)
 
