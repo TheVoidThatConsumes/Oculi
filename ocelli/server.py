@@ -62,7 +62,7 @@ from . import sbom
 from .init import secure_tls_permissions
 from .wyrm_control import WyrmControl, WyrmControlError
 from .schema import validate_event, ValidationError
-from .contracts import validate_event_contract
+from .contracts import validate_event_contract, validate_producer_identity
 from .storage import Storage, MAX_ATTACHMENT_BYTES
 from .envelope import EnvelopeCipher, EnvelopeError
 from .pgstorage import PostgresStorage, PostgresKeyStore
@@ -264,6 +264,7 @@ def profile_artifact_filename(profile_id: str, ctype: str, disposition: str) -> 
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "Ocelli"
+    strict_contracts = False
     sys_version = ""
     MAX_BODY = 16 * 1024 * 1024
     timeout = 15  # slow/idle request sockets are closed
@@ -1685,7 +1686,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(exc.status or 503, {"error": str(exc)}); return
             self._audit("wyrm_profile_issue", target=str(profile.get("id") or ""),
                         detail={"name": profile.get("name"),
-                                "kind": profile.get("kind")})
+                                "kind": profile.get("kind")}, critical=True)
             self._json(201, {"profile": profile}); return
 
         if path.startswith("/api/wyrm/profiles/") and path.endswith("/rotate"):
@@ -1710,7 +1711,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             except WyrmControlError as exc:
                 self._json(exc.status or 503, {"error": str(exc)}); return
             self._audit("wyrm_profile_rotate", target=profile_id,
-                        detail={"new_id": (result.get("profile") or {}).get("id")})
+                        detail={"new_id": (result.get("profile") or {}).get("id")},
+                        critical=True)
             self._json(201, result); return
 
         if path == "/api/reports":
@@ -1838,7 +1840,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 result = client.delete_profile(profile_id)
             except WyrmControlError as exc:
                 self._json(exc.status or 503, {"error": str(exc)}); return
-            self._audit("wyrm_profile_revoke", target=profile_id)
+            self._audit("wyrm_profile_revoke", target=profile_id,
+                        critical=True)
             self._json(200, result); return
         if path.startswith("/api/objects/"):
             if not self._ok("save_search"):
@@ -2190,6 +2193,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     ev["tenant"] = str(ev.get("tenant") or "default")[:64]
             try:
                 validate_event_contract(ev)
+                if self.strict_contracts:
+                    validate_producer_identity(ev)
             except (ValidationError, TypeError) as exc:
                 rejected.append({
                     "error": str(exc),
@@ -3481,6 +3486,8 @@ def run(config_path: str) -> None:
                              risk_path=control.STATE / "risk.json",
                              wyrm_control=wyrm_control)
     handler.tenant_max_events = tenant_max_events
+    handler.strict_contracts = bool(
+        (cfg.get("ingest") or {}).get("strict_contracts", False))
     handler.tenant_quotas = tenant_quotas
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}
     if rate_cfg.get("enabled", True):

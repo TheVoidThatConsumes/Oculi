@@ -17,7 +17,7 @@ import pytest
 
 from ocelli import agent, collectors, config, init
 from ocelli.auth import Auth, TokenBucketLimiter
-from ocelli.contracts import validate_event_contract
+from ocelli.contracts import validate_event_contract, validate_producer_identity
 from ocelli.schema import ValidationError
 from ocelli.storage import MAX_ATTACHMENT_BYTES, Storage
 
@@ -1857,3 +1857,21 @@ def test_user_passwd_missing_account_is_a_clean_error(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "no such user" in err
     assert "Traceback" not in err
+
+
+def test_strict_producer_identity_requires_id_version_and_registered_source():
+    base = {
+        "event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z",
+        "source": "rsyslog", "host": "h", "id": "e-1",
+        "schema_version": 1, "data": {"message": "x"},
+    }
+    validate_producer_identity(base)
+    for missing in ("id", "schema_version", "source"):
+        bad = dict(base)
+        bad.pop(missing)
+        with pytest.raises(ValidationError):
+            validate_producer_identity(bad)
+    with pytest.raises(ValidationError):
+        validate_producer_identity({**base, "source": "unregistered"})
+    with pytest.raises(ValidationError):
+        validate_producer_identity({**base, "schema_version": 2})

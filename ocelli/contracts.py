@@ -25,6 +25,13 @@ WYRM_SOURCES = WYRM_IDS_SOURCES | WYRM_NIDS_SOURCES | {
 }
 NIDS_EVENT_TYPES = {"alert", "flow", "dns", "tls", "http"}
 
+# Registered producer source names.  Non-strict ingest still accepts an
+# unknown collector with envelope-only validation; strict mode does not.
+KNOWN_SOURCES = frozenset({
+    "suricata", "zeek", "rsyslog", "journald", "auditd", "nft", "fim",
+    "sca", "inventory", "malware", "gossamer", "sigma", "ocelli-agent",
+}) | frozenset(WYRM_SOURCES)
+
 
 def _require_dict(value: Any, label: str) -> dict:
     if not isinstance(value, dict):
@@ -74,6 +81,25 @@ def _reject_rf_identifiers(obj: dict, label: str) -> None:
             raise ValidationError(
                 f"{label} must not contain identity or payload field {key!r}"
             )
+
+
+def validate_producer_identity(
+        event: dict[str, Any],
+        known_sources: frozenset[str] = KNOWN_SOURCES) -> None:
+    """Strict producer contract used when ingest.strict_contracts is on.
+
+    Requires a stable ``id``, a declared ``schema_version``, and a registered
+    ``source`` so dedupe and suppression cannot silently degrade.
+    """
+    _require_string(event.get("id"), "id")
+    version = event.get("schema_version")
+    if version is None:
+        raise ValidationError("schema_version is required")
+    if version != 1:
+        raise ValidationError(f"unsupported schema_version: {version!r}")
+    source = _require_string(event.get("source"), "source")
+    if source not in known_sources:
+        raise ValidationError(f"unregistered source: {source!r}")
 
 
 def validate_event_contract(event: dict[str, Any]) -> None:
