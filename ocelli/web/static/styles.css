@@ -1296,6 +1296,14 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
   .cfrow label{min-width:0;}
   .btn{height:34px;}
 }
+/* Touch devices get a real target floor; compact desktop density stays. */
+@media (pointer:coarse){
+  .btn,.pill,.pg,.mz{min-height:40px;}
+  .iconbtn{width:40px;height:40px;}
+  .panel-toggle{width:34px;height:34px;}
+  .toast-x{padding:6px;}
+  .nav{min-height:44px;}
+}
 @media print{
   .top,.toolbar,.sidenav,.btn,.search,.sel,.modal,.toasts{display:none!important;}
   .shell{padding:0;}

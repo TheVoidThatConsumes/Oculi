@@ -89,7 +89,11 @@ export function renderHealthPanels(state, opts = {}) {
     ${audit.length ? `<table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody>${audit.map((a) => `<tr><td class="dim">${C.esc(a.ts || '')}</td><td>${C.esc(a.actor || '')}</td><td>${C.esc(a.action || '')}</td><td class="dim">${C.esc(a.target || '')}</td><td class="dim mono" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${C.esc(a.detail || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No audit entries visible (admin role required).</div>'}
   </div>`;
 
-  return `${collectors}
+  const statusBanner = state.statusError
+    ? C.callout('bad', 'Server status is unavailable',
+      `${C.esc(state.statusError)} Values below may be missing or last known.`)
+    : '';
+  return `${statusBanner}${collectors}
     ${opts.runtime === false ? '' : runtime}
     ${opts.risk === false ? '' : riskPanel}
     ${opts.detections === false ? '' : detectionPanel}

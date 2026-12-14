@@ -642,9 +642,10 @@ export async function loadStatusData(force = false) {
       const [status, audit, detections] = await Promise.all([
         api.status(), api.audit(50), api.detections(),
       ]);
-      store.set({ status, audit, detections, statusAt: Date.now() });
+      store.set({ status, audit, detections, statusAt: Date.now(), statusError: null });
     } catch (e) {
-      store.set({ status: null, audit: [], detections: null, statusAt: Date.now(), statusError: api.errorText(e, 'Server status is unavailable.') });
+      // Keep last-known data instead of presenting a failed fetch as zeros.
+      store.set({ statusError: api.errorText(e, 'Server status is unavailable.'), statusAt: Date.now() });
     }
   })().finally(() => { statusPromise = null; });
   return statusPromise;
