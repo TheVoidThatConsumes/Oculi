@@ -63,7 +63,8 @@ retention window cannot be deduplicated. Keep producer replay windows
 
 `ingest.strict_contracts` (default `false`) additionally rejects events without
 a stable `id`, a declared `schema_version`, or a registered `source`. Turn it on
-only after producers adopt the contract.
+only after producers adopt the contract: for Wyrmwood that means deploying
+`46e0c19`, which validates `id`/`schema_version`/`source` at outbox enqueue.
 
 List views and CSV exports mask the fields above (registrable domain, URL
 origin, initial-only user, OUI-only MAC, basename); the event detail keeps full
