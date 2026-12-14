@@ -192,3 +192,49 @@ def test_vault_bad_token_is_rejected(vault_server: str):
     provider = VaultTransitProvider(vault_server, "wrong")
     with pytest.raises(EnvelopeError):
         provider.wrap("tenant-a", b"x" * 32)
+
+
+def test_local_kek_rejects_permissive_or_symlinked_files(tmp_path: Path):
+    permissive = tmp_path / "kek-permissive.bin"
+    permissive.write_bytes(b"k" * 32)
+    permissive.chmod(0o644)
+    with pytest.raises(EnvelopeError, match="group/world"):
+        LocalKeyProvider(permissive)
+
+    target = tmp_path / "kek-real.bin"
+    target.write_bytes(b"k" * 32)
+    target.chmod(0o600)
+    link = tmp_path / "kek-link.bin"
+    link.symlink_to(target)
+    with pytest.raises(EnvelopeError, match="regular file"):
+        LocalKeyProvider(link)
+
+
+def test_vault_requires_https_off_loopback(tmp_path: Path):
+    with pytest.raises(ValueError, match="https"):
+        VaultTransitProvider("http://vault.example:8200", "t")
+    assert VaultTransitProvider("http://127.0.0.1:8200", "t").addr.endswith("8200")
+    assert VaultTransitProvider("https://vault.example:8200", "t").addr
+
+
+def test_vault_token_file_permissions_are_enforced(tmp_path: Path):
+    token = tmp_path / "vault.token"
+    token.write_text("secret-token")
+    token.chmod(0o644)
+    cfg = {
+        "provider": "vault",
+        "vault": {"addr": "https://vault.example:8200",
+                  "token_file": str(token)},
+        "key_store": str(tmp_path / "keys.json"),
+    }
+    with pytest.raises(EnvelopeError, match="group/world"):
+        EnvelopeCipher.from_config(cfg)
+
+
+def test_key_store_save_leaves_no_fixed_temp_and_is_private(tmp_path: Path):
+    path = tmp_path / "keys.json"
+    store = FileKeyStore(path)
+    provider = LocalKeyProvider(tmp_path / "kek.bin")
+    store.put("tenant-a", provider.wrap("tenant-a", b"x" * 32))
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert list(tmp_path.glob("keys.json.*.tmp")) == []

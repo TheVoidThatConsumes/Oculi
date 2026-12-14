@@ -19,9 +19,12 @@ import json
 import os
 import secrets
 import ssl
+import stat
+import tempfile
 import threading
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -63,6 +66,19 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+def _check_secret_file(path: Path, *, label: str) -> None:
+    """Refuse a symlinked or group/world-readable secret file."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise EnvelopeError(f"{label} must be a regular file: {path}")
+    if info.st_mode & 0o077:
+        raise EnvelopeError(
+            f"{label} must not be group/world accessible (chmod 600): {path}")
+
+
 class LocalKeyProvider:
     """Air-gapped provider: a 32-byte root KEK in a 0600 file.
 
@@ -73,6 +89,7 @@ class LocalKeyProvider:
     def __init__(self, key_file: str | Path):
         self.path = Path(key_file)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        _check_secret_file(self.path, label="local KEK")
         if self.path.exists():
             raw = self.path.read_bytes()
             if len(raw) != 32:
@@ -131,6 +148,11 @@ class VaultTransitProvider:
                  cafile: str | None = None, timeout: float = 10.0):
         if not addr.startswith(("https://", "http://")):
             raise ValueError("Vault addr must be an http(s) URL")
+        parts = urlsplit(addr)
+        if parts.scheme == "http" and (parts.hostname or "").lower() not in (
+                "127.0.0.1", "::1", "localhost"):
+            raise ValueError(
+                "Vault addr must use https for non-loopback hosts")
         if not token:
             raise ValueError("Vault token is required")
         self.addr = addr.rstrip("/")
@@ -235,18 +257,27 @@ class FileKeyStore:
         return data if isinstance(data, dict) else {}
 
     def _save(self, data: dict[str, Any]) -> None:
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd, name = tempfile.mkstemp(
+            prefix=self.path.name + ".", suffix=".tmp",
+            dir=str(self.path.parent))
+        tmp = Path(name)
         try:
-            os.write(fd, json.dumps(data, sort_keys=True).encode())
-            os.fsync(fd)
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(json.dumps(data, sort_keys=True).encode())
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path)
+            dir_fd = os.open(self.path.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
         finally:
-            os.close(fd)
-        os.replace(tmp, self.path)
-        try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+            try:
+                tmp.unlink()
+            except FileNotFoundError:
+                pass
 
     def get(self, tenant: str, key_id: str | None = None) -> WrappedKey | None:
         with self._lock:
@@ -531,7 +562,9 @@ class EnvelopeCipher:
             if not token and vcfg.get("token_env"):
                 token = os.environ.get(str(vcfg["token_env"]))
             if not token and vcfg.get("token_file"):
-                token = Path(str(vcfg["token_file"])).read_text().strip()
+                token_path = Path(str(vcfg["token_file"]))
+                _check_secret_file(token_path, label="Vault token file")
+                token = token_path.read_text().strip()
             if not token:
                 raise EnvelopeError("Vault token not found")
             provider = VaultTransitProvider(
