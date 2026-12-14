@@ -212,7 +212,7 @@ Add this to `server.json`:
 ```json
 "wyrm": {
   "enabled": true,
-  "base_url": "http://127.0.0.1:8787/api/v1",
+  "base_url": "http://127.0.0.1:6666/api/v1",
   "token_file": "/etc/ocelli/wyrm-control.token",
   "timeout": 10
 }

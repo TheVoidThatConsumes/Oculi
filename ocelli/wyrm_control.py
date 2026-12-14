@@ -53,7 +53,7 @@ class WyrmControl:
     def __init__(self, cfg: dict | None):
         cfg = dict(cfg or {})
         self.base_url = str(cfg.get("base_url") or
-                            "http://127.0.0.1:8787/api/v1").rstrip("/")
+                            "http://127.0.0.1:6666/api/v1").rstrip("/")
         self.token_file = str(cfg.get("token_file") or "").strip()
         self.timeout = max(2.0, min(float(cfg.get("timeout", 10)), 30.0))
         self.enabled = bool(cfg.get("enabled", True))
