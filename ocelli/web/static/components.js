@@ -38,7 +38,7 @@ export function severityBar(items) {
 }
 
 export function panel(title, body, extra = '', action = '') {
-  return `<section class="panel" ${extra}><div class="panel-head"><h3>${esc(title)}</h3><div class="panel-controls">${action ? `<div class="panel-action">${action}</div>` : ''}</div></div>${body}</section>`;
+  return `<section class="panel" ${extra}><div class="panel-head"><h2>${esc(title)}</h2><div class="panel-controls">${action ? `<div class="panel-action">${action}</div>` : ''}</div></div>${body}</section>`;
 }
 
 export function pagehead(eyebrow, title, sub = '', actions = '') {

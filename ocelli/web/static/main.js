@@ -802,7 +802,7 @@ function wirePanels() {
     // Keep the collapse control with the panel's own actions instead of
     // letting space-between push the action toward the middle.
     (head.querySelector(':scope > .panel-controls') || head).appendChild(btn);
-    const title = head.querySelector(':scope > h3');
+    const title = head.querySelector(':scope > h3, :scope > h2');
     if (title) {
       title.classList.add('panel-toggle-label');
       title.addEventListener('click', () => {
