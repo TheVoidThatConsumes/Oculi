@@ -539,7 +539,8 @@ function protoName(d) {
   return str(d.app_proto).toUpperCase() || str(d.proto).toUpperCase();
 }
 
-export function summarizeEvent(ev) {
+export function summarizeEvent(ev, opts = {}) {
+  const mask = !!opts.mask;
   const d = asObject(ev && ev.data);
   const type = String((ev && ev.event_type) || 'event');
   switch (type) {
@@ -549,7 +550,8 @@ export function summarizeEvent(ev) {
       const dns = asObject(d.dns);
       const query = str(dns.query) || str(asObject(Array.isArray(dns.queries) ? dns.queries[0] : null).rrname);
       const result = str(dns.rcode);
-      return summary(query ? (result ? `${query} → ${result}` : `${query} lookup`) : 'DNS lookup');
+      const shown = mask ? maskDomain(query) : query;
+      return summary(shown ? (result ? `${shown} → ${result}` : `${shown} lookup`) : 'DNS lookup');
     }
     case 'http': {
       const h = asObject(d.http);
@@ -563,13 +565,15 @@ export function summarizeEvent(ev) {
         target = parts[0] + '/…/' + parts[parts.length - 1];
       }
       const status = str(h.status);
+      if (mask && target) target = host || maskUrl(target);
       return summary((method ? method + ' ' : '') + (target || 'HTTP request') + (status ? ` → ${status}` : ''));
     }
     case 'tls': {
       const tls = asObject(d.tls);
       const sni = str(tls.sni);
       const version = str(tls.version);
-      return summary(sni ? `TLS ${sni}${version ? ' · ' + version : ''}` : 'TLS session');
+      const shown = mask ? maskDomain(sni) : sni;
+      return summary(shown ? `TLS ${shown}${version ? ' · ' + version : ''}` : 'TLS session');
     }
     case 'ssh': {
       const ssh = asObject(d.ssh);
@@ -746,5 +750,74 @@ export function flattenEventData(ev, limit = 90) {
     out.push([prefix, clip(node, 320)]);
   };
   walk(asObject(ev && ev.data), '', 0);
+  return out;
+}
+
+
+// ---- presentation masking -------------------------------------------------
+// Raw metadata stays in storage; these helpers only reduce what list views
+// and exports show. The event detail keeps the full value for authorized use.
+const _MULTI_LABEL = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au',
+  'co.jp', 'co.nz', 'co.in', 'co.za', 'com.br', 'com.cn', 'com.mx',
+]);
+
+export function maskDomain(raw) {
+  const host = String(raw || '').trim().replace(/\.$/, '');
+  if (!host) return host;
+  const parts = host.split('.');
+  if (parts.length <= 2) return host;
+  const two = parts.slice(-2).join('.');
+  const keep = _MULTI_LABEL.has(two) ? 3 : 2;
+  return parts.slice(-keep).join('.');
+}
+
+export function maskUrl(raw) {
+  const value = String(raw || '');
+  try {
+    return new URL(value).origin;
+  } catch (_) {
+    return value.split(/[?#]/)[0];
+  }
+}
+
+export function maskUser(raw) {
+  const value = String(raw || '');
+  return value ? value.slice(0, 1) + '…' : value;
+}
+
+export function maskMac(raw) {
+  const value = String(raw || '');
+  const parts = value.split(':');
+  if (parts.length !== 6) return value;
+  return parts.slice(0, 3).join(':') + ':xx:xx:xx';
+}
+
+export function maskPath(raw) {
+  const value = String(raw || '');
+  const base = value.split('/').filter(Boolean).pop();
+  return base ? '…/' + base : value;
+}
+
+export function maskEventData(value, depth = 0, parentKey = '') {
+  if (depth > 32) return value;
+  if (Array.isArray(value)) return value.map((item) => maskEventData(item, depth + 1, parentKey));
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    const k = key.toLowerCase();
+    if (item && typeof item === 'object') {
+      out[key] = maskEventData(item, depth + 1, k);
+    } else if (typeof item === 'string') {
+      if (k === 'url' || k === 'http_url') out[key] = maskUrl(item);
+      else if (k === 'sni' || k === 'dns_query' || (k === 'query' && parentKey === 'dns')) out[key] = maskDomain(item);
+      else if (k === 'user' || k === 'username') out[key] = maskUser(item);
+      else if (k === 'mac' || k.endsWith('_mac') || k === 'bssid') out[key] = maskMac(item);
+      else if (k === 'path' || k === 'file_path') out[key] = maskPath(item);
+      else out[key] = item;
+    } else {
+      out[key] = item;
+    }
+  }
   return out;
 }

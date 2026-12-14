@@ -18,7 +18,7 @@ import { renderScOverview } from './views/sc_overview.js';
 import { renderNetwork } from './views/network.js';
 import { renderDependencies } from './views/dependencies.js';
 import * as C from './components.js';
-import { summarizeEvent, flattenEventData } from './lib/format.js';
+import { summarizeEvent, flattenEventData, maskEventData } from './lib/format.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2354,7 +2354,7 @@ async function exportCsv() {
       }
     } catch (_) { /* fall back to the current page */ }
     rows = [['timestamp', 'event_type', 'source', 'host', 'data']].concat(
-      h.map((e) => [e.timestamp || '', e.event_type, e.source || '', e.host || '', JSON.stringify(e.data || {})]),
+      h.map((e) => [e.timestamp || '', e.event_type, e.source || '', e.host || '', JSON.stringify(maskEventData(e.data || {}))]),
     );
   }
   // Quote cells and neutralise spreadsheet formulas (=, +, -, @) so an
