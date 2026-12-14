@@ -602,11 +602,17 @@ td.loc{font-family:var(--mono);font-size:11px;color:var(--muted);word-break:brea
 .edgealertbody{padding:10px;}
 .edgeactions{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px;}
 .edgeactions .pill{cursor:pointer;}
-.kv{display:flex;flex-direction:column;gap:0;font-size:11.5px;}
-.kv>div{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--border-soft);}
-.kv>div:last-child{border-bottom:0;}
-.kv span{color:var(--muted);}
-.kv b{color:var(--text);font-weight:500;text-align:right;word-break:break-word;}
+/* One rendering for both legacy shapes: rows wrapped in <div>, or a flat
+   span/b sequence. display:contents lets the flat cells join the same grid. */
+.kv{
+  display:grid;grid-template-columns:auto minmax(0,1fr);
+  column-gap:14px;align-items:baseline;font-size:11.5px;
+}
+.kv>div{display:contents;}
+.kv>div>span,.kv>span{color:var(--muted);padding:6px 0;border-bottom:1px solid var(--border-soft);}
+.kv>div>b,.kv>b{color:var(--text);font-weight:500;text-align:right;word-break:break-word;padding:6px 0;border-bottom:1px solid var(--border-soft);}
+.kv>div:last-child>span,.kv>div:last-child>b{border-bottom:0;}
+.kv>:nth-last-child(-n+2){border-bottom:0;}
 
 /* ===== compact utilities ===== */
 .mnote{font-size:11.5px;color:var(--muted);line-height:1.45;margin-top:8px;}
