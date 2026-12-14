@@ -1034,7 +1034,8 @@ def _cmd_content(args) -> int:
             try:
                 pack = storage.install_content_pack(
                     manifest, actor=actor,
-                    source=str(Path(args.pack).resolve()))
+                    source=str(Path(args.pack).resolve()),
+                    replace=bool(getattr(args, "replace", False)))
             except ValueError as exc:
                 print(f"content install: {exc}", file=sys.stderr)
                 return 1
@@ -1872,6 +1873,9 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Ed25519 PEM public key for pack.json.sig")
     p_cinstall.add_argument("--config", default=_config_path())
     p_cinstall.add_argument("--actor", default=None)
+    p_cinstall.add_argument("--replace", action="store_true",
+                            help="replace the same pack version with a "
+                                 "corrected digest")
     p_cinstall.add_argument("--json", action="store_true")
     p_cinstall.set_defaults(func=_cmd_content)
 

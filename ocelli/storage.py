@@ -1894,7 +1894,8 @@ class Storage:
 
     def install_content_pack(self, manifest: dict, *, actor: str = "system",
                              source: str | None = None,
-                             allow_downgrade: bool = False) -> dict:
+                             allow_downgrade: bool = False,
+                             replace: bool = False) -> dict:
         """Install or activate a verified pack. Idempotent for same digest."""
         pack_id, name, version, digest = self._content_pack_fields(manifest)
         rules = manifest.get("rules") if isinstance(
@@ -1921,9 +1922,67 @@ class Storage:
                 (pack_id, version)).fetchone()
             if existing:
                 if str(existing["pack_sha256"]) != digest:
-                    raise ValueError(
-                        "content pack version already exists with a different "
-                        "digest")
+                    if not replace:
+                        raise ValueError(
+                            "content pack version already exists with a "
+                            "different digest; use --replace to install the "
+                            "corrected pack")
+                    with self._conn:
+                        self._conn.execute(
+                            "UPDATE content_packs SET active=0 WHERE name=?",
+                            (name,))
+                        self._conn.execute(
+                            "UPDATE content_packs SET name=?, pack_sha256=?, "
+                            "manifest=?, active=1, installed_at=datetime('now'), "
+                            "installed_by=?, source=? "
+                            "WHERE pack_id=? AND version=?",
+                            (name, digest, body, str(actor), source,
+                             pack_id, version))
+                        self._conn.execute(
+                            "DELETE FROM content_rules "
+                            "WHERE pack_id=? AND version=?", (pack_id, version))
+                        self._conn.execute(
+                            "DELETE FROM content_correlations "
+                            "WHERE pack_id=? AND version=?", (pack_id, version))
+                        for item in rules:
+                            if not isinstance(item, dict):
+                                continue
+                            self._conn.execute(
+                                "INSERT OR REPLACE INTO content_rules "
+                                "(pack_id, version, rule_id, name, title, "
+                                "source, owner, status, revision, file, fixture) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                (pack_id, version, str(item.get("id") or ""),
+                                 item.get("name"), item.get("title"),
+                                 item.get("source"), item.get("owner"),
+                                 item.get("status"), item.get("sha256"),
+                                 item.get("file"), item.get("fixture")))
+                        for item in correlations:
+                            if not isinstance(item, dict):
+                                continue
+                            self._conn.execute(
+                                "INSERT OR REPLACE INTO content_correlations "
+                                "(pack_id, version, correlation_id, name, title, "
+                                "type, owner, revision, file, fixture) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (pack_id, version, str(item.get("id") or ""),
+                                 item.get("name"), item.get("title"),
+                                 item.get("type"), item.get("owner"),
+                                 item.get("sha256"), item.get("file"),
+                                 item.get("fixture")))
+                        self._conn.execute(
+                            "INSERT INTO content_installs "
+                            "(pack_id, version, pack_sha256, installed_by, "
+                            "source, action) VALUES (?,?,?,?,?,?)",
+                            (pack_id, version, digest, str(actor), source,
+                             "replace"))
+                    replaced = self._conn.execute(
+                        "SELECT * FROM content_packs "
+                        "WHERE pack_id=? AND version=?",
+                        (pack_id, version)).fetchone()
+                    detail = self._content_pack_detail(replaced)
+                    detail["upgrade"] = diff
+                    return detail
                 if existing["active"]:
                     detail = self._content_pack_detail(existing)
                     detail["upgrade"] = diff

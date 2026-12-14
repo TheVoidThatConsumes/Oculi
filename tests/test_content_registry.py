@@ -122,7 +122,8 @@ def test_valid_pack_verifies(tmp_path: Path):
     assert result["ok"] is True, result["errors"]
     assert result["counts"] == {
         "files": 2, "rules": 1, "correlations": 1, "deprecated": 0}
-    assert result["fixtures"] == {"executed": 1, "skipped": 0}
+    assert result["fixtures"] == {"executed": 1, "skipped": 0,
+                                   "correlations_skipped": 1}
     assert load_pack(root)["pack_id"] == result["pack_id"]
 
 
@@ -497,6 +498,27 @@ def test_api_reads_content_registry(tmp_path: Path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+        storage.close()
+
+
+def test_storage_replaces_corrected_pack_same_version(tmp_path: Path):
+    from ocelli.storage import Storage
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    storage = Storage(tmp_path / "events.db")
+    try:
+        storage.install_content_pack(manifest, actor="tester")
+        corrected = json.loads(json.dumps(manifest))
+        corrected["pack_sha256"] = "d" * 64
+        replaced = storage.install_content_pack(
+            corrected, actor="tester", replace=True)
+        assert replaced["pack_sha256"] == "d" * 64
+        registry = storage.content_registry()
+        assert len(registry["packs"]) == 1
+        assert [row["action"] for row in registry["installs"]] == [
+            "replace", "install"]
+    finally:
         storage.close()
 
 
