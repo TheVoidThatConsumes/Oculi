@@ -574,3 +574,26 @@ def test_open_storage_uses_postgres_key_store(pg, tmp_path: Path):
         assert s.query(tenant="default")[0]["id"] == "factory-1"
     finally:
         s.close()
+
+
+def test_postgres_audit_chain_detects_tampering(pg, tmp_path: Path):
+    admin_dsn, app_dsn = pg
+    cipher = _cipher(tmp_path)
+    s = PostgresStorage(app_dsn, envelope=cipher, tenant="tenant-a")
+    admin = PostgresStorage(admin_dsn, envelope=cipher)
+    try:
+        s.audit("tester", "chain-a", "tgt", {"i": 1})
+        s.audit("tester", "chain-b", "tgt", {"i": 2})
+        clean = admin.verify_audit_chain()
+        assert clean["ok"] is True
+        assert clean["checked"] >= 2
+        with s._cur("tenant-a") as cur:
+            cur.execute(
+                "UPDATE audit_log SET detail=%s::jsonb WHERE action='chain-b'",
+                ('{"i": 9}',))
+        bad = admin.verify_audit_chain()
+        assert bad["ok"] is False
+        assert bad["reason"] == "entry_hash mismatch"
+    finally:
+        s.close()
+        admin.close()

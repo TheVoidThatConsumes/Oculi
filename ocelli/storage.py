@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import sanitize
+from .auditlog import GENESIS, audit_hash
 
 
 # Field names reach SQLite's json_extract() as a JSON path.  Allowing quotes,
@@ -2155,14 +2156,6 @@ class Storage:
         return {"active": active, "packs": packs, "installs": installs}
 
     # ---- audit trail ----
-    @staticmethod
-    def _audit_hash(prev_hash: str, ts: str, actor: str, action: str,
-                    target: str | None, detail: str | None,
-                    tenant: str) -> str:
-        body = json.dumps([ts, actor, action, target, detail, tenant],
-                          separators=(",", ":"), sort_keys=True)
-        return hashlib.sha256((prev_hash + "\n" + body).encode()).hexdigest()
-
     def audit(self, actor: str, action: str, target: str | None = None,
               detail=None, tenant: str = "default") -> None:
         if isinstance(detail, (dict, list)):
@@ -2179,8 +2172,8 @@ class Storage:
                 "SELECT entry_hash FROM audit_log ORDER BY id DESC LIMIT 1"
             ).fetchone()
             prev_hash = (row["entry_hash"] if row and row["entry_hash"]
-                         else "0" * 64)
-            entry_hash = self._audit_hash(
+                         else GENESIS)
+            entry_hash = audit_hash(
                 prev_hash, ts, actor_s, action_s, target, detail_s, tenant_s)
             self._conn.execute(
                 "INSERT INTO audit_log "
@@ -2212,7 +2205,7 @@ class Storage:
         for row in rows:
             if not row["entry_hash"]:
                 continue
-            expected = self._audit_hash(
+            expected = audit_hash(
                 row["prev_hash"] or "", row["ts"], row["actor"], row["action"],
                 row["target"], row["detail"], row["tenant"])
             if prev is not None and row["prev_hash"] != prev:

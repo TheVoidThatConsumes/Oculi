@@ -157,6 +157,9 @@ CREATE TABLE IF NOT EXISTS audit_log (
     target    TEXT,
     detail    JSONB
 );
+-- Tamper-evidence columns; idempotent for existing clusters.
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS prev_hash TEXT;
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS entry_hash TEXT;
 
 CREATE TABLE IF NOT EXISTS alert_index (
     tenant_id     TEXT NOT NULL REFERENCES tenants(id),

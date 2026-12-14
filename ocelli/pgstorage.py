@@ -28,6 +28,7 @@ from .storage import (
     Storage, MAX_ATTACHMENT_BYTES, _SOURCE_STALE_AFTER,
 )
 from . import sanitize
+from .auditlog import GENESIS, audit_hash
 from .envelope import EnvelopeCipher, EnvelopeError
 
 
@@ -1345,16 +1346,72 @@ class PostgresStorage(Storage):
             self._health_cache[key] = (now_ts, [dict(row) for row in out])
         return out
 
+    # Serialize chain writers across connections/processes.
+    _AUDIT_CHAIN_LOCK = 0x0C3111A0
+
     def audit(self, actor: str, action: str, target: str | None = None,
               detail=None, tenant: str | None = None) -> None:
+        tenant_id = self._tenant(tenant)
+        actor_s = str(actor)[:200]
+        action_s = str(action)[:100]
+        target_s = str(target)[:500] if target else None
+        if isinstance(detail, (dict, list)):
+            detail_obj = detail
+        elif detail is None:
+            detail_obj = {}
+        else:
+            detail_obj = str(detail)
+        detail_s = json.dumps(detail_obj, sort_keys=True)
+        ts = datetime.datetime.now(
+            datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         with self._cur(tenant) as cur:
-            self._ensure_tenant(cur, self._tenant(tenant))
+            self._ensure_tenant(cur, tenant_id)
+            cur.execute("SELECT pg_advisory_xact_lock(%s)",
+                        (self._AUDIT_CHAIN_LOCK,))
+            cur.execute("SELECT entry_hash FROM audit_log ORDER BY id DESC LIMIT 1")
+            last = cur.fetchone()
+            prev_hash = (dict(last).get("entry_hash") if last else None) or GENESIS
+            entry_hash = audit_hash(prev_hash, ts, actor_s, action_s,
+                                    target_s, detail_s, tenant_id)
             cur.execute(
-                "INSERT INTO audit_log(tenant_id,actor,action,target,detail) "
-                "VALUES (%s,%s,%s,%s,%s::jsonb)",
-                (self._tenant(tenant), str(actor)[:200], str(action)[:100],
-                 (str(target)[:500] if target else None),
-                 _dump(detail or {})))
+                "INSERT INTO audit_log(tenant_id,ts,actor,action,target,detail,"
+                "prev_hash,entry_hash) VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s)",
+                (tenant_id, ts, actor_s, action_s, target_s, detail_s,
+                 prev_hash, entry_hash))
+
+    def verify_audit_chain(self, tenant: str | None = None,
+                           limit: int = 10000) -> dict:
+        """Check the hash chain of audit rows visible to this tenant."""
+        limit = max(1, min(int(limit), 100000))
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT id,ts,actor,action,target,detail,tenant_id,"
+                "prev_hash,entry_hash FROM audit_log ORDER BY id ASC LIMIT %s",
+                (limit,))
+            rows = [dict(r) for r in cur.fetchall()]
+        prev = None
+        checked = 0
+        for row in rows:
+            if not row.get("entry_hash"):
+                continue
+            ts = _iso(row["ts"])
+            if ts and "T" in ts:
+                ts = ts.replace("T", " ")[:19]
+            detail = row.get("detail")
+            if detail is not None:
+                detail = json.dumps(detail, sort_keys=True)
+            expected = audit_hash(
+                row.get("prev_hash") or "", ts, row["actor"], row["action"],
+                row["target"], detail, row["tenant_id"])
+            if prev is not None and row.get("prev_hash") != prev:
+                return {"ok": False, "checked": checked, "bad_id": row["id"],
+                        "reason": "prev_hash mismatch"}
+            if row["entry_hash"] != expected:
+                return {"ok": False, "checked": checked, "bad_id": row["id"],
+                        "reason": "entry_hash mismatch"}
+            prev = row["entry_hash"]
+            checked += 1
+        return {"ok": True, "checked": checked, "head": prev}
 
     def list_audit(self, limit: int = 500,
                    tenant: str | None = None) -> list[dict]:
