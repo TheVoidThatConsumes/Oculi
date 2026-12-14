@@ -7,6 +7,7 @@ those bytes instead of dropping the whole event or crashing the request.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # Keep tab, newline, and carriage return: they are ordinary in logs.  Replace
@@ -51,4 +52,45 @@ def sanitize_json(value: Any, depth: int = 0) -> Any:
 def sanitize_event(event: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(event, dict):
         return event
-    return sanitize_json(event)
+    return _redact_json(sanitize_json(event))
+
+
+# Conservative secret patterns.  These only redact credential-shaped values;
+# the producer is still responsible for not putting secrets in event fields.
+_SECRET_PATTERNS = (
+    (re.compile(
+        r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)"
+        r"\b\s*[=:]\s*([^\s&;,]+)"), r"\1=[REDACTED]"),
+    (re.compile(
+        r"(?i)\b(authorization)\b\s*[:=]\s*(bearer|basic)\s+[A-Za-z0-9._~+/=-]+"),
+     r"\1 \2 [REDACTED]"),
+    (re.compile(
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+        re.S), "[REDACTED PRIVATE KEY]"),
+    (re.compile(
+        r"(?i)([?&](?:password|passwd|token|api[_-]?key|secret)=)[^&\s]+"),
+     r"\1[REDACTED]"),
+    (re.compile(r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
+)
+
+
+def redact_secrets(value: str) -> str:
+    """Replace credential-shaped substrings with an explicit marker."""
+    if not value:
+        return value
+    for pattern, replacement in _SECRET_PATTERNS:
+        value = pattern.sub(replacement, value)
+    return value
+
+
+def _redact_json(value: Any, depth: int = 0) -> Any:
+    if depth > 32:
+        return value
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, dict):
+        return {key: _redact_json(item, depth + 1)
+                for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact_json(item, depth + 1) for item in value]
+    return value

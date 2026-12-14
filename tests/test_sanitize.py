@@ -40,3 +40,24 @@ def test_sqlite_storage_accepts_binary_http_method(tmp_path):
         assert "\x00" not in json.dumps(rows[0])
     finally:
         storage.close()
+
+
+def test_redact_secrets_is_conservative():
+    cases = {
+        "login password=hunter2 user=bob": "login password=[REDACTED] user=bob",
+        "Authorization: Bearer abc.def-123": "Authorization Bearer [REDACTED]",
+        "GET /x?token=abc123&ok=1": "GET /x?token=[REDACTED]&ok=1",
+        "proxy=http://user:pass@example.test/": "proxy=http://[REDACTED]@example.test/",
+        "message with no secret": "message with no secret",
+    }
+    for raw, want in cases.items():
+        assert sanitize.redact_secrets(raw) == want
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----"
+    assert sanitize.redact_secrets(pem) == "[REDACTED PRIVATE KEY]"
+
+
+def test_sanitize_event_redacts_nested_credentials():
+    cleaned = sanitize.sanitize_event(
+        {"data": {"message": "token=abc", "http": {"url": "https://u:p@h/x"}}})
+    assert cleaned["data"]["message"] == "token=[REDACTED]"
+    assert cleaned["data"]["http"]["url"] == "https://[REDACTED]@h/x"
