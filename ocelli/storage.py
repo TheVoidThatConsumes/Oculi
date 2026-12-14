@@ -760,6 +760,60 @@ class Storage:
                 pass
             return cur.rowcount
 
+    def redact_metadata(self, days: int, *, dry_run: bool = True,
+                        batch: int = 500, actor: str = "system") -> dict:
+        """Age out sensitive metadata while preserving identity fields.
+
+        Events older than ``days`` have their payload rewritten in place with
+        the shared redaction rules. Identity/index fields (event id, tenant,
+        timestamp, type, source, host) are kept so deduplication and tenancy
+        continue to work. Dry-run is the default.
+        """
+        from .privacy import redact_event_payload
+        days = max(1, int(days))
+        batch = max(1, min(int(batch), 5000))
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+        stats: dict = {"cutoff": cutoff, "dry_run": bool(dry_run),
+                       "scanned": 0, "changed_events": 0, "fields": {},
+                       "batches": 0}
+        last_id = 0
+        while True:
+            with self._lock:
+                rows = self._conn.execute(
+                    "SELECT id, payload FROM events WHERE id > ? AND ts < ? "
+                    "ORDER BY id LIMIT ?", (last_id, cutoff, batch)).fetchall()
+            if not rows:
+                break
+            updates = []
+            for row in rows:
+                last_id = row["id"]
+                stats["scanned"] += 1
+                try:
+                    event = json.loads(row["payload"])
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                clean, fields = redact_event_payload(event)
+                if not fields:
+                    continue
+                stats["changed_events"] += 1
+                for key, count in fields.items():
+                    stats["fields"][key] = stats["fields"].get(key, 0) + count
+                updates.append((json.dumps(clean, separators=(",", ":")),
+                                row["id"]))
+            stats["batches"] += 1
+            if updates and not dry_run:
+                with self._lock:
+                    self._conn.executemany(
+                        "UPDATE events SET payload=? WHERE id=?", updates)
+                    self._conn.commit()
+                self.audit(actor, "privacy_redact",
+                           target=f"through-id-{last_id}",
+                           detail={"changed": len(updates),
+                                   "cutoff": cutoff},
+                           tenant="default")
+        return stats
+
     def prune(self) -> int:
         """Drop events older than the retention window. Returns rows removed."""
         # Ingest normalizes timestamps to ``...Z``; compare in the same format

@@ -86,9 +86,19 @@ Display and export masking is server-configured:
 values for that tenant. The event detail keeps full values either way for
 authorized users. Invalid values fall back to `standard`.
 
-A metadata **redaction** job (rewriting stored metadata after N days) is not
-implemented. It needs an explicit retention rule and confirmation because it
-irreversibly changes historical events: the recommended shape is a
-`--dry-run` default, an explicit confirmation token, an audit entry per batch,
-and a rule that never redacts inside the active dedupe/retention window unless
-the event itself is also expired.
+A metadata **redaction** job is available:
+
+```bash
+# dry run (default); reads the storage backend from the Ocelli config
+python scripts/redact_metadata.py --config /etc/ocelli/server.json --days 14
+
+# real run: a verified state archive and the explicit token are required
+python scripts/redact_metadata.py --config /etc/ocelli/server.json --days 14 \
+  --backup /var/backups/wyrm-state-YYYY-MM-DD.tgz --confirm REDACT
+```
+
+Set `privacy.metadata_retention_days` to make the day count the default. The
+job keeps identity/index fields (`id`, tenant, timestamp, type, source, host,
+sensor), rewrites the sensitive dimensions, commits in bounded batches, and
+writes one audit entry per batch. Run it from a timer only after the first
+confirmed run.
