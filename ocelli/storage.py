@@ -236,6 +236,12 @@ class Storage:
                     "DEFAULT 'default'")
             except sqlite3.OperationalError:
                 pass  # already present
+        for column in ("prev_hash", "entry_hash"):
+            try:
+                self._conn.execute(
+                    f"ALTER TABLE audit_log ADD COLUMN {column} TEXT")
+            except sqlite3.OperationalError:
+                pass  # already present
         try:
             self._conn.execute("ALTER TABLE events ADD COLUMN tenant TEXT")
         except sqlite3.OperationalError:
@@ -295,7 +301,9 @@ class Storage:
                 action  TEXT NOT NULL,
                 target  TEXT,
                 detail  TEXT,
-                tenant  TEXT NOT NULL DEFAULT 'default'
+                tenant  TEXT NOT NULL DEFAULT 'default',
+                prev_hash TEXT,
+                entry_hash TEXT
             )
             """
         )
@@ -2147,25 +2155,75 @@ class Storage:
         return {"active": active, "packs": packs, "installs": installs}
 
     # ---- audit trail ----
+    @staticmethod
+    def _audit_hash(prev_hash: str, ts: str, actor: str, action: str,
+                    target: str | None, detail: str | None,
+                    tenant: str) -> str:
+        body = json.dumps([ts, actor, action, target, detail, tenant],
+                          separators=(",", ":"), sort_keys=True)
+        return hashlib.sha256((prev_hash + "\n" + body).encode()).hexdigest()
+
     def audit(self, actor: str, action: str, target: str | None = None,
               detail=None, tenant: str = "default") -> None:
         if isinstance(detail, (dict, list)):
             detail = json.dumps(detail, sort_keys=True)
         elif detail is not None:
             detail = str(detail)
+        actor_s = str(actor)
+        action_s = str(action)
+        detail_s = detail[:2000] if detail else None
+        tenant_s = str(tenant or "default")[:64]
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         with self._lock:
+            row = self._conn.execute(
+                "SELECT entry_hash FROM audit_log ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            prev_hash = (row["entry_hash"] if row and row["entry_hash"]
+                         else "0" * 64)
+            entry_hash = self._audit_hash(
+                prev_hash, ts, actor_s, action_s, target, detail_s, tenant_s)
             self._conn.execute(
-                "INSERT INTO audit_log (actor, action, target, detail, tenant) "
-                "VALUES (?,?,?,?,?)",
-                (str(actor), str(action), target,
-                 detail[:2000] if detail else None,
-                 str(tenant or "default")[:64]),
+                "INSERT INTO audit_log "
+                "(ts, actor, action, target, detail, tenant, prev_hash, entry_hash) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (ts, actor_s, action_s, target, detail_s, tenant_s,
+                 prev_hash, entry_hash),
             )
             self._conn.execute(
                 "DELETE FROM audit_log WHERE id NOT IN "
                 "(SELECT id FROM audit_log ORDER BY id DESC LIMIT 10000)"
             )
             self._conn.commit()
+
+    def verify_audit_chain(self) -> dict:
+        """Check the tamper-evident hash chain of retained audit rows.
+
+        Rows written before the chain existed have no ``entry_hash`` and are
+        skipped. The retention cap can remove the oldest link, so the first
+        hashed row is accepted as a chain start.
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, ts, actor, action, target, detail, tenant, "
+                "prev_hash, entry_hash FROM audit_log ORDER BY id ASC"
+            ).fetchall()
+        prev: str | None = None
+        checked = 0
+        for row in rows:
+            if not row["entry_hash"]:
+                continue
+            expected = self._audit_hash(
+                row["prev_hash"] or "", row["ts"], row["actor"], row["action"],
+                row["target"], row["detail"], row["tenant"])
+            if prev is not None and row["prev_hash"] != prev:
+                return {"ok": False, "checked": checked, "bad_id": row["id"],
+                        "reason": "prev_hash mismatch"}
+            if row["entry_hash"] != expected:
+                return {"ok": False, "checked": checked, "bad_id": row["id"],
+                        "reason": "entry_hash mismatch"}
+            prev = row["entry_hash"]
+            checked += 1
+        return {"ok": True, "checked": checked, "head": prev}
 
     def list_audit(self, limit: int = 500,
                    tenant: str | None = None) -> list[dict]:

@@ -356,3 +356,32 @@ def test_report_sbom_diff(tmp_path):
         assert d["added"][0]["name"] == "c"
         assert d["removed"][0]["name"] == "a"
         assert d["changed"][0]["direction"] == "upgrade"
+
+
+def test_schema_version_is_validated():
+    base = {
+        "event_type": "syslog", "timestamp": "2026-12-03T12:00:00Z",
+        "source": "rsyslog", "host": "h", "data": {"message": "x"},
+    }
+    validate_event({**base, "schema_version": 1})
+    with pytest.raises(ValidationError):
+        validate_event({**base, "schema_version": 0})
+    with pytest.raises(ValidationError):
+        validate_event({**base, "schema_version": 2})
+
+
+def test_audit_chain_detects_tampering():
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            for i in range(3):
+                s.audit("tester", f"act{i}", "target", {"i": i})
+            clean = s.verify_audit_chain()
+            assert clean["ok"] is True
+            assert clean["checked"] == 3
+            s._conn.execute(
+                "UPDATE audit_log SET detail=? WHERE id=2", ('{"i": 99}',))
+            s._conn.commit()
+            bad = s.verify_audit_chain()
+            assert bad["ok"] is False
+            assert bad["bad_id"] == 2
+            assert bad["reason"] == "entry_hash mismatch"
