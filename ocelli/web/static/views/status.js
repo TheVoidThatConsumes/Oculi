@@ -76,12 +76,12 @@ export function renderHealthPanels(state, opts = {}) {
 
   const detectionPanel = `<div class="panel"><h3>Detection coverage · ${C.esc(String((state.detections && state.detections.sigma) || 0))} Sigma · ${C.esc(String((state.detections && state.detections.correlation) || 0))} correlation</h3>
     ${detCov.total_rules ? `<div class="det-summary">ATT&amp;CK: <b>${C.esc(String(detCov.tagged_rules || 0))}</b> tagged / ${C.esc(String(detCov.total_rules || 0))} rules · <b>${C.esc(String((detCov.techniques || []).length))}</b> techniques across <b>${C.esc(String((detCov.tactics || []).filter((t) => t.rules > 0).length))}</b> tactics</div>` : ''}
-    <table><thead><tr><th>Rule ID</th><th>Title</th><th>Type</th><th>Level</th><th>Tags</th><th>Mode</th></tr></thead><tbody>${detRows}</tbody></table>
+    <table class="table-scroll"><thead><tr><th>Rule ID</th><th>Title</th><th>Type</th><th>Level</th><th>Tags</th><th>Mode</th></tr></thead><tbody>${detRows}</tbody></table>
     <div class="mnote">Loaded from the bundled pack plus configured rule directories. Windowed rules keep their state in the server process.</div>
   </div>`;
 
   const rejectPanel = `<div class="panel"><h3>Recent ingest rejects</h3>
-    ${(ingest.recent_rejects || []).length ? `<table><thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Error</th></tr></thead><tbody>${(ingest.recent_rejects || []).slice().reverse().map((r) => `<tr><td class="dim">${C.esc(ago(r.time))}</td><td>${C.esc(r.event_type || '')}</td><td class="dim">${C.esc(r.source || '')}</td><td class="dim">${C.esc(r.error || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No rejected events since this server started.</div>'}
+    ${(ingest.recent_rejects || []).length ? `<table class="table-scroll"><thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Error</th></tr></thead><tbody>${(ingest.recent_rejects || []).slice().reverse().map((r) => `<tr><td class="dim">${C.esc(ago(r.time))}</td><td>${C.esc(r.event_type || '')}</td><td class="dim">${C.esc(r.source || '')}</td><td class="dim">${C.esc(r.error || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No rejected events since this server started.</div>'}
     <div class="mnote">Validation failures are persisted (last 500) and the newest 100 are shown.</div>
   </div>`;
 

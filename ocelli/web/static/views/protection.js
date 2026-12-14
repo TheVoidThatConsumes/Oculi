@@ -366,7 +366,7 @@ function snapshotTable(p) {
     <td class="row-actions"><button type="button" class="btn" data-protection-restore="${i}">Restore</button></td>
   </tr>`).join('');
   return `<div class="panel"><h3>Restore points</h3>
-    ${p.snapshots.length ? `<table><thead><tr><th>Snapshot</th><th>Created</th><th>Host</th><th>Size</th><th>Paths</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : C.emptyState('No restore points',
+    ${p.snapshots.length ? `<table class="table-scroll"><thead><tr><th>Snapshot</th><th>Created</th><th>Host</th><th>Size</th><th>Paths</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : C.emptyState('No restore points',
       'No snapshots are visible from the control plane. Run a backup only after the target and recovery kit are in place.',
       '<button type="button" class="btn" data-protection-backup>Backup now</button>')}
     <div class="mnote">Restore stages the selected snapshot into a recovery area; it does not overwrite live data in this control plane. Review the staged data before switching anything over.</div>

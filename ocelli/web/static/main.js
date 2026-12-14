@@ -791,7 +791,9 @@ function wirePanels() {
       togglePanel(panel);
       btn.setAttribute('aria-label', panel.classList.contains('collapsed') ? 'Expand section' : 'Collapse section');
     });
-    head.appendChild(btn);
+    // Keep the collapse control with the panel's own actions instead of
+    // letting space-between push the action toward the middle.
+    (head.querySelector(':scope > .panel-controls') || head).appendChild(btn);
     const title = head.querySelector(':scope > h3');
     if (title) {
       title.classList.add('panel-toggle-label');
@@ -2601,6 +2603,7 @@ async function boot() {
   new MutationObserver(() => {
     document.body.classList.toggle('modal-open', !flyout.hidden);
     if (!flyout.hidden) {
+      labelTables(flyout);
       flyReturn = document.activeElement;
       const close = document.getElementById('flyClose');
       if (close) close.focus();
