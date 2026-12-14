@@ -379,8 +379,14 @@ function vpnProfileRows(profiles) {
       : p.kind === 'ikev2-psk-sswan' ? 'IKEv2 (PSK, strongSwan app)'
       : String(p.kind || 'not reported');
     const id = String(p.id || '');
+    // Two directions of one event: the superseded row carries rotated_to,
+    // the replacement returned by the control response carries rotated_from.
+    const rotation = [
+      p.rotated_to ? `rotated to ${String(p.rotated_to).slice(0, 12)}…` : '',
+      p.rotated_from ? `rotated from ${String(p.rotated_from).slice(0, 12)}…` : '',
+    ].filter(Boolean).join(' · ');
     return `<tr>
-      <td class="ti">${C.esc(p.name || 'unnamed')}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}</div></td>
+      <td class="ti">${C.esc(p.name || 'unnamed')}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}${rotation ? ` · ${C.esc(rotation)}` : ''}</div></td>
       <td>${C.esc(kind)}</td>
       <td class="mono dim">${C.esc(p.endpoint || 'not reported')}</td>
       <td>${C.statusPill(state, label)}</td>
