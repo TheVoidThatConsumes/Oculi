@@ -60,3 +60,12 @@ Event deduplication uses the stable `id` (tenant-scoped unique index). It only
 survives while the event is retained: a producer replaying an event after the
 retention window cannot be deduplicated. Keep producer replay windows
 (`outbox_replay_max_days` on Wyrmwood) below Ocelli's retention period.
+
+`ingest.strict_contracts` (default `false`) additionally rejects events without
+a stable `id`, a declared `schema_version`, or a registered `source`. Turn it on
+only after producers adopt the contract.
+
+List views and CSV exports mask the fields above (registrable domain, URL
+origin, initial-only user, OUI-only MAC, basename); the event detail keeps full
+values for authorized users. A tenant-configurable masking policy and a
+metadata redaction job are still future work.
