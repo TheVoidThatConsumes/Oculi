@@ -30,7 +30,7 @@ Ocelli does the same thing, without the pricing, the cloud, or the weight:
 ## Quick start
 
 ```bash
-pip install ocelli
+pip install oculi
 ocelli up
 ```
 
@@ -72,7 +72,7 @@ sudo ocelli init --role server --shared \
 Optional extras reuse suite parts on demand (nothing is a hard dependency):
 
 ```bash
-pip install ocelli[full]   # all detection add-ons (suricata/sigma/yara/geoip)
+pip install oculi[full]   # all detection add-ons (suricata/sigma/yara/geoip)
 # Gossamer Web's Supply Chain tab loads reports produced separately by gossamer-suite.
 ```
 
@@ -176,7 +176,7 @@ local `users.json` password login when `disable_local` is true. OAuth 2.1
 deprecates the password grant, so leave it off when a browser redirect or
 another SSO flow is acceptable.
 
-SAML 2.0 SP-initiated login is available with `pip install ocelli[saml]`:
+SAML 2.0 SP-initiated login is available with `pip install oculi[saml]`:
 
 ```json
 "saml": {
@@ -320,7 +320,7 @@ ocelli rules test --config server.json --limit 20000 --json
   streams retained events oldest-first as JSONL (`0600`).
   `--format bulk --index ocelli-events` emits OpenSearch bulk NDJSON for
   reindexing; `--since`/`--until` bound the range, and an existing output
-  requires `--force`. `--format parquet` requires `pip install ocelli[parquet]`.
+  requires `--force`. `--format parquet` requires `pip install oculi[parquet]`.
 - **Cold archive** — `ocelli archive --config server.json --before 2026-10-01
   --output-dir /var/lib/ocelli/cold --format parquet --yes` writes a verified
   cold file first, then removes those events from hot SQLite. `--dry-run`
@@ -556,7 +556,7 @@ fetch only — nothing is downloaded automatically.
 
 The **Gossamer Web** dashboard belongs to the gossamer-suite; Ocelli *consumes*
 it and ships a synced release snapshot under `ocelli/web` so a normal
-`pip install ocelli` always has a working UI. Ocelli resolves the Web directory
+`pip install oculi` always has a working UI. Ocelli resolves the Web directory
 in this order:
 
 1. `web.dir` in the server config

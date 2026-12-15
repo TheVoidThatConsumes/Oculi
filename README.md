@@ -30,7 +30,7 @@ are a planned architecture, not a claim in this release.
 Requires Python 3.12 or newer.
 
 ```bash
-pip install ocelli
+pip install oculi
 ocelli up
 ```
 

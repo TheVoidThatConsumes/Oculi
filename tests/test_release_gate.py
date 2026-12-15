@@ -23,7 +23,7 @@ def _run(dist: Path, *args: str, env: dict | None = None):
 def _make_dist(tmp_path: Path) -> Path:
     dist = tmp_path / "dist"
     dist.mkdir()
-    wheel = dist / "ocelli-0.1.0-py3-none-any.whl"
+    wheel = dist / "oculi-0.1.0-py3-none-any.whl"
     wheel.write_bytes(b"fake wheel bytes")
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
     (dist / "SHA256SUMS").write_text(f"{digest}  {wheel.name}\n")
@@ -44,7 +44,7 @@ def test_missing_checksums_fails_closed(tmp_path: Path):
         pytest.skip("bash is not available")
     dist = tmp_path / "dist"
     dist.mkdir()
-    (dist / "ocelli-0.1.0-py3-none-any.whl").write_bytes(b"x")
+    (dist / "oculi-0.1.0-py3-none-any.whl").write_bytes(b"x")
     proc = _run(dist)
     assert proc.returncode != 0
     assert "sha256sums is missing" in proc.stderr.lower()
@@ -54,7 +54,7 @@ def test_tampered_checksum_fails_closed(tmp_path: Path):
     if not shutil.which("bash"):
         pytest.skip("bash is not available")
     dist = _make_dist(tmp_path)
-    (dist / "ocelli-0.1.0-py3-none-any.whl").write_bytes(b"tampered")
+    (dist / "oculi-0.1.0-py3-none-any.whl").write_bytes(b"tampered")
     proc = _run(dist, "--checksums-only")
     assert proc.returncode != 0
     assert "checksum" in proc.stderr.lower()
@@ -100,7 +100,7 @@ def test_signed_release_passes_and_wrong_key_fails(tmp_path: Path):
     pubkey = tmp_path / "pub.asc"
     pubkey.write_text(exported.stdout)
 
-    for artifact in (dist / "ocelli-0.1.0-py3-none-any.whl", dist / "SHA256SUMS"):
+    for artifact in (dist / "oculi-0.1.0-py3-none-any.whl", dist / "SHA256SUMS"):
         signed = gpg("--yes", "--armor", "--detach-sign", str(artifact))
         assert signed.returncode == 0, signed.stderr
 
