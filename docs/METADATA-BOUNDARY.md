@@ -108,8 +108,21 @@ python scripts/redact_metadata.py --config /etc/ocelli/server.json --days 14 \
 Set `privacy.metadata_retention_days` to make the day count the default. The
 job keeps identity/index fields (`id`, tenant, timestamp, type, source, host,
 sensor), rewrites the sensitive dimensions, commits in bounded batches, and
-writes one audit entry per batch. Run it from a timer only after the first
-confirmed run.
+writes one audit entry per batch.
+
+For the recurring run, use the wrapper instead of the job directly:
+
+```bash
+python scripts/redact_metadata_daily.py --config /etc/ocelli/server.json
+```
+
+It takes a consistent SQLite copy through the backup API, archives it
+(`<state>/redaction-backups/events-*.tar.gz`, latest 7 kept), and passes it to
+the job, which refuses a real run without a verified backup. The first
+confirmed run on 2026-12-15 redacted 13,407 events in 29 audited batches;
+identity fields were verified identical against the pre-run backup and every
+remaining payload parsed as JSON. A systemd user timer
+(`ocelli-redact.timer`, daily, persistent) runs it with lingering enabled.
 
 PostgreSQL is supported through the same script: it rewrites `payload_meta`
 per tenant (`--tenant` or every tenant visible to the connecting role). The
