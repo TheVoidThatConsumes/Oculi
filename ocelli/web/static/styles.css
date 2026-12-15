@@ -1450,3 +1450,11 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .wyrm-verify #wyrmVpnVerifyResult.ok{color:var(--success);}
 .wyrm-verify #wyrmVpnVerifyResult.warn{color:var(--warn);}
 .wyrm-verify #wyrmVpnVerifyResult.bad{color:var(--crit);}
+
+/* Shared chart tooltip (data-tip), positioned by main.js. */
+.chart-tip{position:fixed;z-index:300;left:0;top:0;max-width:280px;pointer-events:none;
+  background:var(--surface-inverse);color:#fff;border-radius:6px;padding:5px 8px;
+  font-size:11px;line-height:1.35;box-shadow:var(--shadow-md);opacity:0;
+  transform:translateY(2px);transition:opacity .08s ease;}
+[data-mode="dark"] .chart-tip{background:var(--surface-3);color:var(--text);border:1px solid var(--border);}
+.chart-tip.on{opacity:1;transform:none;}

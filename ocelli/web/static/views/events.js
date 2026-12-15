@@ -33,6 +33,7 @@ export function renderEvents(state) {
     e.host ? `host: ${e.host}` : '',
     e.source ? `source: ${e.source}` : '',
     e.q ? `search: ${e.q}` : '',
+    e.bucket && e.bucket.since ? `time: ${e.bucket.since}${e.bucket.until ? ' – ' + e.bucket.until : ''}` : '',
   ].filter(Boolean);
   const rows = hits.map((ev, i) => {
     const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
@@ -52,7 +53,7 @@ export function renderEvents(state) {
       ${C.stat('Page', total ? page + 1 : 0, { sub: total ? `of ${pages}` : '' })}
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Filter by event type</h2><div class="panel-action"><button class="btn" type="button" data-event-clear="1">Clear filters</button></div></div>
+      <div class="panel-head"><h2>Filter by event type</h2><div class="panel-actions"><button class="btn" type="button" data-event-clear="1">Clear filters</button>${e.bucket ? '<button class="btn" type="button" data-event-bucket-clear="1">Clear time bucket</button>' : ''}</div></div>
       <div class="pills">${pills || '<span class="dim">no event types in range</span>'}</div>
       ${activeFilters.length ? `<div class="activefilters"><span>Active:</span>${activeFilters.map((x) => `<span class="filter-tag">${C.esc(x)}</span>`).join('')}</div>` : '<div class="table-hint">Use the search box and time range above. Click a type to filter this list.</div>'}
     </div>

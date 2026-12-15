@@ -33,7 +33,7 @@ export function sparkline(values, color = 'var(--primary)') {
 
 export function severityBar(items) {
   const total = items.reduce((a, b) => a + b.count, 0) || 1;
-  const bar = items.map((i) => `<span class="sevseg sev-${esc(i.key)}" style="width:${(i.count / total) * 100}%" title="${esc(i.key)}: ${i.count}"><i></i></span>`).join('');
+  const bar = items.map((i) => `<span class="sevseg sev-${esc(i.key)}" style="width:${(i.count / total) * 100}%" title="${esc(i.key)}: ${i.count}" data-tip="${esc(i.key)}: ${i.count}"><i></i></span>`).join('');
   const legend = items.map((i) => `<span class="sevlg"><b class="sev-${esc(i.key)}">${i.count}</b> ${esc(i.key)}</span>`).join('');
   const label = 'Severity distribution: ' + items.map((i) => `${i.key} ${i.count}`).join(', ');
   return `<div class="sevbar" role="img" aria-label="${esc(label)}">${bar}</div><div class="sevlegend">${legend}</div>`;
@@ -65,14 +65,14 @@ export function donut(items) {
     const frac = it.count / total, a1 = a + frac * 2 * Math.PI, large = frac > 0.5 ? 1 : 0;
     const x0 = cx + R * Math.cos(a), y0 = cy + R * Math.sin(a), x1 = cx + R * Math.cos(a1), y1 = cy + R * Math.sin(a1);
     const xi0 = cx + r * Math.cos(a1), yi0 = cy + r * Math.sin(a1), xi1 = cx + r * Math.cos(a), yi1 = cy + r * Math.sin(a);
-    arcs += `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A ${R} ${R} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L ${xi0.toFixed(1)} ${yi0.toFixed(1)} A ${r} ${r} 0 ${large} 0 ${xi1.toFixed(1)} ${yi1.toFixed(1)} Z" fill="${PAL[i % PAL.length]}"><title>${esc(it.key)}: ${it.count}</title></path>`;
+    arcs += `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A ${R} ${R} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L ${xi0.toFixed(1)} ${yi0.toFixed(1)} A ${r} ${r} 0 ${large} 0 ${xi1.toFixed(1)} ${yi1.toFixed(1)} Z" fill="${PAL[i % PAL.length]}" data-tip="${esc(it.key)}: ${it.count}"><title>${esc(it.key)}: ${it.count}</title></path>`;
     a = a1;
   });
   if (rest) {
     const frac = rest / total, a1 = a + frac * 2 * Math.PI, large = frac > 0.5 ? 1 : 0;
     const x0 = cx + R * Math.cos(a), y0 = cy + R * Math.sin(a), x1 = cx + R * Math.cos(a1), y1 = cy + R * Math.sin(a1);
     const xi0 = cx + r * Math.cos(a1), yi0 = cy + r * Math.sin(a1), xi1 = cx + r * Math.cos(a), yi1 = cy + r * Math.sin(a);
-    arcs += `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A ${R} ${R} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L ${xi0.toFixed(1)} ${yi0.toFixed(1)} A ${r} ${r} 0 ${large} 0 ${xi1.toFixed(1)} ${yi1.toFixed(1)} Z" fill="var(--faint)"><title>other: ${rest}</title></path>`;
+    arcs += `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A ${R} ${R} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L ${xi0.toFixed(1)} ${yi0.toFixed(1)} A ${r} ${r} 0 ${large} 0 ${xi1.toFixed(1)} ${yi1.toFixed(1)} Z" fill="var(--faint)" data-tip="other: ${rest}"><title>other: ${rest}</title></path>`;
   }
   const legend = shown.map((it, i) => `<div class="lg"><span class="sw" style="background:${PAL[i % PAL.length]}"></span>${esc(it.key)} <b style="color:var(--text)">${it.count}</b></div>`).join('')
     + (rest ? `<div class="lg"><span class="sw" style="background:var(--faint)"></span>other <b style="color:var(--text)">${rest}</b></div>` : '');
@@ -87,7 +87,7 @@ export function radial(items) {
   items.slice(0, 14).forEach((it, i) => {
     const ang = (i / n) * 2 * Math.PI - Math.PI / 2, len = 10 + (it.count / max) * 54;
     const x0 = cx + 10 * Math.cos(ang), y0 = cy + 10 * Math.sin(ang), x1 = cx + len * Math.cos(ang), y1 = cy + len * Math.sin(ang);
-    out += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${PAL[i % PAL.length]}" stroke-width="5" stroke-linecap="round"><title>${esc(it.key)}: ${it.count}</title></line>`;
+    out += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${PAL[i % PAL.length]}" stroke-width="5" stroke-linecap="round" data-tip="${esc(it.key)}: ${it.count}"><title>${esc(it.key)}: ${it.count}</title></line>`;
   });
   const legend = items.slice(0, 8).map((it, i) => `<div class="lg"><span class="sw" style="background:${PAL[i % PAL.length]}"></span>${esc(it.key)} <b style="color:var(--text)">${it.count}</b></div>`).join('');
   const label = 'Radial summary: ' + (items.slice(0, 8).map((it) => `${it.key} ${it.count}`).join(', ') || 'no data');
@@ -104,6 +104,8 @@ export function histStacked(buckets) {
   const W = 560, H = 150, PL = 30, PB = 16, PT = 6, PR = 6, plotW = W - PL - PR, plotH = H - PT - PB;
   const max = Math.max(1, ...buckets.map((b) => b.count));
   const bw = plotW / buckets.length;
+  const multiDay = (() => { const a = new Date(buckets[0].key), b = new Date(buckets[buckets.length - 1].key); return !isNaN(a) && !isNaN(b) && a.toDateString() !== b.toDateString(); })();
+  const fmt = (t) => { const d = new Date(t); if (isNaN(d)) return t; return multiDay ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
   let bars = '';
   buckets.forEach((b, i) => {
     const s = b.series || { events: b.count }; let y = PT + plotH;
@@ -114,7 +116,8 @@ export function histStacked(buckets) {
       if (!v) return;
       const bh = (v / max) * plotH; y -= bh;
       const col = k === 'alert' ? 'var(--crit)' : k === 'other' ? 'var(--faint)' : PAL[si % PAL.length];
-      bars += `<rect x="${(PL + i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="${col}"><title>${esc(k)} ×${v}</title></rect>`;
+      const bucketEnd = (buckets[i + 1] || {}).key || '';
+      bars += `<rect x="${(PL + i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="${col}" data-bucket="${esc(b.key)}" data-bucket-end="${esc(bucketEnd)}" data-tip="${esc(k)} · ${v} at ${esc(fmt(b.key))}"><title>${esc(k)} ×${v}</title></rect>`;
     });
   });
   let grid = '';
@@ -123,8 +126,6 @@ export function histStacked(buckets) {
     grid += `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W - PR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
     grid += `<text x="${PL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9">${Math.round((max * g) / 2)}</text>`;
   }
-  const multiDay = (() => { const a = new Date(buckets[0].key), b = new Date(buckets[buckets.length - 1].key); return !isNaN(a) && !isNaN(b) && a.toDateString() !== b.toDateString(); })();
-  const fmt = (t) => { const d = new Date(t); if (isNaN(d)) return t; return multiDay ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
   grid += `<text x="${PL}" y="${H - 3}" fill="var(--faint)" font-size="9">${fmt(buckets[0].key)}</text>`;
   grid += `<text x="${W - PR}" y="${H - 3}" text-anchor="end" fill="var(--faint)" font-size="9">${fmt(buckets[buckets.length - 1].key)}</text>`;
   const legend = series.map((k, si) => `<span class="lg"><span class="sw" style="background:${k === 'alert' ? 'var(--crit)' : k === 'other' ? 'var(--faint)' : PAL[si % PAL.length]}"></span>${esc(k)}</span>`).join('');
@@ -138,7 +139,7 @@ export function histBars(buckets) {
   const bw = plotW / buckets.length; let bars = '', grid = '';
   buckets.forEach((b, i) => {
     const bh = (b.count / max) * plotH;
-    bars += `<rect x="${(PL + i * bw + 1).toFixed(1)}" y="${(PT + plotH - bh).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="var(--primary)" opacity="0.9"><title>${esc(b.key)}: ${b.count}</title></rect>`;
+    bars += `<rect x="${(PL + i * bw + 1).toFixed(1)}" y="${(PT + plotH - bh).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="var(--primary)" opacity="0.9" data-tip="${esc(b.key)}: ${b.count}"><title>${esc(b.key)}: ${b.count}</title></rect>`;
   });
   for (let g = 0; g <= 2; g++) {
     const y = PT + plotH - (g / 2) * plotH;

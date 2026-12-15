@@ -42,6 +42,35 @@ function applyMode(mode) {
   }
 }
 applyMode(document.documentElement.dataset.mode || 'light');
+function wireChartTips() {
+  const tip = document.createElement('div');
+  tip.className = 'chart-tip';
+  document.body.appendChild(tip);
+  const place = (e) => {
+    const pad = 12, w = tip.offsetWidth, h = tip.offsetHeight;
+    const cx = e.clientX || 0, cy = e.clientY || 0;
+    let x = cx + pad, y = cy + pad;
+    if (x + w > innerWidth - 8) x = Math.max(8, cx - w - pad);
+    if (y + h > innerHeight - 8) y = Math.max(8, cy - h - pad);
+    tip.style.left = `${x}px`;
+    tip.style.top = `${y}px`;
+  };
+  document.addEventListener('pointerover', (e) => {
+    const el = e.target.closest && e.target.closest('[data-tip]');
+    if (!el) return;
+    tip.textContent = el.dataset.tip;
+    tip.classList.add('on');
+    place(e);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (tip.classList.contains('on') && e.target.closest && e.target.closest('[data-tip]')) place(e);
+  });
+  document.addEventListener('pointerout', (e) => {
+    if (e.target.closest && e.target.closest('[data-tip]')) tip.classList.remove('on');
+  });
+}
+wireChartTips();
+
 
 function currentSearch() {
   const st = s();
@@ -312,6 +341,10 @@ async function loadEvents() {
   if (e.host) q.host = e.host;
   if (e.source) q.source = e.source;
   const since = sinceISO(s().range); if (since) q.since = since;
+  if (e.bucket && e.bucket.since) {
+    q.since = e.bucket.since;
+    if (e.bucket.until) q.until = e.bucket.until;
+  }
   store.set({ events: { ...s().events, searching: true, error: null } });
   try {
     store.set({ events: {
@@ -2280,6 +2313,13 @@ function onClick(e) {
   if (tab) { setNavOpen(false); router.go(tab.dataset.view === 'sc' ? 'sc-overview' : 'overview'); return; }
   const pill = e.target.closest('.pill[data-type]'); if (pill) { store.set({ eventType: s().eventType === pill.dataset.type ? '' : pill.dataset.type, page: 0 }); load(); return; }
   const pg = e.target.closest('.pg[data-pg]'); if (pg) { store.set({ page: Math.max(0, s().page + parseInt(pg.dataset.pg)) }); load(); return; }
+  const bucket = e.target.closest('[data-bucket]');
+  if (bucket && s().view === 'events') {
+    store.set({ events: { ...s().events, bucket: { since: bucket.dataset.bucket, until: bucket.dataset.bucketEnd || '' }, page: 0 } });
+    load(); return;
+  }
+  const clearBucket = e.target.closest('[data-event-bucket-clear]');
+  if (clearBucket) { store.set({ events: { ...s().events, bucket: null, page: 0 } }); load(); return; }
   const th = e.target.closest('th[data-k]');
   if (th) {
     const k = th.dataset.k;
