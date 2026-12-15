@@ -925,7 +925,7 @@ class Storage:
     def search(self, *, q=None, event_type=None, event_types=None, source=None, host=None,
                since=None, until=None, size=50, offset=0, sort="ts",
                order="desc", aggs=None, interval=60, filters=None,
-               tenant=None):
+               ack_status=None, tenant=None):
         try:
             size = int(size)
             offset = int(offset)
@@ -996,6 +996,18 @@ class Storage:
             clause, qparams = self._text_filter(q)
             clauses.append(clause)
             params.extend(qparams)
+        if ack_status:
+            status = str(ack_status).strip().lower()
+            if status not in {"open", "ack", "closed"}:
+                raise ValueError("ack_status must be open, ack or closed")
+            if status == "open":
+                clauses.append(
+                    "id NOT IN (SELECT eid FROM alert_state "
+                    "WHERE status IN ('ack','closed'))")
+            else:
+                clauses.append(
+                    "id IN (SELECT eid FROM alert_state WHERE status=?)")
+                params.append(status)
         for f in (filters or []):
             if not isinstance(f, dict):
                 continue

@@ -1458,3 +1458,13 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
   transform:translateY(2px);transition:opacity .08s ease;}
 [data-mode="dark"] .chart-tip{background:var(--surface-3);color:var(--text);border:1px solid var(--border);}
 .chart-tip.on{opacity:1;transform:none;}
+
+/* Alert queue: row selection and bulk actions. */
+.pick{width:34px;}
+.pick input{width:15px;height:15px;accent-color:var(--primary);cursor:pointer;vertical-align:middle;}
+.queuefilters{padding:10px 16px;border-bottom:1px solid var(--border-soft);}
+.bulkbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 16px;
+  background:var(--primary-soft);border-bottom:1px solid var(--border-soft);font-size:12px;}
+.bulkbar[hidden]{display:none;}
+.bulkbar .btn{height:26px;}
+#app tbody tr.sel{background:var(--primary-soft);}

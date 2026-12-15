@@ -385,3 +385,20 @@ def test_audit_chain_detects_tampering():
             assert bad["ok"] is False
             assert bad["bad_id"] == 2
             assert bad["reason"] == "entry_hash mismatch"
+
+
+def test_search_filters_by_alert_ack_status(tmp_path: Path):
+    with Storage(tmp_path / "e.db") as s:
+        ids = [
+            s.insert(_ev("alert", f"2026-11-30T12:0{i}:00Z",
+                         {"alert": {"signature": f"a{i}"}}))
+            for i in range(3)
+        ]
+        s.set_alert_states([ids[1]], status="ack")
+        s.set_alert_states([ids[2]], status="closed")
+        assert s.search(event_type="alert", ack_status="open")["total"] == 1
+        assert s.search(event_type="alert", ack_status="ack")["total"] == 1
+        assert s.search(event_type="alert", ack_status="closed")["total"] == 1
+        assert s.search(event_type="alert")["total"] == 3
+        with pytest.raises(ValueError):
+            s.search(ack_status="bogus")

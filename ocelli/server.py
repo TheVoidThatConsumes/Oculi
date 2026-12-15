@@ -1500,6 +1500,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     sort=body.get("sort", "ts"), order=body.get("order", "desc"),
                     aggs=body.get("aggs"), interval=body.get("interval", 60),
                     filters=body.get("filters"),
+                    ack_status=body.get("ack_status"),
                     tenant=self._tenant_filter(),
                 )
             except (TypeError, ValueError) as exc:

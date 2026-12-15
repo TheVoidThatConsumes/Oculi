@@ -385,6 +385,7 @@ async function loadAlerts(live = false) {
   };
   if (a.q) q.q = a.q;
   if (a.severity) q.filters = [{ field: 'data.alert.severity_label', op: 'eq', value: a.severity }];
+  if (a.ackStatus) q.ack_status = a.ackStatus;
   const since = sinceISO(s().range); if (since) q.since = since;
   if (!live) store.set({ alerts: { ...s().alerts, searching: true, error: null } });
   try {
@@ -400,6 +401,24 @@ async function loadAlerts(live = false) {
     store.set({ alerts: {
       ...s().alerts, error: api.errorText(e, 'Alerts could not be loaded.'), searching: false,
     } });
+  }
+}
+
+function syncAlertSelection(root) {
+  if (!root) return;
+  const a = s().alerts || {};
+  const bar = root.querySelector('[data-bulkbar]');
+  if (bar) {
+    bar.hidden = !(a.selected || []).length;
+    const n = bar.querySelector('[data-bulk-count]');
+    if (n) n.textContent = String((a.selected || []).length);
+  }
+  const boxes = [...root.querySelectorAll('[data-alert-select]')];
+  const all = root.querySelector('[data-alert-selectall]');
+  if (all && boxes.length) {
+    const checked = boxes.filter((b) => b.checked).length;
+    all.checked = checked === boxes.length;
+    all.indeterminate = checked > 0 && checked < boxes.length;
   }
 }
 
@@ -579,6 +598,7 @@ function applyHash() {
     patch.alerts = {
       ...(s().alerts || {}),
       q: params.get('q') || '', severity: params.get('sev') || '',
+      ackStatus: params.get('status') || '',
       page: parseInt(params.get('page') || '0', 10) || 0,
     };
   }
@@ -629,6 +649,7 @@ function syncHash() {
   } else if (s().view === 'alerts') {
     if (s().alerts && s().alerts.q) p.set('q', s().alerts.q);
     if (s().alerts && s().alerts.severity) p.set('sev', s().alerts.severity);
+    if (s().alerts && s().alerts.ackStatus) p.set('status', s().alerts.ackStatus);
     if (s().alerts && s().alerts.page) p.set('page', String(s().alerts.page));
   } else if (s().view === 'events') {
     if (s().events && s().events.q) p.set('q', s().events.q);
@@ -661,7 +682,7 @@ function syncHash() {
   if (location.hash !== h) history.replaceState(null, '', h);
 }
 function wireChips(root) {
-  root.querySelectorAll('.pill[data-type],.pill[data-alert-sev],.pill[data-event-type]')
+  root.querySelectorAll('.pill[data-type],.pill[data-alert-sev],.pill[data-alert-status],.pill[data-event-type]')
     .forEach((chip) => {
       chip.setAttribute('role', 'button');
       chip.setAttribute('tabindex', '0');
@@ -2141,7 +2162,13 @@ function onClick(e) {
   if (alertSev) {
     const a = s().alerts || {};
     a.severity = a.severity === alertSev.dataset.alertSev ? '' : alertSev.dataset.alertSev;
-    a.page = 0; store.set({ alerts: { ...a } }); loadAlerts(); return;
+    a.page = 0; a.selected = []; store.set({ alerts: { ...a } }); loadAlerts(); return;
+  }
+  const alertStatus = e.target.closest('[data-alert-status]');
+  if (alertStatus) {
+    const a = s().alerts || {};
+    a.ackStatus = a.ackStatus === alertStatus.dataset.alertStatus ? '' : alertStatus.dataset.alertStatus;
+    a.page = 0; a.selected = []; store.set({ alerts: { ...a } }); loadAlerts(); return;
   }
   const alertSearch = e.target.closest('[data-alert-search]');
   if (alertSearch) {
@@ -2150,7 +2177,7 @@ function onClick(e) {
   }
   const alertClear = e.target.closest('[data-alert-clear]');
   if (alertClear) {
-    store.set({ alerts: { ...(s().alerts || {}), q: '', severity: '', page: 0, data: undefined, summary: undefined, error: null } });
+    store.set({ alerts: { ...(s().alerts || {}), q: '', severity: '', ackStatus: '', selected: [], page: 0, data: undefined, summary: undefined, error: null } });
     syncControls();
     loadAlerts();
     return;
@@ -2170,6 +2197,7 @@ function onClick(e) {
   const alertPg = e.target.closest('[data-alert-pg]');
   if (alertPg) {
     const a = s().alerts || {}; a.page = Math.max(0, (a.page || 0) + parseInt(alertPg.dataset.alertPg, 10));
+    a.selected = [];
     store.set({ alerts: { ...a } }); loadAlerts(); return;
   }
   const alertSig = e.target.closest('[data-alert-sig]');
@@ -2294,6 +2322,61 @@ function onClick(e) {
       await api.deleteObject(huntDel.dataset.huntDel);
       const h = s().hunt || {}; h.saved = await api.listObjects('hunt'); store.set({ hunt: { ...h } });
       C.toast('Hunt deleted.', 'ok');
+    })();
+    return;
+  }
+  const alertSelect = e.target.closest('[data-alert-select]');
+  if (alertSelect) {
+    const a = s().alerts || {};
+    const selected = new Set((a.selected || []).map(String));
+    const eid = String(alertSelect.dataset.alertSelect);
+    if (alertSelect.checked) selected.add(eid); else selected.delete(eid);
+    a.selected = [...selected];
+    const tr = alertSelect.closest('tr');
+    if (tr) tr.classList.toggle('sel', alertSelect.checked);
+    syncAlertSelection(document.getElementById('app'));
+    return;
+  }
+  const alertSelectAll = e.target.closest('[data-alert-selectall]');
+  if (alertSelectAll) {
+    const a = s().alerts || {};
+    const hits = (a.data && a.data.hits) || [];
+    a.selected = alertSelectAll.checked
+      ? hits.filter((ev) => ev._eid != null).map((ev) => ev._eid) : [];
+    document.querySelectorAll('#app [data-alert-select]').forEach((box) => {
+      box.checked = alertSelectAll.checked;
+      const tr = box.closest('tr');
+      if (tr) tr.classList.toggle('sel', alertSelectAll.checked);
+    });
+    syncAlertSelection(document.getElementById('app'));
+    return;
+  }
+  const alertBulkClear = e.target.closest('[data-alert-bulk-clear]');
+  if (alertBulkClear) {
+    const a = s().alerts || {};
+    a.selected = [];
+    document.querySelectorAll('#app [data-alert-select], #app [data-alert-selectall]').forEach((box) => { box.checked = false; });
+    document.querySelectorAll('#app tbody tr.sel').forEach((tr) => tr.classList.remove('sel'));
+    syncAlertSelection(document.getElementById('app'));
+    return;
+  }
+  const alertBulk = e.target.closest('[data-alert-bulk]');
+  if (alertBulk) {
+    const ids = ((s().alerts || {}).selected || []).map(Number).filter(Number.isFinite);
+    if (!ids.length) return;
+    const status = alertBulk.dataset.alertBulk;
+    alertBulk.disabled = true;
+    (async () => {
+      const res = await api.v1AlertAck(ids, { status });
+      if (!res || !res.ok) {
+        alertBulk.disabled = false;
+        C.toast((res && res.error) || 'The bulk action failed.', 'bad');
+        return;
+      }
+      const a = s().alerts || {};
+      a.selected = [];
+      C.toast(`${status === 'closed' ? 'Closed' : 'Acknowledged'} ${res.data.updated} alert(s).`, 'ok');
+      loadAlerts();
     })();
     return;
   }
@@ -2745,6 +2828,8 @@ async function boot() {
         } else {
           const sortTh = target && target.closest && target.closest('th[data-k]');
           if (sortTh) { e.preventDefault(); sortTh.click(); return; }
+          const interactive = target && target.closest && target.closest('input,button,a,select,textarea,[role="button"]');
+          if (interactive) return;
           const row = target && target.closest && target.closest('tr[data-eidx],tr[data-aidx],tr[data-cidx],tr[data-idx],tr[data-hidx],tr[data-finding-id],tr[data-v1cid]');
           if (row) { e.preventDefault(); row.click(); }
         }
@@ -2789,7 +2874,7 @@ async function boot() {
       range: s().range, eventType: currentType(), sort: s().sort,
       page: s().page, groupField: s().groupField, geoField: s().geoField,
       events: s().events ? { host: s().events.host || '', source: s().events.source || '' } : undefined,
-      alerts: s().alerts ? { severity: s().alerts.severity || '' } : undefined,
+      alerts: s().alerts ? { severity: s().alerts.severity || '', ackStatus: s().alerts.ackStatus || '' } : undefined,
     };
     const r = await api.createObject('dashboard', name, payload);
     if (r) { C.toast('View saved.', 'ok'); }
@@ -2810,7 +2895,7 @@ async function boot() {
         groupField: p.groupField || 'data.src_ip', geoField: p.geoField || 'data.geoip.src_ip.iso',
       };
       if (view === 'events') patch.events = { q: p.q || '', eventType: p.eventType || '', host: (p.events && p.events.host) || '', source: (p.events && p.events.source) || '', page: p.page || 0, pageSize: 50, data: undefined, error: null };
-      if (view === 'alerts') patch.alerts = { q: p.q || '', severity: (p.alerts && p.alerts.severity) || '', page: p.page || 0, pageSize: 25, data: undefined, summary: undefined, error: null };
+      if (view === 'alerts') patch.alerts = { q: p.q || '', severity: (p.alerts && p.alerts.severity) || '', ackStatus: (p.alerts && p.alerts.ackStatus) || '', selected: [], page: p.page || 0, pageSize: 25, data: undefined, summary: undefined, error: null };
       if (view === 'hunting') patch.hunt = { ...(s().hunt || {}), q: p.q || '', eventType: p.eventType || '', page: 0, data: undefined };
       store.set(patch);
       menu.hidden = true;

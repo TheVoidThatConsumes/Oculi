@@ -927,11 +927,26 @@ class PostgresStorage(Storage):
     def search(self, *, q=None, event_type=None, event_types=None,
                source=None, host=None, since=None, until=None, size=50,
                offset=0, sort="ts", order="desc", aggs=None, interval=60,
-               filters=None, tenant=None):
+               filters=None, ack_status=None, tenant=None):
         size = max(0, min(int(size), 1000))
         offset = max(0, min(int(offset), 10_000_000))
         interval = max(1, min(int(interval), 86_400))
         clauses, params = [], []
+        if ack_status:
+            status = str(ack_status).strip().lower()
+            if status not in {"open", "ack", "closed"}:
+                raise ValueError("ack_status must be open, ack or closed")
+            tid = self._tenant(tenant)
+            if status == "open":
+                clauses.append(
+                    "id NOT IN (SELECT eid FROM alert_state "
+                    "WHERE tenant_id=%s AND status IN ('ack','closed'))")
+                params.append(tid)
+            else:
+                clauses.append(
+                    "id IN (SELECT eid FROM alert_state "
+                    "WHERE tenant_id=%s AND status=%s)")
+                params.extend([tid, status])
         if event_types:
             clauses.append("event_type = ANY(%s)")
             params.append(list(event_types))

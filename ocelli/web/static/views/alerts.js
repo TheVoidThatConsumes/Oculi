@@ -4,6 +4,7 @@ import * as C from '../components.js';
 const SEVS = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const SEV_NUM = { CRITICAL: 1, HIGH: 2, MEDIUM: 3, LOW: 4, INFO: 5 };
 const SEV_COL = { CRITICAL: 'crit', HIGH: 'high', MEDIUM: 'med', LOW: 'low', INFO: 'info' };
+const STATUSES = [['open', 'Open'], ['ack', 'Acknowledged'], ['closed', 'Closed']];
 
 export function renderAlerts(state) {
   const a = state.alerts || {};
@@ -21,15 +22,30 @@ export function renderAlerts(state) {
   }
   const hits = data.hits || [];
   const total = data.total || 0;
-  const pageSize = a.pageSize || 10;
+  const pageSize = a.pageSize || 25;
   const page = a.page || 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const start = page * pageSize + 1;
   const end = Math.min(total, (page + 1) * pageSize);
 
+  const ackCounts = summary.ack || {};
+  const openCount = Math.max(0, (summary.total || 0) - (ackCounts.ack || 0) - (ackCounts.closed || 0));
+  const statusCount = { open: openCount, ack: ackCounts.ack || 0, closed: ackCounts.closed || 0 };
+
   const kpis = SEVS.map((s) => C.stat(s, sev[s] || 0, { cls: SEV_COL[s], href: `#/alerts?sev=${s}` })).join('');
   const sevBar = C.severityBar(SEVS.map((s) => ({ key: s, count: sev[s] || 0 })));
   const pills = SEVS.map((s) => `<span class="pill${a.severity === s ? ' on' : ''}" data-alert-sev="${s}">${s} ${sev[s] || 0}</span>`).join('');
+  const statusPills = STATUSES.map(([k, label]) => `<span class="pill${a.ackStatus === k ? ' on' : ''}" data-alert-status="${k}">${label} ${statusCount[k]}</span>`).join('');
+
+  const selected = new Set((a.selected || []).map(String));
+  const selCount = hits.filter((ev) => ev._eid != null && selected.has(String(ev._eid))).length;
+  const allSelected = hits.length > 0 && selCount === hits.length;
+  const bulkbar = `<div class="bulkbar" data-bulkbar${selCount ? '' : ' hidden'}>
+      <span><b data-bulk-count>${selCount}</b> selected</span>
+      <button class="btn" type="button" data-alert-bulk="ack">Acknowledge</button>
+      <button class="btn" type="button" data-alert-bulk="closed">Close</button>
+      <button class="btn" type="button" data-alert-bulk-clear="1">Clear selection</button>
+    </div>`;
 
   const top = (summary.signatures || []).slice(0, 12).map((s) => `<div class="bar apivot" data-alert-sig="${C.esc(s.signature)}" title="Hunt this signature">
     <span class="nm">${C.esc(s.signature)}</span><span class="tk"><span class="fl" style="width:${Math.round((s.count / Math.max(1, summary.signatures[0].count)) * 100)}%"></span></span><span class="vl">${s.count}</span></div>`).join('') || C.empty('no signatures');
@@ -40,29 +56,32 @@ export function renderAlerts(state) {
     const s = (al.metadata && al.metadata.signature_severity && al.metadata.signature_severity[0] || '').toString().toUpperCase();
     const label = al.severity_label || (s === 'INFORMATIONAL' ? 'INFO' : s === 'MAJOR' ? 'HIGH' : s === 'MINOR' ? 'MEDIUM' : (SEVS.includes(s) ? s : (al.severity === 1 ? 'CRITICAL' : al.severity === 2 ? 'HIGH' : al.severity === 3 ? 'MEDIUM' : al.severity === 4 ? 'LOW' : 'INFO')));
     const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
-    const ack = ev.ack_status || 'open';
-    const cls = (i === 0 && a.fresh && page === 0) ? ' class="alert-new"' : '';
-    return `<tr${cls} data-aidx="${i}" tabindex="0" title="Open alert triage"><td class="dim">${C.esc(ts)}</td><td>${C.severityBadge(label)}</td><td class="ti">${C.esc(al.signature || 'alert')}</td><td class="dim">${C.esc(d.src_ip || '')}${d.dest_ip ? ' → ' + C.esc(d.dest_ip) : ''}</td><td class="dim">${C.esc(ev.host || '')}</td><td><span class="cst st-${C.esc(ack)}">${C.esc(ack)}</span></td></tr>`;
-  }).join('') || '<tr><td colspan="6" class="empty">no alerts</td></tr>';
+    const status = ev.ack_status || 'open';
+    const cls = [(i === 0 && a.fresh && page === 0) ? 'alert-new' : '', selected.has(String(ev._eid)) ? 'sel' : ''].filter(Boolean).join(' ');
+    const checked = ev._eid != null && selected.has(String(ev._eid));
+    return `<tr${cls ? ` class="${cls}"` : ''} data-aidx="${i}" tabindex="0" title="Open alert triage"><td class="pick"><input type="checkbox" data-alert-select="${C.esc(String(ev._eid))}" aria-label="Select ${C.esc(al.signature || 'alert')} at ${C.esc(ts)}"${checked ? ' checked' : ''}></td><td class="dim">${C.esc(ts)}</td><td>${C.severityBadge(label)}</td><td class="ti">${C.esc(al.signature || 'alert')}</td><td class="dim">${C.esc(d.src_ip || '')}${d.dest_ip ? ' → ' + C.esc(d.dest_ip) : ''}</td><td class="dim">${C.esc(ev.host || '')}</td><td><span class="cst st-${C.esc(status)}">${C.esc(status)}</span></td></tr>`;
+  }).join('') || '<tr><td colspan="7" class="empty">no alerts</td></tr>';
 
   return `
     ${pageHead()}
     ${a.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
     ${a.error ? C.callout('bad', 'Search failed', C.esc(a.error)) : ''}
+    <div class="panel panel-flush">
+      <div class="panel-head"><h3>Alert queue</h3><div class="panel-action"><span class="table-hint">Select rows for bulk actions, or open a row to triage</span></div></div>
+      <div class="pills queuefilters">${statusPills}</div>
+      ${bulkbar}
+      <table><thead><tr><th class="pick"><input type="checkbox" data-alert-selectall="1" aria-label="Select all alerts on this page"${allSelected ? ' checked' : ''}></th><th>Time</th><th>Severity</th><th>Signature</th><th>Path</th><th>Host</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="count"><span class="pager"><button class="pg" data-alert-pg="-1" aria-label="Previous alerts page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-alert-pg="1" aria-label="Next alerts page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
+    </div>
     <div class="kpis">${C.stat('Alerts', summary.total || 0, { accent: true, href: '#/alerts' })}${kpis}</div>
     <div class="grid">
       ${C.panel('Severity distribution', sevBar)}
       ${C.panel('Top signatures', top, '', '<a href="#/hunting?type=alert">Hunt signatures</a>')}
       ${C.panel('Filter', `<div class="pills">${pills}</div>
-        <div class="activefilters"><button class="btn" type="button" data-alert-clear="1">Clear severity filter</button></div>
+        <div class="activefilters"><button class="btn" type="button" data-alert-clear="1">Clear filters</button></div>
         <div class="mnote">Severity comes from the detector (Suricata metadata or Sigma level). A row opens triage; a signature link starts an explicit hunt. Use the search box above for free text.</div>
         ${summary.sampled && summary.sampled < summary.total ? `<div class="mnote">Severity/signature counts sample the latest <b>${summary.sampled}</b> of <b>${summary.total}</b> alerts.</div>` : ''}
-        <div class="mnote">Acknowledged: <b>${(summary.ack && summary.ack.ack) || 0}</b> · Closed: <b>${(summary.ack && summary.ack.closed) || 0}</b></div>`)}
-    </div>
-    <div class="panel panel-flush">
-      <div class="panel-head"><h3>Alert queue</h3><div class="panel-action"><span class="table-hint">Click a row to acknowledge, assign, or close</span></div></div>
-      <table><thead><tr><th>Time</th><th>Severity</th><th>Signature</th><th>Path</th><th>Host</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="count"><span class="pager"><button class="pg" data-alert-pg="-1" aria-label="Previous alerts page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-alert-pg="1" aria-label="Next alerts page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
+        <div class="mnote">Open: <b>${openCount}</b> · Acknowledged: <b>${ackCounts.ack || 0}</b> · Closed: <b>${ackCounts.closed || 0}</b></div>`)}
     </div>`;
 }
 

@@ -633,3 +633,28 @@ def test_postgres_metadata_redaction_is_tenant_scoped(pg, tmp_path: Path):
         assert s.query(event_type="dns")[0]["data"]["src_ip"] == "203.0.113.9"
     finally:
         s.close()
+
+
+def test_postgres_search_filters_by_alert_ack_status(pg, tmp_path: Path):
+    _admin_dsn, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path),
+                        tenant="tenant-ack")
+    try:
+        ids = [
+            s.insert({
+                "id": f"ack-{i}", "event_type": "alert", "source": "suricata",
+                "host": "h", "timestamp": f"2026-12-03T12:00:0{i}Z",
+                "tenant": "tenant-ack",
+                "data": {"alert": {"signature": f"a{i}"}},
+            }) for i in range(3)
+        ]
+        s.set_alert_states([ids[1]], status="ack", tenant="tenant-ack")
+        s.set_alert_states([ids[2]], status="closed", tenant="tenant-ack")
+        assert s.search(event_type="alert", ack_status="open")["total"] == 1
+        assert s.search(event_type="alert", ack_status="ack")["total"] == 1
+        assert s.search(event_type="alert", ack_status="closed")["total"] == 1
+        assert s.search(event_type="alert")["total"] == 3
+        with pytest.raises(ValueError):
+            s.search(ack_status="bogus")
+    finally:
+        s.close()

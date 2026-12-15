@@ -10,6 +10,7 @@ import { renderReports } from '../ocelli/web/static/views/reports.js';
 import { renderSiem, renderWyrmwood, wyrmGroupAlerts } from '../ocelli/web/static/views/siem.js';
 import { renderCases } from '../ocelli/web/static/views/cases.js';
 import { renderContentRegistry } from '../ocelli/web/static/views/content.js';
+import { renderAlerts } from '../ocelli/web/static/views/alerts.js';
 
 const XSS = '<img src=x onerror="globalThis.__xss=1">';
 const POLLUTED = ['__proto__', 'constructor', 'prototype'];
@@ -218,4 +219,37 @@ assert.equal(chooseKpiColumns(5, 700), 3, 'balanced 3+2 for five cards');
 assert.equal(chooseKpiColumns(4, 1440), 4, 'four cards in one row');
 assert.equal(chooseKpiColumns(4, 400), 2, 'mobile falls back to two columns');
 assert.equal(chooseKpiColumns(0, 400), 1, 'no cards still yields a valid track');
+
+// Alert queue: queue-first layout, status filter, selection and bulk bar.
+const alertHits = [0, 1].map((i) => ({
+  _eid: 10 + i, timestamp: '2026-12-15T10:00:00Z', host: 'h',
+  ack_status: i ? 'ack' : 'open',
+  data: { alert: { signature: i ? 'sig b' : 'sig' + XSS, severity_label: 'HIGH' },
+    src_ip: '10.0.0.1', dest_ip: '10.0.0.2' },
+}));
+const alertsHtml = renderAlerts({
+  alerts: {
+    ackStatus: 'open', selected: [10], page: 0, pageSize: 25,
+    summary: { total: 2, severity: { HIGH: 2 }, ack: { open: 1, ack: 1, closed: 0 },
+      signatures: [{ signature: XSS, count: 2 }], sampled: 2 },
+    data: { total: 2, hits: alertHits },
+  },
+});
+assert.ok(!alertsHtml.includes('<img'), 'alert signature emitted raw HTML');
+assert.ok(alertsHtml.includes('&lt;img'), 'alert signature did not escape');
+assert.ok(alertsHtml.indexOf('Alert queue') < alertsHtml.indexOf('Severity distribution'),
+  'the queue should come before the summary panels');
+assert.ok(alertsHtml.includes('data-alert-status="open"'), 'missing status filter');
+assert.ok(/data-alert-select="10"[^>]* checked/.test(alertsHtml), 'selected row not checked');
+assert.ok(alertsHtml.includes('data-alert-select="11"'), 'missing row checkbox');
+assert.ok(/data-bulkbar>/.test(alertsHtml), 'bulk bar should be visible with a selection');
+assert.ok(alertsHtml.includes('<b data-bulk-count>1</b>'), 'bulk count is wrong');
+const emptySel = renderAlerts({
+  alerts: { ...({}),
+    summary: { total: 0, severity: {}, ack: {}, signatures: [] },
+    data: { total: 0, hits: [] } },
+});
+assert.ok(/data-bulkbar hidden>/.test(emptySel), 'bulk bar should hide without a selection');
+assert.ok(emptySel.includes('colspan="7"'), 'empty queue should span the new column');
+
 console.log('web render safety checks passed');
