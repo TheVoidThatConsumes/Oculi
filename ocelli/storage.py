@@ -2223,8 +2223,8 @@ class Storage:
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         with self._lock:
             row = self._conn.execute(
-                "SELECT entry_hash FROM audit_log ORDER BY id DESC LIMIT 1"
-            ).fetchone()
+                "SELECT entry_hash FROM audit_log WHERE tenant=? "
+                "ORDER BY id DESC LIMIT 1", (tenant_s,)).fetchone()
             prev_hash = (row["entry_hash"] if row and row["entry_hash"]
                          else GENESIS)
             entry_hash = audit_hash(
@@ -2254,23 +2254,27 @@ class Storage:
                 "SELECT id, ts, actor, action, target, detail, tenant, "
                 "prev_hash, entry_hash FROM audit_log ORDER BY id ASC"
             ).fetchall()
-        prev: str | None = None
+        # Chains are per tenant: under RLS a connection cannot see another
+        # tenant's rows, so a global chain could never be verified.
+        prev_by_tenant: dict[str, str] = {}
         checked = 0
         for row in rows:
             if not row["entry_hash"]:
                 continue
+            tenant = row["tenant"]
+            prev = prev_by_tenant.get(tenant)
             expected = audit_hash(
                 row["prev_hash"] or "", row["ts"], row["actor"], row["action"],
-                row["target"], row["detail"], row["tenant"])
+                row["target"], row["detail"], tenant)
             if prev is not None and row["prev_hash"] != prev:
                 return {"ok": False, "checked": checked, "bad_id": row["id"],
-                        "reason": "prev_hash mismatch"}
+                        "tenant": tenant, "reason": "prev_hash mismatch"}
             if row["entry_hash"] != expected:
                 return {"ok": False, "checked": checked, "bad_id": row["id"],
-                        "reason": "entry_hash mismatch"}
-            prev = row["entry_hash"]
+                        "tenant": tenant, "reason": "entry_hash mismatch"}
+            prev_by_tenant[tenant] = row["entry_hash"]
             checked += 1
-        return {"ok": True, "checked": checked, "head": prev}
+        return {"ok": True, "checked": checked, "head": prev_by_tenant}
 
     def list_audit(self, limit: int = 500,
                    tenant: str | None = None) -> list[dict]:

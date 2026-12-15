@@ -585,7 +585,7 @@ def test_postgres_audit_chain_detects_tampering(pg, tmp_path: Path):
         s.audit("tester", "chain-a", "tgt", {"i": 1})
         s.audit("tester", "chain-b", "tgt", {"i": 2})
         clean = admin.verify_audit_chain()
-        assert clean["ok"] is True
+        assert clean["ok"] is True, clean
         assert clean["checked"] >= 2
         with s._cur("tenant-a") as cur:
             cur.execute(

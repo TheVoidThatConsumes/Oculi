@@ -1368,7 +1368,9 @@ class PostgresStorage(Storage):
             self._ensure_tenant(cur, tenant_id)
             cur.execute("SELECT pg_advisory_xact_lock(%s)",
                         (self._AUDIT_CHAIN_LOCK,))
-            cur.execute("SELECT entry_hash FROM audit_log ORDER BY id DESC LIMIT 1")
+            cur.execute(
+                "SELECT entry_hash FROM audit_log WHERE tenant_id=%s "
+                "ORDER BY id DESC LIMIT 1", (tenant_id,))
             last = cur.fetchone()
             prev_hash = (dict(last).get("entry_hash") if last else None) or GENESIS
             entry_hash = audit_hash(prev_hash, ts, actor_s, action_s,
@@ -1389,11 +1391,14 @@ class PostgresStorage(Storage):
                 "prev_hash,entry_hash FROM audit_log ORDER BY id ASC LIMIT %s",
                 (limit,))
             rows = [dict(r) for r in cur.fetchall()]
-        prev = None
+        # Per-tenant chains: RLS means a connection only sees its tenant.
+        prev_by_tenant: dict[str, str] = {}
         checked = 0
         for row in rows:
             if not row.get("entry_hash"):
                 continue
+            tenant = row["tenant_id"]
+            prev = prev_by_tenant.get(tenant)
             ts = _iso(row["ts"])
             if ts and "T" in ts:
                 ts = ts.replace("T", " ")[:19]
@@ -1402,16 +1407,16 @@ class PostgresStorage(Storage):
                 detail = json.dumps(detail, sort_keys=True)
             expected = audit_hash(
                 row.get("prev_hash") or "", ts, row["actor"], row["action"],
-                row["target"], detail, row["tenant_id"])
+                row["target"], detail, tenant)
             if prev is not None and row.get("prev_hash") != prev:
                 return {"ok": False, "checked": checked, "bad_id": row["id"],
-                        "reason": "prev_hash mismatch"}
+                        "tenant": tenant, "reason": "prev_hash mismatch"}
             if row["entry_hash"] != expected:
                 return {"ok": False, "checked": checked, "bad_id": row["id"],
-                        "reason": "entry_hash mismatch"}
-            prev = row["entry_hash"]
+                        "tenant": tenant, "reason": "entry_hash mismatch"}
+            prev_by_tenant[tenant] = row["entry_hash"]
             checked += 1
-        return {"ok": True, "checked": checked, "head": prev}
+        return {"ok": True, "checked": checked, "head": prev_by_tenant}
 
     def list_audit(self, limit: int = 500,
                    tenant: str | None = None) -> list[dict]:
