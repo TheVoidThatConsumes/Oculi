@@ -190,6 +190,11 @@ function wyrmVerdict(edge) {
     if (sink.blocked !== true && Number(sink.oldest_pending_age_s || sink.outbox_oldest_age_s || 0) > Number(thresholds.outbox_oldest_warn_s)) {
       issue('warn', 'Outbox is backing up');
     }
+    const retentionDays = Number((((edge.status || {}).config) || {}).retention_days || 0);
+    const replayDays = Number(thresholds.outbox_replay_max_days || 0);
+    if (retentionDays && replayDays && replayDays > retentionDays) {
+      issue('warn', `Outbox replay window (${replayDays}d) exceeds Ocelli retention (${retentionDays}d)`);
+    }
     const dropPct = Number(capture.drop_pct || 0);
     if (capture.drop_state === 'critical' || dropPct >= Number(thresholds.drop_budget_pct)) {
       issue('bad', `Capture drop budget exceeded (${wyrmNum(capture.drop_pct, '%')})`);
