@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "ocelli/trust.py"
-      - "ocelli/init.py"
-      - "ocelli/cli.py"
+      - "oculi/trust.py"
+      - "oculi/init.py"
+      - "oculi/cli.py"
       - ".github/workflows/platform-trust.yml"
 
 jobs:
@@ -22,27 +22,27 @@ jobs:
       - name: Init and native trust
         shell: pwsh
         run: |
-          $cfg = Join-Path $env:RUNNER_TEMP "ocelli"
+          $cfg = Join-Path $env:RUNNER_TEMP "oculi"
           $out = Join-Path $env:RUNNER_TEMP "server.json"
-          python -m ocelli.cli init --role server --config-dir $cfg --out $out
-          certutil -user -store Root | Select-String "Ocelli Local CA"
+          python -m oculi.cli init --role server --config-dir $cfg --out $out
+          certutil -user -store Root | Select-String "Oculi Local CA"
       - name: Rotate and recheck
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP "server.json"
-          python -m ocelli.cli tls rotate --config $out --yes
-          certutil -user -store Root | Select-String "Ocelli Local CA"
+          python -m oculi.cli tls rotate --config $out --yes
+          certutil -user -store Root | Select-String "Oculi Local CA"
 
       - name: System trust and rotation (LocalMachine)
         shell: pwsh
         run: |
-          $cfg = Join-Path $env:RUNNER_TEMP "ocelli-system"
+          $cfg = Join-Path $env:RUNNER_TEMP "oculi-system"
           $out = Join-Path $env:RUNNER_TEMP "server-system.json"
-          python -m ocelli.cli init --role server --system-trust `
+          python -m oculi.cli init --role server --system-trust `
             --config-dir $cfg --out $out
-          certutil -store Root | Select-String "Ocelli Local CA"
-          python -m ocelli.cli tls rotate --config $out --yes --system
-          certutil -store Root | Select-String "Ocelli Local CA"
+          certutil -store Root | Select-String "Oculi Local CA"
+          python -m oculi.cli tls rotate --config $out --yes --system
+          certutil -store Root | Select-String "Oculi Local CA"
 
   macos:
     runs-on: macos-latest
@@ -55,16 +55,16 @@ jobs:
         run: python -m pip install -e .
       - name: Init and native system trust
         run: |
-          CFG="$RUNNER_TEMP/ocelli"
+          CFG="$RUNNER_TEMP/oculi"
           OUT="$RUNNER_TEMP/server.json"
-          sudo env "PATH=$PATH" python -m ocelli.cli init --role server \
+          sudo env "PATH=$PATH" python -m oculi.cli init --role server \
             --system-trust --config-dir "$CFG" --out "$OUT"
-          security find-certificate -a -c "Ocelli Local CA" \
+          security find-certificate -a -c "Oculi Local CA" \
             /Library/Keychains/System.keychain
       - name: Rotate and recheck
         run: |
           OUT="$RUNNER_TEMP/server.json"
-          sudo env "PATH=$PATH" python -m ocelli.cli tls rotate \
+          sudo env "PATH=$PATH" python -m oculi.cli tls rotate \
             --config "$OUT" --yes --system
-          security find-certificate -a -c "Ocelli Local CA" \
+          security find-certificate -a -c "Oculi Local CA" \
             /Library/Keychains/System.keychain

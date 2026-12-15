@@ -1,4 +1,4 @@
-scope: ocelli
+scope: oculi
 namespace: /service/
 name: patroni1
 
@@ -37,10 +37,10 @@ postgresql:
   authentication:
     superuser:
       username: postgres
-      password: ocelli-ha-test
+      password: oculi-ha-test
     replication:
       username: replicator
-      password: ocelli-ha-test
+      password: oculi-ha-test
   parameters:
     unix_socket_directories: /var/run/postgresql
 

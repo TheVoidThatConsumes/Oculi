@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import mfa
-from ocelli import sigma as sigma_engine
-from ocelli.auth import Auth, RateLimiter
-from ocelli.correlate import Correlator
-from ocelli.server import _build_handler
-from ocelli.storage import Storage
+from oculi import mfa
+from oculi import sigma as sigma_engine
+from oculi.auth import Auth, RateLimiter
+from oculi.correlate import Correlator
+from oculi.server import _build_handler
+from oculi.storage import Storage
 
 TEST_MFA_SECRET = base64.b32encode(b"12345678901234567890").decode()
 TEST_RECOVERY = "AAAAA-BBBBB"
@@ -25,7 +25,7 @@ TEST_RECOVERY = "AAAAA-BBBBB"
 
 @pytest.fixture()
 def tenant_server(tmp_path: Path):
-    from ocelli.server import _build_handler
+    from oculi.server import _build_handler
     users = tmp_path / "users.json"
     auth = Auth(users, require_auth=True)
     auth.add_user("admin", "pw", role="admin")
@@ -90,7 +90,7 @@ def http_server(tmp_path: Path):
 
     storage = Storage(tmp_path / "events.db")
     bundled = sigma_engine.load_rules(
-        Path(__file__).parent.parent / "ocelli" / "rules" / "sigma")
+        Path(__file__).parent.parent / "oculi" / "rules" / "sigma")
     handler = _build_handler(storage, auth, Correlator(), None,
                              ["http://allowed.example"], {}, tmp_path, bundled)
     handler.login_limiter = RateLimiter()
@@ -586,7 +586,7 @@ def test_static_assets_support_gzip_and_etag(http_server: str):
 
 
 def test_privacy_mode_is_tenant_scoped():
-    from ocelli.server import privacy_mode_for
+    from oculi.server import privacy_mode_for
     cfg = {"metadata_masking": "standard", "tenants": {"default": "off"}}
     assert privacy_mode_for(cfg, None) == "off"
     assert privacy_mode_for(cfg, "other") == "standard"
@@ -596,7 +596,7 @@ def test_privacy_mode_is_tenant_scoped():
 
 
 def test_strict_applies_can_be_scoped_to_sources():
-    from ocelli.server import strict_applies
+    from oculi.server import strict_applies
     sources = frozenset({"wyrm-ids", "wyrm-health"})
     assert strict_applies(False, sources, "wyrm-ids") is True
     assert strict_applies(False, sources, "rsyslog") is False

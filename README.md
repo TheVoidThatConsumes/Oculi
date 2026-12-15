@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="docs/assets/ocelli-wordmark.png" alt="OCELLI" width="448">
+  <img src="docs/assets/oculi-wordmark.png" alt="OCULI" width="448">
 </p>
 
 <h3 align="center">Local-first security operations, without a mandatory cloud.</h3>
 
 <p align="center">
-Ocelli collects telemetry at the endpoint, stores it on infrastructure you control,
+Oculi collects telemetry at the endpoint, stores it on infrastructure you control,
 and gives a security team one place to detect, investigate, and close incidents.
 </p>
 
-## Why Ocelli
+## Why Oculi
 
 - **Collect where the data is.** Agents read endpoint and network telemetry where
   traffic is already decrypted. Suricata, Zeek, rsyslog, journald, auditd, nft,
@@ -21,7 +21,7 @@ and gives a security team one place to detect, investigate, and close incidents.
 - **Stay offline when required.** Air-gapped installation, local certificate
   authority, offline GeoIP, and no automatic outbound calls.
 
-Ocelli is a single-node SIEM today. It is designed for edge sensors and security
+Oculi is a single-node SIEM today. It is designed for edge sensors and security
 teams that want control of their telemetry. Distributed ingestion and storage
 are a planned architecture, not a claim in this release.
 
@@ -31,20 +31,20 @@ Requires Python 3.12 or newer.
 
 ```bash
 pip install oculi
-ocelli up
+oculi up
 ```
 
-`ocelli up` initializes the server and agent, starts both, and prints the Web
+`oculi up` initializes the server and agent, starts both, and prints the Web
 URL and the first administrator password once. Open the URL, sign in, and
 complete the Setup checklist in the UI.
 
 Daily operations use four commands:
 
 ```bash
-ocelli status
-ocelli backup
-ocelli restore --from <backup> --yes
-ocelli up
+oculi status
+oculi backup
+oculi restore --from <backup> --yes
+oculi up
 ```
 
 Advanced installation, TLS, PostgreSQL, identity, and migration commands are in
@@ -69,7 +69,7 @@ endpoints and sensors
         |
         |  Suricata, Zeek, syslog, journald, auditd, nft, FIM, YARA
         v
-   Ocelli agent  -------- TLS / mTLS -------->  Ocelli server
+   Oculi agent  -------- TLS / mTLS -------->  Oculi server
                                                    |
                                                    +-- SQLite or PostgreSQL
                                                    +-- detection and correlation
@@ -86,7 +86,7 @@ stores events and cases, and serves the API and Web UI.
 
 - SQLite storage
 - Systemd user units
-- Local CA and browser trust handled by `ocelli up`
+- Local CA and browser trust handled by `oculi up`
 - Suitable for one host, a lab, or a small site
 
 ### Team deployment
@@ -122,12 +122,12 @@ See [Offline install](docs/OFFLINE-INSTALL.md).
 
 ### Identity
 
-Ocelli is a service provider. OIDC and SAML are the normal human authentication
+Oculi is a service provider. OIDC and SAML are the normal human authentication
 paths, and SCIM is the normal user lifecycle path. MFA, password policy, and
 password reset belong to the identity provider. Local accounts exist for
 bootstrap and emergency access only.
 
-Ocelli does not implement per-user password recovery codes. An air-gapped
+Oculi does not implement per-user password recovery codes. An air-gapped
 deployment should use a dedicated emergency administrator account with a
 hardware-backed credential, offline custody, monitoring on every use, and a
 tested recovery runbook.

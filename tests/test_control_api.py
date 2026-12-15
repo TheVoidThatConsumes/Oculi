@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import control, maintenance, protectionsecrets, setupdraft, sigma, suppressions
-from ocelli.auth import Auth
-from ocelli.correlate import Correlator
-from ocelli.server import _build_handler
-from ocelli.storage import Storage
+from oculi import control, maintenance, protectionsecrets, setupdraft, sigma, suppressions
+from oculi.auth import Auth
+from oculi.correlate import Correlator
+from oculi.server import _build_handler
+from oculi.storage import Storage
 
 
 def _request(base: str, method: str, path: str, body=None, token=None):
@@ -47,7 +47,7 @@ def api(tmp_path: Path, monkeypatch):
     auth.save_users()
     storage = Storage(tmp_path / "events.db")
     sigma_rules = sigma.load_rules(
-        Path(__file__).resolve().parents[1] / "ocelli" / "rules" / "sigma")
+        Path(__file__).resolve().parents[1] / "oculi" / "rules" / "sigma")
     handler = _build_handler(storage, auth, Correlator(), None, [], {},
                              tmp_path, sigma_rules=sigma_rules)
     handler.tls = True
@@ -88,14 +88,14 @@ def test_setup_draft_nested_round_trip(api):
     base, token, _, tmp_path = api
     payload = {
         "tls": {"enabled": True, "mode": "self-signed",
-                "hostname": "ocelli.example.invalid", "port": 443},
+                "hostname": "oculi.example.invalid", "port": 443},
         "data": {"retention_days": 45, "storage_backend": "postgres"},
         "protection": {"enabled": False, "offsite_kind": "none"},
     }
     status, body = _request(base, "PUT", "/api/v1/system/setup/draft",
                             payload, token)
     assert status == 200, body
-    assert body["draft"]["tls"]["hostname"] == "ocelli.example.invalid"
+    assert body["draft"]["tls"]["hostname"] == "oculi.example.invalid"
     assert body["draft"]["retention_days"] == 45
     status, body = _request(base, "GET", "/api/v1/system/setup/draft",
                             token=token)

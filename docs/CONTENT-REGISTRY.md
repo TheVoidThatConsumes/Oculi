@@ -4,7 +4,7 @@ Status: persisted registry, fixture execution, runtime pack evaluation,
 optional signed-pack verification, and a read-only registry UI implemented.
 Date: 2026-12-10.
 
-Ocelli consumes Wyrmwood's Sigma content pack as data. The pack is never
+Oculi consumes Wyrmwood's Sigma content pack as data. The pack is never
 executed by the verifier. Verification is read-only and fails closed on a
 missing file, hash mismatch, unsafe path, duplicate ID, missing fixture, or a
 pack digest mismatch.
@@ -12,13 +12,13 @@ pack digest mismatch.
 ## Commands
 
 ```bash
-ocelli content verify --pack /path/to/pack
-ocelli content install --pack /path/to/pack --config server.json
-ocelli content status --config server.json
-ocelli content verify --pack /path/to/pack --json
-ocelli content verify --pack /path/to/pack --public-key pack.pub.pem
-ocelli content status --config server.json --json
-ocelli content rollback --name wyrmwood-sigma --version 1.0.0 \
+oculi content verify --pack /path/to/pack
+oculi content install --pack /path/to/pack --config server.json
+oculi content status --config server.json
+oculi content verify --pack /path/to/pack --json
+oculi content verify --pack /path/to/pack --public-key pack.pub.pem
+oculi content status --config server.json --json
+oculi content rollback --name wyrmwood-sigma --version 1.0.0 \
   --config server.json
 ```
 
@@ -28,7 +28,7 @@ The commands are hidden from the four-command public help surface. Exit code
 ## What is checked
 
 - `schema_version`, `pack_id` as UUID4, semver version, and event schema 1.
-- `evaluation_owner=ocelli` and a non-empty duplicate policy.
+- `evaluation_owner=oculi` and a non-empty duplicate policy.
 - Every `files[]` path is relative, inside the pack, present, and has a
   matching lowercase SHA-256.
 - Every rule and correlation has a UUID4, unique ID, owner, file, hash, and
@@ -64,7 +64,7 @@ deployment that requires signatures should always pass the trusted key.
 
 ## Persisted state
 
-The registry is stored in the Ocelli database:
+The registry is stored in the Oculi database:
 
 - `content_packs`: pack ID, name, version, pack SHA-256, manifest, active
   version, installer, source, install time.
@@ -80,8 +80,8 @@ rows and history. Reusing a version with a different digest is rejected.
 
 ## Runtime evaluation
 
-At startup, Ocelli loads the active registry pack's rule files from its local
-`source` path in addition to bundled and configured Sigma rules. `ocelli rules
+At startup, Oculi loads the active registry pack's rule files from its local
+`source` path in addition to bundled and configured Sigma rules. `oculi rules
 test` includes the same pack rules. Rules loaded from a pack carry their
 manifest revision; generated alerts use the stable rule ID as `signature_id`
 and the revision as `signature_rev` (also exposed as
@@ -111,13 +111,13 @@ changed rule IDs and correlation IDs. The diff is written to the audit record.
   `read` action.
 - Settings > Data renders that registry read-only. Install, upgrade, and
   rollback remain explicit CLI actions.
-- `ocelli content install` verifies the pack, persists it, and writes an audit
+- `oculi content install` verifies the pack, persists it, and writes an audit
   record.
-- `ocelli content status` reports the active pack and history.
+- `oculi content status` reports the active pack and history.
 
 ## Current result
 
-The live Ocelli deployment has installed `wyrmwood-sigma` `1.0.1`:
+The live Oculi deployment has installed `wyrmwood-sigma` `1.0.1`:
 
 - 12 rules
 - 4 correlations
@@ -130,8 +130,8 @@ The live Ocelli deployment has installed `wyrmwood-sigma` `1.0.1`:
 - `GET /api/v1/content/packs` returns `200`
 
 The pack declares atomic wireless rules as Wyrmwood-owned and cross-source
-correlations as Ocelli-owned. Ocelli must not re-implement the atomic rules.
-Ocelli evaluates the pack, owns cross-source correlation and case workflow, and
+correlations as Oculi-owned. Oculi must not re-implement the atomic rules.
+Oculi evaluates the pack, owns cross-source correlation and case workflow, and
 now persists the registry state.
 
 ## Still pending
@@ -139,7 +139,7 @@ now persists the registry state.
 - Wire the pack's Sigma correlation declarations into runtime evaluation.
   Fixture execution is implemented and the Wyrmwood `1.0.1` fixtures pass;
   runtime correlation still uses the bundled correlator.
-- Enforce a full support matrix beyond the optional Ocelli semver range.
+- Enforce a full support matrix beyond the optional Oculi semver range.
 - Add pack signing-key distribution/rotation policy; verification is
   implemented, key delivery is operational.
 - Add per-tenant policy over which installed content is enabled. This needs

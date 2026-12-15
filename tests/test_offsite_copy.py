@@ -7,11 +7,11 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "enterprise" / "free" / "backup" / "ocelli-offsite-copy.py"
+SCRIPT = ROOT / "enterprise" / "free" / "backup" / "oculi-offsite-copy.py"
 
 
 def _load():
-    spec = importlib.util.spec_from_file_location("ocelli_offsite_copy", SCRIPT)
+    spec = importlib.util.spec_from_file_location("oculi_offsite_copy", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
@@ -45,7 +45,7 @@ def _state(tmp_path: Path, kind: str = "s3", secret: bool = True):
         "target": {
             "kind": kind,
             "endpoint": "s3.example.invalid",
-            "bucket": "ocelli-backups",
+            "bucket": "oculi-backups",
             "prefix": "siem/",
             "access_key_id": "AKIATEST",
         },
@@ -78,13 +78,13 @@ def test_s3_copy_initialises_copies_and_marks(tmp_path: Path):
     assert rc == 0
     assert marker.exists()
     data = json.loads(marker.read_text())
-    assert data["ok"] is True and data["target"]["bucket"] == "ocelli-backups"
+    assert data["ok"] is True and data["target"]["bucket"] == "oculi-backups"
     calls = log.read_text()
     assert "cat config" in calls
     assert "init" in calls
     assert "copy --from-repo" in calls
     env = envlog.read_text()
-    assert "AKIATEST|write-only-secret|s3:https://s3.example.invalid/ocelli-backups/siem" in env
+    assert "AKIATEST|write-only-secret|s3:https://s3.example.invalid/oculi-backups/siem" in env
 
 
 def test_copy_failure_does_not_mark_offsite(tmp_path: Path):

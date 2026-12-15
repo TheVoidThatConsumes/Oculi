@@ -15,13 +15,13 @@ from pathlib import Path
 
 import pytest
 
-from ocelli.auth import Auth
-from ocelli.correlate import Correlator
-from ocelli.server import _Handler, _build_handler
-from ocelli.storage import Storage
+from oculi.auth import Auth
+from oculi.correlate import Correlator
+from oculi.server import _Handler, _build_handler
+from oculi.storage import Storage
 
 ROOT = Path(__file__).resolve().parents[1]
-WEB = ROOT / "ocelli" / "web"
+WEB = ROOT / "oculi" / "web"
 STATIC = WEB / "static"
 
 
@@ -135,7 +135,7 @@ def test_csp_is_restrictive_and_same_origin():
 def test_dashboard_serves_csp_and_security_headers(web_server):
     base, _ = web_server
     status, body, headers = _get(base, "/", {"Origin": "http://evil.example"})
-    assert status == 200 and b"OCELLI" in body
+    assert status == 200 and b"OCULI" in body
     assert headers.get("Content-Security-Policy") == _Handler._CSP
     assert headers.get("X-Content-Type-Options") == "nosniff"
     assert headers.get("X-Frame-Options") == "DENY"

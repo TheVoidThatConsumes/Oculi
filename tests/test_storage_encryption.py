@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from ocelli.envelope import (
+from oculi.envelope import (
     EnvelopeCipher, EnvelopeError, FileKeyStore, LocalKeyProvider)
-from ocelli.storage import Storage
+from oculi.storage import Storage
 
 
 def _envelope(tmp_path: Path) -> EnvelopeCipher:

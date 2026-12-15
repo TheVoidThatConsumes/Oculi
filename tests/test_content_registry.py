@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from ocelli.content import ContentPackError, _canonical, load_pack, verify_pack
-from ocelli.cli import main
+from oculi.content import ContentPackError, _canonical, load_pack, verify_pack
+from oculi.cli import main
 
 
 def _sha(data: bytes) -> str:
@@ -61,9 +61,9 @@ def _make_pack(tmp_path: Path) -> Path:
         "sigma_version": "2.1",
         "event_schema_version": 1,
         "content_owner": "wyrmwood",
-        "evaluation_owner": "ocelli",
-        "duplicate_policy": "Ocelli must not re-implement atomic rules.",
-        "compatibility": {"ocelli_event_schema": 1, "sigma": "2.1"},
+        "evaluation_owner": "oculi",
+        "duplicate_policy": "Oculi must not re-implement atomic rules.",
+        "compatibility": {"oculi_event_schema": 1, "sigma": "2.1"},
         "files": files,
         "rules": [{
             "id": rule_id,
@@ -84,7 +84,7 @@ def _make_pack(tmp_path: Path) -> Path:
             "type": "event_count",
             "file": "correlations/test.yml",
             "sha256": _sha(correlation.read_bytes()),
-            "owner": "ocelli",
+            "owner": "oculi",
             "fixture": "fixtures/events.json",
         }],
         "fixtures": "fixtures/events.json",
@@ -142,7 +142,7 @@ def test_fixture_execution_rejects_matching_negative(tmp_path: Path):
 
 
 def test_pack_rules_carry_manifest_identity(tmp_path: Path):
-    from ocelli.content import load_pack_rules
+    from oculi.content import load_pack_rules
 
     root = _make_pack(tmp_path)
     manifest = json.loads((root / "pack.json").read_text())
@@ -153,7 +153,7 @@ def test_pack_rules_carry_manifest_identity(tmp_path: Path):
     assert meta["version"] == "1.0.0"
     assert meta["revision"] == manifest["rules"][0]["sha256"]
 
-    from ocelli import sigma
+    from oculi import sigma
     fixtures = json.loads(
         (root / "fixtures" / "events.json").read_text())
     alert = sigma.to_alert(
@@ -165,20 +165,20 @@ def test_pack_rules_carry_manifest_identity(tmp_path: Path):
 def test_compatibility_ranges_are_enforced(tmp_path: Path):
     root = _make_pack(tmp_path)
     manifest = json.loads((root / "pack.json").read_text())
-    manifest["compatibility"]["min_ocelli_version"] = "99.0.0"
+    manifest["compatibility"]["min_oculi_version"] = "99.0.0"
     (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
     result = verify_pack(root)
     assert result["ok"] is False
-    assert any("requires Ocelli >=" in error for error in result["errors"])
+    assert any("requires Oculi >=" in error for error in result["errors"])
 
     manifest["compatibility"] = {
-        "ocelli_event_schema": 1,
-        "ocelli": ">=0.1.0,<1.0.0",
+        "oculi_event_schema": 1,
+        "oculi": ">=0.1.0,<1.0.0",
     }
     (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
     assert verify_pack(root)["ok"] is True
 
-    manifest["compatibility"]["ocelli"] = "not-a-range"
+    manifest["compatibility"]["oculi"] = "not-a-range"
     (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
     result = verify_pack(root)
     assert result["ok"] is False
@@ -277,7 +277,7 @@ def test_cli_verifies_pack(tmp_path: Path):
 
 def test_cli_install_and_status(tmp_path: Path, capsys):
     from types import SimpleNamespace
-    from ocelli.cli import _cmd_content
+    from oculi.cli import _cmd_content
 
     root = _make_pack(tmp_path)
     cfg = tmp_path / "server.json"
@@ -299,8 +299,8 @@ def test_cli_install_and_status(tmp_path: Path, capsys):
 
 def test_cli_content_rollback(tmp_path: Path, capsys):
     from types import SimpleNamespace
-    from ocelli.cli import _cmd_content
-    from ocelli.storage import Storage
+    from oculi.cli import _cmd_content
+    from oculi.storage import Storage
 
     root = _make_pack(tmp_path)
     cfg = tmp_path / "server.json"
@@ -328,7 +328,7 @@ def test_cli_content_rollback(tmp_path: Path, capsys):
 
 
 def test_content_upgrade_diff_downgrade_guard_and_rollback(tmp_path: Path):
-    from ocelli.storage import Storage
+    from oculi.storage import Storage
 
     root = _make_pack(tmp_path)
     manifest = json.loads((root / "pack.json").read_text())
@@ -368,7 +368,7 @@ def test_content_upgrade_diff_downgrade_guard_and_rollback(tmp_path: Path):
 
 
 def test_content_removal_requires_deprecated_ledger(tmp_path: Path):
-    from ocelli.storage import Storage
+    from oculi.storage import Storage
 
     root = _make_pack(tmp_path)
     manifest = json.loads((root / "pack.json").read_text())
@@ -401,7 +401,7 @@ def test_content_removal_requires_deprecated_ledger(tmp_path: Path):
 
 
 def test_deprecated_rule_requires_ledger_and_is_not_evaluated(tmp_path: Path):
-    from ocelli.content import load_active_pack_rules
+    from oculi.content import load_active_pack_rules
 
     root = _make_pack(tmp_path)
     manifest = json.loads((root / "pack.json").read_text())
@@ -428,7 +428,7 @@ def test_deprecated_rule_requires_ledger_and_is_not_evaluated(tmp_path: Path):
 
 
 def test_storage_install_is_idempotent_and_keeps_history(tmp_path: Path):
-    from ocelli.storage import Storage
+    from oculi.storage import Storage
 
     root = _make_pack(tmp_path)
     manifest = json.loads((root / "pack.json").read_text())
@@ -457,7 +457,7 @@ def test_storage_install_is_idempotent_and_keeps_history(tmp_path: Path):
         assert registry["active"]["version"] == "1.0.1"
         assert sum(1 for item in registry["packs"] if item["active"]) == 1
 
-        from ocelli.content import load_active_pack_rules
+        from oculi.content import load_active_pack_rules
         active_rules = load_active_pack_rules(storage)
         assert [rule["id"] for rule in active_rules] == [
             manifest["rules"][0]["id"]]
@@ -470,10 +470,10 @@ def test_api_reads_content_registry(tmp_path: Path):
     import urllib.request
     from http.server import ThreadingHTTPServer
 
-    from ocelli.auth import Auth
-    from ocelli.correlate import Correlator
-    from ocelli.server import _build_handler
-    from ocelli.storage import Storage
+    from oculi.auth import Auth
+    from oculi.correlate import Correlator
+    from oculi.server import _build_handler
+    from oculi.storage import Storage
 
     root = _make_pack(tmp_path)
     manifest = json.loads((root / "pack.json").read_text())
@@ -502,7 +502,7 @@ def test_api_reads_content_registry(tmp_path: Path):
 
 
 def test_storage_replaces_corrected_pack_same_version(tmp_path: Path):
-    from ocelli.storage import Storage
+    from oculi.storage import Storage
 
     root = _make_pack(tmp_path)
     manifest = json.loads((root / "pack.json").read_text())
@@ -523,7 +523,7 @@ def test_storage_replaces_corrected_pack_same_version(tmp_path: Path):
 
 
 def test_storage_rejects_changed_digest_for_same_version(tmp_path: Path):
-    from ocelli.storage import Storage
+    from oculi.storage import Storage
 
     root = _make_pack(tmp_path)
     manifest = json.loads((root / "pack.json").read_text())
@@ -536,6 +536,18 @@ def test_storage_rejects_changed_digest_for_same_version(tmp_path: Path):
             storage.install_content_pack(changed, actor="tester")
     finally:
         storage.close()
+
+
+def test_legacy_pack_owner_and_schema_keys_are_accepted(tmp_path: Path):
+    from oculi.content import verify_pack
+
+    root = _make_pack(tmp_path)
+    manifest = json.loads((root / "pack.json").read_text())
+    manifest["evaluation_owner"] = "ocelli"
+    manifest["compatibility"] = {"ocelli_event_schema": 1, "sigma": "2.1"}
+    (root / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    result = verify_pack(root)
+    assert result["ok"] is True, result["errors"]
 
 
 def test_bundled_wyrm_pack_if_present():

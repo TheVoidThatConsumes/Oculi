@@ -1,0 +1,23 @@
+title: Cron job created or modified
+id: SIGMA-LNX-CRON-PERSIST
+status: stable
+description: File-integrity monitoring observed a cron job file created or changed. Cron is a common Linux persistence and execution mechanism.
+references:
+  - https://attack.mitre.org/techniques/T1053/003/
+author: Oculi Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.persistence, attack.t1053.003]
+level: medium
+confidence: 65
+detection:
+  path:
+    event_type: fim
+    data.file.path|re: '(?i)(^|/)etc/(crontab$|cron\.(d|daily|hourly|weekly|monthly)/)|(^|/)var/spool/cron/'
+  changed:
+    event_type: fim
+    change: [added, modified]
+  condition: path and changed
+falsepositives:
+  - Configuration management, package upgrades, or approved maintenance jobs
+  - Application installers that create their own cron entries

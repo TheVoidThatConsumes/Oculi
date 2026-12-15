@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import json
 
-from ocelli import sanitize
-from ocelli.storage import Storage
+from oculi import sanitize
+from oculi.storage import Storage
 
 
 def test_clean_text_replaces_nul_surrogate_and_control_bytes():

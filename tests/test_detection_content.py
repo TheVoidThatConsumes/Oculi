@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import mitre, sigma
-from ocelli.correlate import Correlator
+from oculi import mitre, sigma
+from oculi.correlate import Correlator
 
 ROOT = Path(__file__).resolve().parents[1]
-SIGMA_DIR = ROOT / "ocelli" / "rules" / "sigma"
-CORR_DIR = ROOT / "ocelli" / "rules" / "correlate"
+SIGMA_DIR = ROOT / "oculi" / "rules" / "sigma"
+CORR_DIR = ROOT / "oculi" / "rules" / "correlate"
 
 
 def _rules() -> dict[str, dict]:
@@ -154,7 +154,7 @@ def test_large_upload_aggregation():
 def test_correlation_sequences_and_metadata():
     rules = {r["id"]: r for r in Correlator._load_rules_dir(CORR_DIR)}
     assert len(rules) >= 7
-    ssh = rules["OCELLI-SSH-SUCCESS-AFTER-FAIL-001"]
+    ssh = rules["OCULI-SSH-SUCCESS-AFTER-FAIL-001"]
     c = Correlator([ssh])
     fail = _event("syslog", {"message": "Failed password for root",
                              "src_ip": "203.0.113.5"},
@@ -169,11 +169,11 @@ def test_correlation_sequences_and_metadata():
     assert len(alerts) == 1
     alert = alerts[0]
     assert alert["data"]["alert"]["metadata"]["confidence"] == [85]
-    assert "attack.t1110" in alert["data"]["ocelli"]["tags"]
+    assert "attack.t1110" in alert["data"]["oculi"]["tags"]
     assert {"T1110", "T1078"} <= set(
         alert["data"]["alert"]["metadata"]["mitre_technique_id"])
 
-    web = rules["OCELLI-WEB-PROBE-THEN-SQLI-001"]
+    web = rules["OCULI-WEB-PROBE-THEN-SQLI-001"]
     c = Correlator([web])
     probe = _event("http", {"http": {"url": "/.env"},
                             "src_ip": "203.0.113.6"},
@@ -234,7 +234,7 @@ def test_all_new_rules_have_operational_metadata():
 
 
 def test_ssh_syslog_extracts_user_and_source_for_spray_detection():
-    from ocelli.collectors import _syslog_data
+    from oculi.collectors import _syslog_data
     data = _syslog_data(
         "Dec  4 00:00:00 h sshd[1]: Failed password for invalid user bob "
         "from 203.0.113.5 port 2222 ssh2")

@@ -1,0 +1,22 @@
+[Unit]
+Description=Oculi SIEM server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.config/oculi
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/.local/share/ocelli-venv/bin/python -m oculi.cli server --config %h/.config/oculi/server.json
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.config/oculi %h/.local/state/oculi
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=default.target

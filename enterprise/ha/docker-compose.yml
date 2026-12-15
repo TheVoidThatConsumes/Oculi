@@ -11,7 +11,7 @@ services:
       - --listen-peer-urls=http://0.0.0.0:2380
       - --initial-advertise-peer-urls=http://etcd1:2380
       - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
-      - --initial-cluster-token=ocelli-etcd
+      - --initial-cluster-token=oculi-etcd
       - --initial-cluster-state=new
     volumes:
       - etcd1:/etcd-data
@@ -27,7 +27,7 @@ services:
       - --listen-peer-urls=http://0.0.0.0:2380
       - --initial-advertise-peer-urls=http://etcd2:2380
       - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
-      - --initial-cluster-token=ocelli-etcd
+      - --initial-cluster-token=oculi-etcd
       - --initial-cluster-state=new
     volumes:
       - etcd2:/etcd-data
@@ -43,7 +43,7 @@ services:
       - --listen-peer-urls=http://0.0.0.0:2380
       - --initial-advertise-peer-urls=http://etcd3:2380
       - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
-      - --initial-cluster-token=ocelli-etcd
+      - --initial-cluster-token=oculi-etcd
       - --initial-cluster-state=new
     volumes:
       - etcd3:/etcd-data

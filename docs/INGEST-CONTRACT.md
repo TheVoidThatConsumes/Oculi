@@ -36,7 +36,7 @@ Successful parsing and validation **always** returns a JSON object:
 | 413 | body exceeds 16 MiB | split the batch |
 | 415 | `Content-Type` is not `application/json` | fix the producer |
 | 429 | rate limit or tenant quota | retry with `Retry-After` and jitter |
-| 5xx | Ocelli internal failure | retry with backoff |
+| 5xx | Oculi internal failure | retry with backoff |
 
 `401/403` are configuration/security failures, not transient. `429` is
 transient by contract but can persist when a tenant quota is full.

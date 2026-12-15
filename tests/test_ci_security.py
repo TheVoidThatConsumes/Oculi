@@ -69,7 +69,7 @@ def test_security_workflow_actions_are_sha_pinned():
 def test_release_gate_verifies_signed_artifacts():
     data = _workflow()
     text = json.dumps(data)
-    assert "ocelli-dist-signed" in text
+    assert "oculi-dist-signed" in text
     assert "verify-release.sh dist" in text
     assert "workflow_run.conclusion == 'success'" in text
     # The signed artifact is verified independently after the release workflow.
@@ -81,7 +81,7 @@ def test_sbom_job_uses_pinned_generator():
     data = _workflow()
     text = json.dumps(data)
     assert "anchore/sbom-action@" in text
-    assert "ocelli.spdx.json" in text
+    assert "oculi.spdx.json" in text
 
 
 def test_vsac_wrapper_fails_closed_when_required_and_missing():

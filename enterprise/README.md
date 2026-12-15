@@ -1,4 +1,4 @@
-# Ocelli enterprise reference stack
+# Oculi enterprise reference stack
 
 Status: **PostgreSQL runtime adapter implemented; SQLite remains the default
 edge backend.**
@@ -21,8 +21,8 @@ event payloads are encrypted; arbitrary payload search stays on SQLite.
 
 ```bash
 docker compose -f enterprise/docker-compose.yml up -d postgres
-docker exec -i ocelli-enterprise-postgres \
-  psql -v ON_ERROR_STOP=1 -U postgres -d ocelli \
+docker exec -i oculi-enterprise-postgres \
+  psql -v ON_ERROR_STOP=1 -U postgres -d oculi \
   < enterprise/postgres/schema.sql
 ```
 
@@ -30,16 +30,16 @@ The schema creates:
 
 - `events` partitioned by month; extend partitions before each month.
 - `tenant_id` on every tenant-owned table.
-- RLS using `current_setting('ocelli.tenant_id', true)`; unset context fails
+- RLS using `current_setting('oculi.tenant_id', true)`; unset context fails
   closed.
-- `ocelli_app` (non-superuser) and `ocelli_admin` (`BYPASSRLS`) roles.
+- `oculi_app` (non-superuser) and `oculi_admin` (`BYPASSRLS`) roles.
 - `tenant_keys` with wrapped DEKs; the application role can read only its
   tenant's wrapped keys through RLS, and admin/BYPASSRLS can operate globally.
 
 The application must set the tenant context per transaction:
 
 ```sql
-SET LOCAL ocelli.tenant_id = 'tenant-a';
+SET LOCAL oculi.tenant_id = 'tenant-a';
 ```
 
 ## Encryption boundary
@@ -61,10 +61,10 @@ network HSM; the local compose stack does not provide an HSM.
 
 ## Implemented phase 1
 
-- `ocelli migrate postgres` copies events, audit, cases, comments, and rejects
+- `oculi migrate postgres` copies events, audit, cases, comments, and rejects
   from SQLite; event payloads are encrypted and partitions are created on
   demand for migrated timestamps.
-- `ocelli/envelope.py`: per-tenant DEKs, local/Vault Transit providers,
+- `oculi/envelope.py`: per-tenant DEKs, local/Vault Transit providers,
   rotation, tenant-bound AEAD, and attachment encryption at rest.
 - `verify.sql` + CI: cross-tenant reads, blocked cross-tenant writes, unset
   tenant context, and admin bypass are executable checks.
@@ -72,7 +72,7 @@ network HSM; the local compose stack does not provide an HSM.
   [`../docs/IDENTITY.md`](../docs/IDENTITY.md)).
 - GPG release signing with verified CI signatures (see
   [`../docs/RELEASE-SIGNING.md`](../docs/RELEASE-SIGNING.md)).
-- `ocelli/pgstorage.py`: full `PostgresStorage` runtime with metadata-only
+- `oculi/pgstorage.py`: full `PostgresStorage` runtime with metadata-only
   search, RLS tenant context, cases/evidence/attachments, reports/objects,
   audit/rejects, and DB-backed wrapped DEKs.
 - `docs/POSTGRES.md`: runtime configuration, migration, search boundary, and

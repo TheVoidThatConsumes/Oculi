@@ -1,0 +1,24 @@
+title: Downloaded content piped into a shell
+id: SIGMA-LNX-DOWNLOAD-EXEC
+status: stable
+description: curl or wget output was piped into a shell or interpreter, a common ingress and execution pattern.
+references:
+  - https://attack.mitre.org/techniques/T1105/
+  - https://attack.mitre.org/techniques/T1059/004/
+author: Oculi Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.execution, attack.command_and_control, attack.t1105, attack.t1059.004]
+level: high
+confidence: 80
+detection:
+  audit:
+    event_type: auditd
+    type: EXECVE
+    a2|re: '(?i)(curl|wget).{0,300}(\||&&|;).{0,40}(sh|bash|dash|python|perl)'
+  syslog:
+    event_type: [syslog, journald]
+    message|re: '(?i)(curl|wget).{0,300}(\||&&|;).{0,40}(sh|bash|dash|python|perl)'
+  condition: audit or syslog
+falsepositives:
+  - Installer scripts that intentionally fetch and execute a bootstrap script

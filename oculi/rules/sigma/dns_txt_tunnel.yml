@@ -1,0 +1,21 @@
+title: Long DNS TXT query
+id: SIGMA-DNS-TXT-TUNNEL
+status: experimental
+description: A DNS TXT query had a long encoded-looking name, consistent with DNS tunnelling or exfiltration.
+references:
+  - https://attack.mitre.org/techniques/T1071/004/
+  - https://attack.mitre.org/techniques/T1048/003/
+author: Oculi Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.command_and_control, attack.exfiltration, attack.t1071.004, attack.t1048.003]
+level: medium
+confidence: 55
+detection:
+  selection:
+    event_type: dns
+    data.dns.rrtype: TXT
+    data.dns.query|re: '^.{50,}$'
+  condition: selection
+falsepositives:
+  - Email authentication, service discovery, and anti-spam TXT records

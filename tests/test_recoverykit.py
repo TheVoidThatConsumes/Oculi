@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import recoverykit
+from oculi import recoverykit
 
 
 def test_issue_and_consume_once(tmp_path, monkeypatch):
     monkeypatch.setattr(recoverykit, "BASE", tmp_path)
-    kit = tmp_path / "ocelli-recovery-20260101.tar.gz.gpg"
+    kit = tmp_path / "oculi-recovery-20260101.tar.gz.gpg"
     kit.write_bytes(b"encrypted-kit")
     issued = recoverykit.issue("admin", ttl=60)
     assert issued["id"] == kit.name
@@ -21,7 +21,7 @@ def test_issue_and_consume_once(tmp_path, monkeypatch):
 
 def test_wrong_actor_cannot_consume(tmp_path, monkeypatch):
     monkeypatch.setattr(recoverykit, "BASE", tmp_path)
-    kit = tmp_path / "ocelli-recovery-20260101.tar.gz.gpg"
+    kit = tmp_path / "oculi-recovery-20260101.tar.gz.gpg"
     kit.write_bytes(b"encrypted-kit")
     issued = recoverykit.issue("admin", ttl=60)
     token = issued["download_url"].rsplit("/", 1)[-1]
@@ -44,9 +44,9 @@ def test_recovery_kit_script_excludes_raft_and_passphrase(tmp_path):
         pytest.skip("gpg not installed")
 
     home = tmp_path / "home"
-    state = home / ".local" / "state" / "ocelli-free"
-    backup = home / ".local" / "state" / "ocelli-backup"
-    config = home / ".config" / "ocelli"
+    state = home / ".local" / "state" / "oculi-free"
+    backup = home / ".local" / "state" / "oculi-backup"
+    config = home / ".config" / "oculi"
     for directory in (state / "openbao-raft", state / "openbao-raft-shamir-backup",
                       backup, config):
         directory.mkdir(parents=True)
@@ -60,13 +60,13 @@ def test_recovery_kit_script_excludes_raft_and_passphrase(tmp_path):
     passfile.write_text("test-recovery-passphrase")
     passfile.chmod(0o600)
 
-    script = Path(__file__).resolve().parents[1] / "enterprise" / "free" / "backup" / "ocelli-recovery-kit.sh"
+    script = Path(__file__).resolve().parents[1] / "enterprise" / "free" / "backup" / "oculi-recovery-kit.sh"
     env = dict(os.environ, HOME=str(home),
-               OCELLI_RECOVERY_PASSPHRASE_FILE=str(passfile))
+               OCULI_RECOVERY_PASSPHRASE_FILE=str(passfile))
     subprocess.run(["bash", str(script)], env=env, check=True,
                    capture_output=True, text=True)
 
-    archives = sorted((backup / "recovery").glob("ocelli-recovery-*.tar.gz.gpg"))
+    archives = sorted((backup / "recovery").glob("oculi-recovery-*.tar.gz.gpg"))
     assert archives
     decrypted = subprocess.run(
         [gpg, "--batch", "--yes", "--quiet", "--decrypt",
@@ -76,5 +76,5 @@ def test_recovery_kit_script_excludes_raft_and_passphrase(tmp_path):
                              check=True, capture_output=True).stdout.decode()
     assert "openbao-raft" not in listing
     assert "recovery-passphrase" not in listing
-    assert ".local/state/ocelli-free/pg-password" in listing
-    assert ".local/state/ocelli-free/tenant-keys.json" in listing
+    assert ".local/state/oculi-free/pg-password" in listing
+    assert ".local/state/oculi-free/tenant-keys.json" in listing

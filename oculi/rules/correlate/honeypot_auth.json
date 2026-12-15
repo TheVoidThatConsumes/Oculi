@@ -1,0 +1,21 @@
+{
+  "id": "OCULI-HONEYPOT-AUTH-001",
+  "type": "threshold",
+  "title": "Honeypot repeated authentication attempts",
+  "severity": "HIGH",
+  "category": "honeypot",
+  "match": {
+    "event_type": "alert",
+    "source": "wyrm-honeypot",
+    "all": [
+      {"field": "data.alert.category", "equals": "honeypot"},
+      {"field": "data.honeypot.outcome", "equals": "auth_attempt"}
+    ]
+  },
+  "threshold": {
+    "count": 5,
+    "window_seconds": 60,
+    "group_by": "data.honeypot.peer_ip"
+  },
+  "throttle_seconds": 300
+}

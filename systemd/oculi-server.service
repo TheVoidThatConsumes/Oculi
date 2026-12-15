@@ -1,0 +1,22 @@
+[Unit]
+Description=Oculi SIEM server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/oculi server --config /etc/oculi/server.json
+Restart=on-failure
+RestartSec=5
+User=oculi
+Group=oculi
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/oculi /etc/oculi
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

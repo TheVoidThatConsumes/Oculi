@@ -1,6 +1,6 @@
 # Auditd integration
 
-The Ocelli audit watches are opt-in because Linux audit policy is host-wide and
+The Oculi audit watches are opt-in because Linux audit policy is host-wide and
 the `execve` watch is high volume. Start with one approved host, not a
 fleet-wide rollout.
 
@@ -22,7 +22,7 @@ sudo enterprise/free/auditd/install.sh --apply --measure
 ```
 
 This starts auditd if it is not running, verifies `auditctl -s` reports
-`enabled 1`, installs `/etc/audit/rules.d/ocelli-detection.rules`, backs up any
+`enabled 1`, installs `/etc/audit/rules.d/oculi-detection.rules`, backs up any
 previous copy, runs `augenrules --load`, prints the loaded watches, and samples
 audit volume for 30 seconds. If auditd cannot start, start it explicitly:
 
@@ -62,13 +62,13 @@ sudo enterprise/free/auditd/install.sh --apply --enable-execve --measure
 
 Start with one host. Do not enable EXECVE across a fleet before measuring.
 
-## 4. Validate Ocelli telemetry
+## 4. Validate Oculi telemetry
 
 The agent should tail `/var/log/audit/audit.log` and ship `event_type=auditd`
 events. On the control plane, verify:
 
 ```bash
-ocelli rules test --config server.json --limit 5000 --json
+oculi rules test --config server.json --limit 5000 --json
 ```
 
 Look for `SIGMA-LNX-SHADOW-ACCESS`, `SIGMA-LNX-PRIVATE-KEY-ACCESS`, and the
@@ -77,8 +77,8 @@ EXECVE rules only after the corresponding watches are live.
 ## 5. Rollback
 
 ```bash
-sudo mv /etc/audit/rules.d/ocelli-detection.rules.bak.* \
-  /etc/audit/rules.d/ocelli-detection.rules
+sudo mv /etc/audit/rules.d/oculi-detection.rules.bak.* \
+  /etc/audit/rules.d/oculi-detection.rules
 sudo augenrules --load
 ```
 

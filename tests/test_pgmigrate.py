@@ -11,9 +11,9 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 
-from ocelli.envelope import EnvelopeCipher, FileKeyStore, LocalKeyProvider
-from ocelli.pgmigrate import migrate, verify
-from ocelli.storage import Storage
+from oculi.envelope import EnvelopeCipher, FileKeyStore, LocalKeyProvider
+from oculi.pgmigrate import migrate, verify
+from oculi.storage import Storage
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,12 +24,12 @@ def pg_dsn():
         pytest.skip("docker not installed")
     if subprocess.run(["docker", "info"], capture_output=True).returncode:
         pytest.skip("docker daemon unavailable")
-    name = "ocelli-pg-test-" + uuid.uuid4().hex[:8]
+    name = "oculi-pg-test-" + uuid.uuid4().hex[:8]
     port = 15439
     subprocess.run(
         ["docker", "run", "-d", "--name", name,
-         "-e", "POSTGRES_PASSWORD=ocelli-test",
-         "-e", "POSTGRES_DB=ocelli",
+         "-e", "POSTGRES_PASSWORD=oculi-test",
+         "-e", "POSTGRES_DB=oculi",
          "-p", f"127.0.0.1:{port}:5432", "postgres:16"],
         check=True, capture_output=True)
     try:
@@ -37,7 +37,7 @@ def pg_dsn():
         for _ in range(60):
             r = subprocess.run(
                 ["docker", "exec", name, "psql", "-U", "postgres",
-                 "-d", "ocelli", "-c", "SELECT 1"],
+                 "-d", "oculi", "-c", "SELECT 1"],
                 capture_output=True)
             if r.returncode == 0:
                 ready = True
@@ -50,11 +50,11 @@ def pg_dsn():
         schema = (ROOT / "enterprise/postgres/schema.sql").read_bytes()
         r = subprocess.run(
             ["docker", "exec", "-i", name, "psql", "-v", "ON_ERROR_STOP=1",
-             "-U", "postgres", "-d", "ocelli"],
+             "-U", "postgres", "-d", "oculi"],
             input=schema, capture_output=True)
         if r.returncode:
             pytest.fail(r.stderr.decode())
-        yield f"postgresql://postgres:ocelli-test@127.0.0.1:{port}/ocelli"
+        yield f"postgresql://postgres:oculi-test@127.0.0.1:{port}/oculi"
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
@@ -114,8 +114,8 @@ def test_migrate_and_verify(tmp_path: Path, pg_dsn: str):
                 event = cipher.decrypt_event(bytes(payload), tenant)
                 assert event["event_type"] in ("flow", "alert")
 
-            cur.execute("SET ROLE ocelli_app")
-            cur.execute("SET ocelli.tenant_id = 'tenant-a'")
+            cur.execute("SET ROLE oculi_app")
+            cur.execute("SET oculi.tenant_id = 'tenant-a'")
             cur.execute("SELECT count(*) FROM events")
             assert cur.fetchone()[0] == 1
             cur.execute("RESET ROLE")

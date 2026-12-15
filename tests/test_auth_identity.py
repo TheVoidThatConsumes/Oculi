@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import mfa
-from ocelli.auth import Auth
+from oculi import mfa
+from oculi.auth import Auth
 
 
 def _auth(tmp_path: Path) -> Auth:

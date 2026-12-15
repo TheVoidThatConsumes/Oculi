@@ -5,7 +5,7 @@ import sys
 import types
 from pathlib import Path
 
-from ocelli.server import resolve_web_dir
+from oculi.server import resolve_web_dir
 
 
 def test_vendored_assets_win_over_installed_gossamer_web(monkeypatch, tmp_path):
@@ -15,7 +15,7 @@ def test_vendored_assets_win_over_installed_gossamer_web(monkeypatch, tmp_path):
     module = types.SimpleNamespace(WEB_DIR=str(fake))
     monkeypatch.setitem(sys.modules, "gossamer_web", module)
     resolved = resolve_web_dir({})
-    assert resolved == Path(__file__).resolve().parents[1] / "ocelli" / "web"
+    assert resolved == Path(__file__).resolve().parents[1] / "oculi" / "web"
 
 
 def test_external_web_requires_explicit_opt_in(monkeypatch, tmp_path):

@@ -1,7 +1,7 @@
 # Vault Transit validation
 
 `enterprise/vault/validate_transit.py` starts a disposable Vault dev server,
-enables Transit, creates `ocelli-dek`, and exercises:
+enables Transit, creates `oculi-dek`, and exercises:
 
 - tenant-bound wrap/unwrap;
 - envelope encryption of a payload containing a secret-looking field;

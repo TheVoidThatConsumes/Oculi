@@ -20,8 +20,8 @@ INSERT INTO audit_log(tenant_id, actor, action, target)
 VALUES ('tenant-a', 'alice', 'case_view', 'case-a'),
        ('tenant-b', 'bob', 'case_view', 'case-b');
 
-SET ROLE ocelli_app;
-SET ocelli.tenant_id = 'tenant-a';
+SET ROLE oculi_app;
+SET oculi.tenant_id = 'tenant-a';
 
 DO $$
 DECLARE n integer;
@@ -50,7 +50,7 @@ BEGIN
 END
 $$;
 
-RESET ocelli.tenant_id;
+RESET oculi.tenant_id;
 DO $$
 DECLARE n integer;
 BEGIN
@@ -62,7 +62,7 @@ END
 $$;
 
 RESET ROLE;
-SET ROLE ocelli_admin;
+SET ROLE oculi_admin;
 DO $$
 DECLARE n integer;
 BEGIN

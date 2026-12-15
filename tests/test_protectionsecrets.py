@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import protectionsecrets
+from oculi import protectionsecrets
 
 
 def _path(tmp_path: Path) -> Path:

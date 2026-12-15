@@ -1,11 +1,11 @@
-"""Tests for `ocelli init` TLS certificate generation."""
+"""Tests for `oculi init` TLS certificate generation."""
 from __future__ import annotations
 
 from pathlib import Path
 
 from cryptography import x509
 
-from ocelli.init import init, _load_or_create_ca
+from oculi.init import init, _load_or_create_ca
 
 
 def test_init_generates_ca_and_role_cert(tmp_path: Path):
@@ -64,7 +64,7 @@ def test_init_defaults_output_to_config_dir(tmp_path: Path):
 
 def test_init_warns_when_no_browser_trust_store(tmp_path: Path, monkeypatch,
                                                 capsys):
-    monkeypatch.setattr("ocelli.trust.trust_user", lambda path: [])
+    monkeypatch.setattr("oculi.trust.trust_user", lambda path: [])
     out = init("server", config_dir=tmp_path, out=tmp_path / "server.json",
                deploy_trust=True)
     assert out.exists()
@@ -72,9 +72,9 @@ def test_init_warns_when_no_browser_trust_store(tmp_path: Path, monkeypatch,
 
 
 def test_cli_config_path_uses_xdg(tmp_path: Path, monkeypatch):
-    from ocelli import cli
+    from oculi import cli
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    target = tmp_path / "ocelli" / "server.json"
+    target = tmp_path / "oculi" / "server.json"
     target.parent.mkdir(parents=True)
     target.write_text("{}")
     assert cli._config_path("server.json") == str(target)
@@ -82,7 +82,7 @@ def test_cli_config_path_uses_xdg(tmp_path: Path, monkeypatch):
 
 def test_cli_users_path_prefers_config_users_file(tmp_path: Path):
     from types import SimpleNamespace
-    from ocelli import cli
+    from oculi import cli
     config = tmp_path / "server.json"
     users = tmp_path / "custom-users.json"
     config.write_text('{"auth": {"users_file": "%s"}}' % users)
@@ -91,8 +91,8 @@ def test_cli_users_path_prefers_config_users_file(tmp_path: Path):
 
 
 def test_ensure_agent_access_creates_and_reuses_a_valid_token(tmp_path: Path):
-    from ocelli import cli
-    from ocelli.auth import Auth
+    from oculi import cli
+    from oculi.auth import Auth
     users = tmp_path / "users.json"
     agent = {}
     cli._ensure_agent_access(users, agent)
@@ -107,9 +107,9 @@ def test_ensure_agent_access_creates_and_reuses_a_valid_token(tmp_path: Path):
 
 def test_doctor_reports_missing_config(tmp_path: Path, capsys):
     from types import SimpleNamespace
-    from ocelli.cli import _cmd_doctor
+    from oculi.cli import _cmd_doctor
     rc = _cmd_doctor(SimpleNamespace(config=str(tmp_path / "missing.json")))
     captured = capsys.readouterr()
     assert rc == 1
     assert "config: not found" in captured.out
-    assert "next: ocelli up" in captured.out
+    assert "next: oculi up" in captured.out

@@ -48,7 +48,7 @@ jobs:
         run: python -m pytest -q
       - name: Web JavaScript syntax
         run: |
-          for f in ocelli/web/static/*.js ocelli/web/static/views/*.js; do
+          for f in oculi/web/static/*.js oculi/web/static/views/*.js; do
             node --check "$f"
           done
       - name: Web render security checks
@@ -72,7 +72,7 @@ jobs:
       - name: Bandit (triaged)
         # B608/B310 are triaged in security/bandit-triage.md. Everything else
         # at medium+ severity/high confidence fails the gate.
-        run: bandit -q -r ocelli -ll -iii -s B608,B310 -f txt
+        run: bandit -q -r oculi -ll -iii -s B608,B310 -f txt
       - name: Semgrep (Python + OWASP)
         # 0o700 is restrictive (the registry rule text is inverted) and SHA1 is
         # used only for non-security short IDs with usedforsecurity=False.
@@ -85,7 +85,7 @@ jobs:
             --metrics=off \
             --error \
             --quiet \
-            ocelli
+            oculi
 
   vsac:
     runs-on: ubuntu-latest
@@ -120,8 +120,8 @@ jobs:
         with:
           path: .
           format: spdx-json
-          output-file: ocelli.spdx.json
-          artifact-name: ocelli-sbom
+          output-file: oculi.spdx.json
+          artifact-name: oculi-sbom
           upload-artifact: true
 
   ui:
@@ -146,7 +146,7 @@ jobs:
         run: python -m pytest -q tests/test_web_security.py tests/test_security_controls.py tests/test_supply_chain.py
       - name: JavaScript syntax
         run: |
-          for f in ocelli/web/static/*.js ocelli/web/static/views/*.js; do
+          for f in oculi/web/static/*.js oculi/web/static/views/*.js; do
             node --check "$f"
           done
 
@@ -161,7 +161,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: ocelli-dist-signed
+          name: oculi-dist-signed
           path: dist
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}

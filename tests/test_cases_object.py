@@ -8,10 +8,10 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from ocelli.auth import Auth
-from ocelli.correlate import Correlator
-from ocelli.server import _build_handler
-from ocelli.storage import Storage
+from oculi.auth import Auth
+from oculi.correlate import Correlator
+from oculi.server import _build_handler
+from oculi.storage import Storage
 
 
 def test_create_case_links_alerts_and_observables(tmp_path: Path):

@@ -1,6 +1,6 @@
 # Tenant encryption
 
-Ocelli uses per-tenant envelope encryption:
+Oculi uses per-tenant envelope encryption:
 
 - each tenant has a random 256-bit DEK;
 - the DEK is wrapped by Vault Transit (HSM-backed in production) or a local
@@ -16,8 +16,8 @@ Ocelli uses per-tenant envelope encryption:
   "encryption": {
     "enabled": true,
     "provider": "local",
-    "key_file": "/var/lib/ocelli/encryption-kek.bin",
-    "key_store": "/var/lib/ocelli/tenant-keys.json"
+    "key_file": "/var/lib/oculi/encryption-kek.bin",
+    "key_store": "/var/lib/oculi/tenant-keys.json"
   }
 }
 ```
@@ -29,14 +29,14 @@ Vault:
   "encryption": {
     "enabled": true,
     "provider": "vault",
-    "key_store": "/var/lib/ocelli/tenant-keys.json",
+    "key_store": "/var/lib/oculi/tenant-keys.json",
     "vault": {
       "addr": "https://vault.internal:8200",
       "token_env": "VAULT_TOKEN",
       "mount": "transit",
-      "key_name": "ocelli-dek",
-      "namespace": "ocelli",
-      "cafile": "/etc/ocelli/vault-ca.pem"
+      "key_name": "oculi-dek",
+      "namespace": "oculi",
+      "cafile": "/etc/oculi/vault-ca.pem"
     }
   }
 }
@@ -54,7 +54,7 @@ drill before production. The 2026-12-09 incident made this concrete; see
 ## What is encrypted now
 
 - Case evidence attachments are encrypted at rest when encryption is enabled.
-- `ocelli migrate postgres` encrypts every event payload into `payload_enc`
+- `oculi migrate postgres` encrypts every event payload into `payload_enc`
   and stores clear `payload_meta`.
 - Legacy plaintext attachments remain readable; new attachments use the
   envelope format (`OCL1`).
@@ -65,8 +65,8 @@ until then, use full-disk encryption for the SQLite edge tier.
 
 ## Rotation
 
-`ocelli keys status --config ...` lists tenant key ids.
-`ocelli keys rotate --config ... --tenant tenant-a` creates a new active DEK.
+`oculi keys status --config ...` lists tenant key ids.
+`oculi keys rotate --config ... --tenant tenant-a` creates a new active DEK.
 Old payloads remain readable because old wrapped keys are retained. Payload
 re-encryption is a separate maintenance operation; re-wrapping DEKs is handled
 by Vault key rotation (`transit/keys/.../rotate`), which keeps old ciphertext

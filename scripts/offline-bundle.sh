@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a no-network install bundle: hash-locked wheelhouse, Ocelli wheel/sdist,
+# Build a no-network install bundle: hash-locked wheelhouse, Oculi wheel/sdist,
 # digest-verified OCI image archives, and SHA-256 checksums.
 #
 # Usage:
@@ -8,7 +8,7 @@
 # Environment:
 #   PYTHON=python3          Interpreter used for download/build/verification
 #   DOCKER=docker           Container CLI used to pull/save images
-#   OCELLI_SKIP_IMAGES=1    Produce a wheel-only bundle (no OCI archives)
+#   OCULI_SKIP_IMAGES=1    Produce a wheel-only bundle (no OCI archives)
 #
 # The script is fail-closed: it verifies pip hashes, image digests, OCI archive
 # contents, the final checksum file, and an offline resolution dry-run. It never
@@ -19,7 +19,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:-${ROOT}/dist/offline}"
 PYTHON="${PYTHON:-python3}"
 DOCKER="${DOCKER:-docker}"
-SKIP_IMAGES="${OCELLI_SKIP_IMAGES:-0}"
+SKIP_IMAGES="${OCULI_SKIP_IMAGES:-0}"
 
 die() { echo "error: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 not found"; }
@@ -43,7 +43,7 @@ echo "==> installing build tools from the verified wheelhouse"
   --require-hashes \
   --requirement "${ROOT}/requirements/build.txt"
 
-echo "==> building Ocelli wheel and sdist without build isolation"
+echo "==> building Oculi wheel and sdist without build isolation"
 "${PYTHON}" -m build --no-isolation --outdir "${OUT}/artifacts" "${ROOT}"
 
 if [[ "${SKIP_IMAGES}" != "1" ]]; then
@@ -78,12 +78,12 @@ EOF
       || die "OCI archive is missing manifest.json: ${archive}"
   done < "${ROOT}/config/container-images.txt"
 else
-  echo "==> OCELLI_SKIP_IMAGES=1: skipping OCI archives"
+  echo "==> OCULI_SKIP_IMAGES=1: skipping OCI archives"
 fi
 
 echo "==> writing bundle metadata"
 {
-  echo "ocelli offline bundle"
+  echo "oculi offline bundle"
   echo "created: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "commit: $(git -C "${ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
   echo "python: $("${PYTHON}" --version 2>&1)"

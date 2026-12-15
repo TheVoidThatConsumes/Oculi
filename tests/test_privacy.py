@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from ocelli.privacy import redact_event_payload
-from ocelli.storage import Storage
+from oculi.privacy import redact_event_payload
+from oculi.storage import Storage
 
 
 def test_redaction_rules_preserve_identity_fields():

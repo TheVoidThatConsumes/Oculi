@@ -5,8 +5,8 @@ import datetime
 import json
 from pathlib import Path
 
-from ocelli.correlate import Correlator
-from ocelli.storage import Storage
+from oculi.correlate import Correlator
+from oculi.storage import Storage
 
 
 def test_top_level_entities_are_correlated():
@@ -51,7 +51,7 @@ def test_wyrm_nested_entities_are_correlated():
 
 def test_deauth_threshold_groups_by_bssid_not_source_mac():
     rule_path = (Path(__file__).resolve().parents[1]
-                 / "ocelli/rules/correlate/wifi_deauth_bssid.json")
+                 / "oculi/rules/correlate/wifi_deauth_bssid.json")
     rule = json.loads(rule_path.read_text())
     c = Correlator([rule])
 
@@ -77,7 +77,7 @@ def test_deauth_threshold_groups_by_bssid_not_source_mac():
         assert c.evaluate(event(second), now=ts(second)) == []
     alerts = c.evaluate(event(19), now=ts(19))
     assert len(alerts) == 1
-    assert alerts[0]["data"]["ocelli"]["threshold"]["group"] == (
+    assert alerts[0]["data"]["oculi"]["threshold"]["group"] == (
         "02:00:00:00:00:aa")
     # A different BSSID has an independent bucket.
     for second in range(5):

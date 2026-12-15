@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline supply-chain verifier for Ocelli.
+"""Offline supply-chain verifier for Oculi.
 
 Checks (all stdlib-only, no network):
 
@@ -46,10 +46,10 @@ WEB_URL_ALLOW = (
 
 # Hard-coded runtime URLs that are deliberate. Keep narrow and justified.
 PY_URL_ALLOW = {
-    ("ocelli/geoip.py", "DBIP_BASE"): (
-        "explicit opt-in `ocelli geoip fetch`; never called automatically"
+    ("oculi/geoip.py", "DBIP_BASE"): (
+        "explicit opt-in `oculi geoip fetch`; never called automatically"
     ),
-    ("ocelli/saml.py", "NS_DS"): "XML signature namespace identifier, not fetched",
+    ("oculi/saml.py", "NS_DS"): "XML signature namespace identifier, not fetched",
 }
 
 OWNED_WORKFLOWS = {
@@ -141,7 +141,7 @@ def check_images(root: Path) -> list[str]:
 
 
 def _web_files(root: Path) -> Iterable[Path]:
-    base = root / "ocelli" / "web"
+    base = root / "oculi" / "web"
     for path in sorted(base.rglob("*")):
         if path.is_file() and path.suffix.lower() in {
             ".html", ".htm", ".js", ".mjs", ".css", ".svg",
@@ -194,7 +194,7 @@ def _imported_name(node: ast.expr) -> str | None:
 
 def check_python_runtime_urls(root: Path) -> list[str]:
     problems: list[str] = []
-    for path in sorted((root / "ocelli").glob("*.py")):
+    for path in sorted((root / "oculi").glob("*.py")):
         rel = _rel(root, path)
         tree = ast.parse(path.read_text(), filename=rel)
         for node in ast.walk(tree):

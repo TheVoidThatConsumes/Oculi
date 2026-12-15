@@ -1,6 +1,6 @@
 # Release packaging
 
-Ocelli ships as a Python wheel/sdist and can optionally be frozen into
+Oculi ships as a Python wheel/sdist and can optionally be frozen into
 single-file binaries with PyInstaller.
 
 ## Build artifacts
@@ -18,7 +18,7 @@ separate release-operator steps.
 Optional native binaries:
 
 ```bash
-OCELLI_BUILD_BINARIES=1 ./packaging/build-release.sh
+OCULI_BUILD_BINARIES=1 ./packaging/build-release.sh
 ```
 
 PyInstaller is not a runtime dependency. The build script installs it only
@@ -40,7 +40,7 @@ Examples:
 
 ```bash
 APPLE_SIGN_IDENTITY="Developer ID Application: Example (TEAMID)" \
-  OCELLI_BUILD_BINARIES=1 ./packaging/build-release.sh
+  OCULI_BUILD_BINARIES=1 ./packaging/build-release.sh
 ```
 
 Windows signing must run in a Windows shell with the Windows SDK `signtool`
@@ -52,7 +52,7 @@ operator after signing; it requires an Apple notarization credential.
 The repository includes systemd units under `systemd/` and `systemd/user/`.
 Windows and macOS service wrappers are environment-specific; use the native
 service manager (NSSM/Task Scheduler or launchd) and point it at the installed
-`ocelli up`/`ocelli server` command.
+`oculi up`/`oculi server` command.
 
 ## Verification
 

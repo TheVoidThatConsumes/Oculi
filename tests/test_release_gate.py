@@ -89,7 +89,7 @@ def test_signed_release_passes_and_wrong_key_fails(tmp_path: Path):
         )
 
     generated = gpg("--quick-generate-key",
-                    "Ocelli Test <test@example.invalid>", "ed25519", "sign", "0")
+                    "Oculi Test <test@example.invalid>", "ed25519", "sign", "0")
     if generated.returncode != 0:
         pytest.skip(f"cannot generate test GPG key: {generated.stderr}")
     exported = subprocess.run(
@@ -104,7 +104,7 @@ def test_signed_release_passes_and_wrong_key_fails(tmp_path: Path):
         signed = gpg("--yes", "--armor", "--detach-sign", str(artifact))
         assert signed.returncode == 0, signed.stderr
 
-    signed_env = {**env, "OCELLI_RELEASE_PUBKEY": str(pubkey)}
+    signed_env = {**env, "OCULI_RELEASE_PUBKEY": str(pubkey)}
     proc = _run(dist, env=signed_env)
     assert proc.returncode == 0, proc.stderr
     assert "release verification ok" in proc.stdout.lower()
@@ -125,6 +125,6 @@ def test_signed_release_passes_and_wrong_key_fails(tmp_path: Path):
     ).stdout
     other_key = tmp_path / "other.asc"
     other_key.write_text(other_pub)
-    bad_env = {**env, "OCELLI_RELEASE_PUBKEY": str(other_key)}
+    bad_env = {**env, "OCULI_RELEASE_PUBKEY": str(other_key)}
     bad = _run(dist, env=bad_env)
     assert bad.returncode != 0

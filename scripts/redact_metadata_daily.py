@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ocelli.config import load  # noqa: E402
+from oculi.config import load  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:

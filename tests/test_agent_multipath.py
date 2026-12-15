@@ -1,7 +1,7 @@
 """Agent multi-path Suricata collector configuration."""
 from __future__ import annotations
 
-from ocelli.agent import _suricata_sources
+from oculi.agent import _suricata_sources
 
 
 def test_suricata_sources_accepts_single_list_and_tagged_paths():

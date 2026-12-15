@@ -1,26 +1,26 @@
 // Runtime render-safety checks for the bundled Web views.
 // Run with: node --experimental-default-type=module tests/web_render_checks.mjs
 import assert from 'node:assert/strict';
-import { esc, panel } from '../ocelli/web/static/components.js';
-import { chooseKpiColumns } from '../ocelli/web/static/lib/grid.js';
-import { errorText } from '../ocelli/web/static/api.js';
-import { renderDependencies } from '../ocelli/web/static/views/dependencies.js';
-import { renderSupply } from '../ocelli/web/static/views/supply.js';
-import { renderReports } from '../ocelli/web/static/views/reports.js';
-import { renderSiem, renderWyrmwood, wyrmGroupAlerts } from '../ocelli/web/static/views/siem.js';
-import { renderCases } from '../ocelli/web/static/views/cases.js';
-import { renderContentRegistry } from '../ocelli/web/static/views/content.js';
-import { renderAlerts } from '../ocelli/web/static/views/alerts.js';
-import { renderSettings } from '../ocelli/web/static/views/settings.js';
-import { renderProtection } from '../ocelli/web/static/views/protection.js';
-import { renderEvents } from '../ocelli/web/static/views/events.js';
-import { renderNetwork } from '../ocelli/web/static/views/network.js';
-import { renderHunting } from '../ocelli/web/static/views/hunting.js';
-import { renderMitre } from '../ocelli/web/static/views/mitre.js';
-import { renderStatus } from '../ocelli/web/static/views/status.js';
-import { renderSetup } from '../ocelli/web/static/views/setup.js';
-import { renderHeadless } from '../ocelli/web/static/views/headless.js';
-import { renderScOverview } from '../ocelli/web/static/views/sc_overview.js';
+import { esc, panel } from '../oculi/web/static/components.js';
+import { chooseKpiColumns } from '../oculi/web/static/lib/grid.js';
+import { errorText } from '../oculi/web/static/api.js';
+import { renderDependencies } from '../oculi/web/static/views/dependencies.js';
+import { renderSupply } from '../oculi/web/static/views/supply.js';
+import { renderReports } from '../oculi/web/static/views/reports.js';
+import { renderSiem, renderWyrmwood, wyrmGroupAlerts } from '../oculi/web/static/views/siem.js';
+import { renderCases } from '../oculi/web/static/views/cases.js';
+import { renderContentRegistry } from '../oculi/web/static/views/content.js';
+import { renderAlerts } from '../oculi/web/static/views/alerts.js';
+import { renderSettings } from '../oculi/web/static/views/settings.js';
+import { renderProtection } from '../oculi/web/static/views/protection.js';
+import { renderEvents } from '../oculi/web/static/views/events.js';
+import { renderNetwork } from '../oculi/web/static/views/network.js';
+import { renderHunting } from '../oculi/web/static/views/hunting.js';
+import { renderMitre } from '../oculi/web/static/views/mitre.js';
+import { renderStatus } from '../oculi/web/static/views/status.js';
+import { renderSetup } from '../oculi/web/static/views/setup.js';
+import { renderHeadless } from '../oculi/web/static/views/headless.js';
+import { renderScOverview } from '../oculi/web/static/views/sc_overview.js';
 
 const XSS = '<img src=x onerror="globalThis.__xss=1">';
 const POLLUTED = ['__proto__', 'constructor', 'prototype'];

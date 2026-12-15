@@ -1,7 +1,7 @@
 """Keycloak SSO administrator guard tests."""
 from __future__ import annotations
 
-from ocelli.keycloak_admin import last_admin_blocked
+from oculi.keycloak_admin import last_admin_blocked
 
 ADMINS = {"admin@example.com"}
 

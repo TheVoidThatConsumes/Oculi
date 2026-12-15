@@ -1,0 +1,25 @@
+[Unit]
+Description=Oculi SIEM agent
+After=network.target
+Wants=suricata.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/oculi agent --config /etc/oculi/agent.json
+Restart=on-failure
+RestartSec=5
+User=oculi
+Group=oculi
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/oculi
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# The agent reads /var/log/suricata/eve.json and /var/log/syslog.
+SupplementaryGroups=adm
+
+[Install]
+WantedBy=multi-user.target

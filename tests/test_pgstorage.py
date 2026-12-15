@@ -13,8 +13,8 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 
-from ocelli.envelope import EnvelopeCipher, FileKeyStore, LocalKeyProvider
-from ocelli.pgstorage import PostgresStorage, PostgresKeyStore
+from oculi.envelope import EnvelopeCipher, FileKeyStore, LocalKeyProvider
+from oculi.pgstorage import PostgresStorage, PostgresKeyStore
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,21 +25,21 @@ def pg():
         pytest.skip("docker not installed")
     if subprocess.run(["docker", "info"], capture_output=True).returncode:
         pytest.skip("docker daemon unavailable")
-    name = "ocelli-pgstorage-" + uuid.uuid4().hex[:8]
+    name = "oculi-pgstorage-" + uuid.uuid4().hex[:8]
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = int(probe.getsockname()[1])
     subprocess.run(
         ["docker", "run", "-d", "--name", name,
-         "-e", "POSTGRES_PASSWORD=ocelli-test",
-         "-e", "POSTGRES_DB=ocelli",
+         "-e", "POSTGRES_PASSWORD=oculi-test",
+         "-e", "POSTGRES_DB=oculi",
          "-p", f"127.0.0.1:{port}:5432", "postgres:16"],
         check=True, capture_output=True)
     try:
         for _ in range(60):
             r = subprocess.run(
                 ["docker", "exec", name, "psql", "-U", "postgres",
-                 "-d", "ocelli", "-c", "SELECT 1"], capture_output=True)
+                 "-d", "oculi", "-c", "SELECT 1"], capture_output=True)
             if r.returncode == 0:
                 break
             import time
@@ -47,21 +47,21 @@ def pg():
         schema = (ROOT / "enterprise/postgres/schema.sql").read_bytes()
         result = subprocess.run(
             ["docker", "exec", "-i", name, "psql", "-v", "ON_ERROR_STOP=1",
-             "-U", "postgres", "-d", "ocelli"],
+             "-U", "postgres", "-d", "oculi"],
             input=schema, capture_output=True)
         if result.returncode:
             pytest.fail(result.stderr.decode())
         role = subprocess.run(
             ["docker", "exec", "-i", name, "psql", "-v", "ON_ERROR_STOP=1",
-             "-U", "postgres", "-d", "ocelli"],
+             "-U", "postgres", "-d", "oculi"],
             input=(
-                "CREATE ROLE ocelli_login LOGIN PASSWORD 'ocelli-test' "
-                "IN ROLE ocelli_app;\n"
+                "CREATE ROLE oculi_login LOGIN PASSWORD 'oculi-test' "
+                "IN ROLE oculi_app;\n"
             ).encode(), capture_output=True)
         if role.returncode:
             pytest.fail(role.stderr.decode())
-        yield (f"postgresql://postgres:ocelli-test@127.0.0.1:{port}/ocelli",
-               f"postgresql://ocelli_login:ocelli-test@127.0.0.1:{port}/ocelli")
+        yield (f"postgresql://postgres:oculi-test@127.0.0.1:{port}/oculi",
+               f"postgresql://oculi_login:oculi-test@127.0.0.1:{port}/oculi")
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
@@ -147,7 +147,7 @@ def test_postgres_event_search_cases_and_metadata(pg, tmp_path: Path):
     # The summary counts state on alert events only; the dns hit above is not
     # an alert, so only this one is acknowledged.
     assert s.alert_summary()["ack"]["ack"] == 1
-    from ocelli.pgstorage import ensure_partitions
+    from oculi.pgstorage import ensure_partitions
     names = ensure_partitions(admin_dsn, 2)
     assert any(n.startswith("events_") for n in names)
 
@@ -178,7 +178,7 @@ def test_postgres_content_registry_install_and_idempotency(pg, tmp_path: Path):
                 "name": "test_corr",
                 "title": "Test correlation",
                 "type": "event_count",
-                "owner": "ocelli",
+                "owner": "oculi",
                 "sha256": "c" * 64,
                 "file": "correlations/test.yml",
                 "fixture": "fixtures/events.json",
@@ -500,9 +500,9 @@ def test_postgres_server_api(pg, tmp_path: Path):
     import urllib.request
     from http.server import ThreadingHTTPServer
 
-    from ocelli.auth import Auth
-    from ocelli.correlate import Correlator
-    from ocelli.server import _build_handler
+    from oculi.auth import Auth
+    from oculi.correlate import Correlator
+    from oculi.server import _build_handler
 
     _, app_dsn = pg
     storage = PostgresStorage(app_dsn, envelope=_cipher(tmp_path),
@@ -564,7 +564,7 @@ def test_postgres_server_api(pg, tmp_path: Path):
 
 
 def test_open_storage_uses_postgres_key_store(pg, tmp_path: Path):
-    from ocelli.pgstorage import open_storage
+    from oculi.pgstorage import open_storage
 
     _, app_dsn = pg
     cfg = {"storage": {

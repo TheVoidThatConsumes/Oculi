@@ -18,12 +18,12 @@ jobs:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
         env:
-          POSTGRES_PASSWORD: ocelli-test
-          POSTGRES_DB: ocelli
+          POSTGRES_PASSWORD: oculi-test
+          POSTGRES_DB: oculi
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d ocelli"
+          --health-cmd "pg_isready -U postgres -d oculi"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
@@ -33,10 +33,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Wait for database
         env:
-          PGPASSWORD: ocelli-test
+          PGPASSWORD: oculi-test
         run: |
           for i in $(seq 1 60); do
-            if psql -h localhost -U postgres -d ocelli -c 'SELECT 1' >/dev/null 2>&1; then
+            if psql -h localhost -U postgres -d oculi -c 'SELECT 1' >/dev/null 2>&1; then
               exit 0
             fi
             sleep 1
@@ -44,9 +44,9 @@ jobs:
           exit 1
       - name: Apply schema
         env:
-          PGPASSWORD: ocelli-test
-        run: psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d ocelli -f enterprise/postgres/schema.sql
+          PGPASSWORD: oculi-test
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d oculi -f enterprise/postgres/schema.sql
       - name: Verify tenant RLS
         env:
-          PGPASSWORD: ocelli-test
-        run: psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d ocelli -f enterprise/postgres/verify.sql
+          PGPASSWORD: oculi-test
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d oculi -f enterprise/postgres/verify.sql

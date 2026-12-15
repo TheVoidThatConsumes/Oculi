@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 COMPOSE=(docker compose -f docker-compose.yml)
-export PGPASSWORD=ocelli-ha-test
+export PGPASSWORD=oculi-ha-test
 PSQL=(psql -h 127.0.0.1 -p 15432 -U postgres -v ON_ERROR_STOP=1)
 KEEP="${KEEP:-0}"
 
@@ -29,13 +29,13 @@ done
 "${PSQL[@]}" -d postgres -c 'SELECT 1' >/dev/null
 
 if ! "${PSQL[@]}" -d postgres -tAc \
-    "SELECT 1 FROM pg_database WHERE datname='ocelli'" | grep -q 1; then
-  "${PSQL[@]}" -d postgres -c 'CREATE DATABASE ocelli' >/dev/null
+    "SELECT 1 FROM pg_database WHERE datname='oculi'" | grep -q 1; then
+  "${PSQL[@]}" -d postgres -c 'CREATE DATABASE oculi' >/dev/null
 fi
-"${PSQL[@]}" -d ocelli -f ../postgres/schema.sql >/dev/null
-"${PSQL[@]}" -d ocelli -c \
+"${PSQL[@]}" -d oculi -f ../postgres/schema.sql >/dev/null
+"${PSQL[@]}" -d oculi -c \
   "INSERT INTO tenants(id,name) VALUES ('tenant-a','Tenant A') ON CONFLICT DO NOTHING" >/dev/null
-"${PSQL[@]}" -d ocelli -c \
+"${PSQL[@]}" -d oculi -c \
   "INSERT INTO events(tenant_id,event_type,source,host,ts,payload_enc,payload_meta)
    VALUES ('tenant-a','flow','drill','before','2026-12-03T12:00:00Z','\\x00'::bytea,'{}'::jsonb)" >/dev/null
 
@@ -68,16 +68,16 @@ curl -fsS "http://127.0.0.1:${replica_port}/primary" >/dev/null
 # Patroni promotes before HAProxy's next health check; wait for the proxy
 # rather than racing the first write.
 for _ in $(seq 1 60); do
-  if "${PSQL[@]}" -d ocelli -c 'SELECT 1' >/dev/null 2>&1; then
+  if "${PSQL[@]}" -d oculi -c 'SELECT 1' >/dev/null 2>&1; then
     break
   fi
   sleep 1
 done
-"${PSQL[@]}" -d ocelli -c 'SELECT 1' >/dev/null
-"${PSQL[@]}" -d ocelli -c \
+"${PSQL[@]}" -d oculi -c 'SELECT 1' >/dev/null
+"${PSQL[@]}" -d oculi -c \
   "INSERT INTO events(tenant_id,event_type,source,host,ts,payload_enc,payload_meta)
    VALUES ('tenant-a','flow','drill','after','2026-12-03T12:01:00Z','\\x01'::bytea,'{}'::jsonb)" >/dev/null
-rows=$("${PSQL[@]}" -d ocelli -tAc "SELECT count(*) FROM events")
+rows=$("${PSQL[@]}" -d oculi -tAc "SELECT count(*) FROM events")
 [[ "$rows" == "2" ]] || { echo "expected 2 rows after failover, got $rows" >&2; exit 1; }
 echo "   PASS: new primary accepted writes; both rows present"
 
@@ -95,6 +95,6 @@ done
 echo "   PASS: ${leader} rejoined as a replica"
 
 echo "6. final topology"
-"${PSQL[@]}" -d ocelli -c \
+"${PSQL[@]}" -d oculi -c \
   "SELECT pg_is_in_recovery() AS replica, inet_server_addr() AS addr"
 echo "RESULT: PASS"

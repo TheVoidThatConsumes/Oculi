@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://ocelli.local/schema/event.schema.json",
-  "title": "Ocelli Event Envelope",
-  "description": "Normalized event shipped by ocelli-agent to ocelli-server.",
+  "$id": "https://oculi.local/schema/event.schema.json",
+  "title": "Oculi Event Envelope",
+  "description": "Normalized event shipped by oculi-agent to oculi-server.",
   "type": "object",
   "required": [
     "event_type",
@@ -80,7 +80,7 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 1,
-      "description": "Ocelli event contract version. Current version is 1; absent means 1. Unknown versions are rejected."
+      "description": "Oculi event contract version. Current version is 1; absent means 1. Unknown versions are rejected."
     }
   },
   "additionalProperties": true

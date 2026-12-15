@@ -1,4 +1,4 @@
-# Ocelli normalization contract
+# Oculi normalization contract
 
 Every collector emits the same envelope:
 
@@ -14,7 +14,7 @@ Every collector emits the same envelope:
 ```
 
 The envelope is validated by `schema/event.schema.json`; known producer
-payloads are additionally validated by `ocelli/contracts.py`.
+payloads are additionally validated by `oculi/contracts.py`.
 
 `data` always preserves the source payload. Collectors add common fields so
 search, correlation, GeoIP, and the Web views do not need source-specific
@@ -105,7 +105,7 @@ Periodic collectors use collection time.
 ## Wyrmwood producers (formerly Wyrm)
 
 Wyrmwood is the edge sensor. The event source values intentionally keep the
-`wyrm-*` prefix for compatibility; nothing on the Ocelli boundary is renamed.
+`wyrm-*` prefix for compatibility; nothing on the Oculi boundary is renamed.
 
 - `wyrm`, `wyrm-ids`: alert with signature/category/severity.
 - `wyrm-vpn`: alert with `data.vpn.event` plus alert metadata.

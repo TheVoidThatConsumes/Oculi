@@ -1,0 +1,22 @@
+title: Log4Shell JNDI probe
+id: SIGMA-HTTP-LOG4SHELL
+status: stable
+description: An HTTP request carried a Log4Shell-style JNDI lookup in the URL or user agent.
+references:
+  - https://attack.mitre.org/techniques/T1190/
+author: Oculi Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.initial_access, attack.t1190]
+level: critical
+confidence: 90
+detection:
+  url:
+    event_type: http
+    data.http.url|re: '(?i)\$\{jndi:'
+  agent:
+    event_type: http
+    data.http.http_user_agent|re: '(?i)\$\{jndi:'
+  condition: url or agent
+falsepositives:
+  - Security scanners and authorized exploit testing

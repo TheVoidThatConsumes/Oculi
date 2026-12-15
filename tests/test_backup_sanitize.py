@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "enterprise" / "free" / "backup" / "ocelli-sanitize-config.py"
+SCRIPT = ROOT / "enterprise" / "free" / "backup" / "oculi-sanitize-config.py"
 
 
 def _load():
-    spec = importlib.util.spec_from_file_location("ocelli_backup_sanitize", SCRIPT)
+    spec = importlib.util.spec_from_file_location("oculi_backup_sanitize", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
@@ -37,7 +37,7 @@ def test_backup_config_is_sanitized(tmp_path: Path):
          "mfa": {"enabled": True, "secret": "TOTPSECRET", "recovery": ["hash"]}},
     ]))
     (source / "server.key").write_text("-----BEGIN PRIVATE KEY-----")
-    (source / "backup.env").write_text("OCELLI_BACKUP_REMOTE=s3:secret")
+    (source / "backup.env").write_text("OCULI_BACKUP_REMOTE=s3:secret")
     (source / "recovery-passphrase").write_text("SUPER-SECRET-PASSPHRASE")
     (source / "admin-credentials.txt").write_text("admin password")
     (source / "server.json.pre-postgres-cutover").write_text(

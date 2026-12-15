@@ -10,9 +10,9 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from ocelli.auth import Auth
-from ocelli.oidc import OIDCClient, OIDCError
-from ocelli.scim import SCIM, SCIMError, USER_SCHEMA, EXT_SCHEMA
+from oculi.auth import Auth
+from oculi.oidc import OIDCClient, OIDCError
+from oculi.scim import SCIM, SCIMError, USER_SCHEMA, EXT_SCHEMA
 
 
 def _scim(tmp_path: Path) -> tuple[Auth, SCIM]:
@@ -21,7 +21,7 @@ def _scim(tmp_path: Path) -> tuple[Auth, SCIM]:
     scim = SCIM(auth, {
         "enabled": True, "token": "scim-secret",
         "default_role": "viewer", "default_tenant": "default",
-        "group_roles": {"ocelli-admins": "admin", "ocelli-analysts": "analyst"},
+        "group_roles": {"oculi-admins": "admin", "oculi-analysts": "analyst"},
     })
     return auth, scim
 
@@ -40,7 +40,7 @@ def test_scim_create_get_filter_and_disable(tmp_path: Path):
         "userName": "alice@example.com",
         "externalId": "idp-subject-alice",
         "emails": [{"value": "alice@example.com", "primary": True}],
-        "groups": [{"display": "ocelli-admins"}],
+        "groups": [{"display": "oculi-admins"}],
         EXT_SCHEMA: {"tenant": "tenant-a"},
     }
     status, resource, headers = scim.handle(
@@ -83,7 +83,7 @@ def test_scim_put_changes_role_and_delete_deactivates(tmp_path: Path):
     scim.handle("POST", "/scim/v2/Users", {}, {"userName": "bob"})
     rid = _id("bob")
     status, resource, _ = scim.handle("PUT", f"/scim/v2/Users/{rid}", {}, {
-        "userName": "bob", "groups": [{"value": "ocelli-analysts"}],
+        "userName": "bob", "groups": [{"value": "oculi-analysts"}],
         EXT_SCHEMA: {"tenant": "tenant-b"}})
     assert status == 200
     assert auth.scim_user("bob")["role"] == "analyst"
@@ -108,9 +108,9 @@ def test_http_scim_endpoint(tmp_path: Path):
     import urllib.request
     from http.server import ThreadingHTTPServer
 
-    from ocelli.correlate import Correlator
-    from ocelli.server import _build_handler
-    from ocelli.storage import Storage
+    from oculi.correlate import Correlator
+    from oculi.server import _build_handler
+    from oculi.storage import Storage
 
     auth, scim = _scim(tmp_path)
     storage = Storage(tmp_path / "events.db")
@@ -139,7 +139,7 @@ def test_http_scim_endpoint(tmp_path: Path):
         assert call("GET", "/scim/v2/Users")[0] == 401
         status, created = call(
             "POST", "/scim/v2/Users",
-            {"userName": "cara", "groups": [{"display": "ocelli-analysts"}]},
+            {"userName": "cara", "groups": [{"display": "oculi-analysts"}]},
             token="scim-secret")
         assert status == 201 and created["userName"] == "cara"
         assert auth.scim_user("cara")["role"] == "analyst"
@@ -165,9 +165,9 @@ def test_http_backchannel_logout(tmp_path: Path):
     import urllib.request
     from http.server import ThreadingHTTPServer
 
-    from ocelli.correlate import Correlator
-    from ocelli.server import _build_handler
-    from ocelli.storage import Storage
+    from oculi.correlate import Correlator
+    from oculi.server import _build_handler
+    from oculi.storage import Storage
 
     class FakeOIDC:
         cfg = {"disable_local": False}
@@ -228,8 +228,8 @@ def _int_b64(value: int) -> str:
 
 def _client(public_jwk: dict) -> OIDCClient:
     client = OIDCClient({
-        "issuer": "https://idp.example", "client_id": "ocelli",
-        "redirect_uri": "https://ocelli.example/auth/oidc/callback",
+        "issuer": "https://idp.example", "client_id": "oculi",
+        "redirect_uri": "https://oculi.example/auth/oidc/callback",
         "authorization_endpoint": "https://idp.example/authorize",
         "token_endpoint": "https://idp.example/token",
         "jwks_uri": "https://idp.example/jwks",
@@ -254,7 +254,7 @@ def test_oidc_logout_token_verification(tmp_path: Path):
     client = _client(jwk)
     now = time.time()
     claims = {
-        "iss": "https://idp.example", "aud": "ocelli", "iat": now,
+        "iss": "https://idp.example", "aud": "oculi", "iat": now,
         "jti": "logout-1", "sub": "subject-1",
         "events": {"http://schemas.openid.net/event/backchannel-logout": {}},
     }

@@ -8,7 +8,7 @@ semgrep scan \
   --config=p/owasp-top-ten \
   --exclude-rule=python.lang.security.audit.insecure-file-permissions.insecure-file-permissions \
   --exclude-rule=python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1 \
-  --metrics=off --error --quiet ocelli
+  --metrics=off --error --quiet oculi
 ```
 
 ## Excluded rules
@@ -24,7 +24,7 @@ these modes in `tests/test_hardening.py`.
 ### `insecure-hash-algorithm-sha1`
 
 The only SHA-1 use is `hashlib.sha1(..., usedforsecurity=False)` in
-`ocelli/storage.py` to derive a short stable ID. It is not used for passwords,
+`oculi/storage.py` to derive a short stable ID. It is not used for passwords,
 signatures, or integrity. The `usedforsecurity=False` marker is intentional.
 
 ## Policy

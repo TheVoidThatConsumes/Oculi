@@ -2,7 +2,7 @@
 # Regenerate the hash-locked dependency files from the .in sources.
 #
 # This is the only step that needs network access. Run it in a throwaway venv:
-#   python3 -m venv /tmp/ocelli-lock && . /tmp/ocelli-lock/bin/activate
+#   python3 -m venv /tmp/oculi-lock && . /tmp/oculi-lock/bin/activate
 #   python -m pip install pip-tools
 #   scripts/update-locks.sh
 set -euo pipefail

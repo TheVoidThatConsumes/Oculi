@@ -1,7 +1,7 @@
 [project]
 name = "oculi"
 version = "0.3.0"
-description = "Ocelli — a self-hosted, offline-first SIEM (server + agent) with SQLite retention, TLS, RBAC, and a Gossamer Web viewer"
+description = "Oculi — a self-hosted, offline-first SIEM (server + agent) with SQLite retention, TLS, RBAC, and a Gossamer Web viewer"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "GPL-3.0-or-later" }
@@ -17,17 +17,17 @@ classifiers = [
 ]
 dependencies = [
     "jsonschema>=4.20,<5.0",
-    # TLS certificate generation in `ocelli init` is pure-Python and cross-
+    # TLS certificate generation in `oculi init` is pure-Python and cross-
     # platform (no openssl CLI dependency); ships prebuilt wheels for Linux,
     # macOS, and Windows.
     "cryptography>=41.0",
     # Sigma detection rules are YAML (graceful: sigma disabled if absent)
     "PyYAML>=6.0",
 ]
-# Ocelli is one installable tool with two roles (server/agent). A normal install
-# includes a vendored snapshot of the Gossamer Web assets under ocelli/web, so
+# Oculi is one installable tool with two roles (server/agent). A normal install
+# includes a vendored snapshot of the Gossamer Web assets under oculi/web, so
 # `pip install oculi` has a dashboard without resolving the unrelated PyPI
-# `gossamer-web` project. Web assets are vendored under `ocelli/web`; to use a
+# `gossamer-web` project. Web assets are vendored under `oculi/web`; to use a
 # gossamer-suite checkout instead, install that package explicitly and set
 # `web.dir`. The PyPI `gossamer-web` name is an unrelated project and must
 # never be resolved here (dependency-confusion risk).
@@ -54,13 +54,13 @@ full     = ["oculi[suricata,zeek,rsyslog,sagan,sigma,yara,geoip,parquet,saml,pos
 dev      = ["pytest>=8.0", "signxml>=4.2,<5", "psycopg[binary]>=3.2"]
 
 [project.scripts]
-ocelli = "ocelli.cli:main"
+oculi = "oculi.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["ocelli"]
+packages = ["oculi"]
 # schema.py loads JSON schemas at runtime from site-packages/schema/ (a top-
 # level data dir, hence the explicit force-include below). The bundled Web
-# dashboard lives inside the ocelli package (ocelli/web/) so the normal
+# dashboard lives inside the oculi package (oculi/web/) so the normal
 # package inclusion picks it up; server.py serves it same-origin.
 force-include = { "schema" = "schema" }
 

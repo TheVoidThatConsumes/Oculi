@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Ocelli wheels/sdists and optional standalone binaries.
+# Build Oculi wheels/sdists and optional standalone binaries.
 # Signing is opt-in via environment variables; see packaging/README.md.
 set -euo pipefail
 
@@ -10,22 +10,22 @@ mkdir -p "${DIST}"
 cd "${ROOT}"
 python -m build --outdir "${DIST}"
 
-if [[ "${OCELLI_BUILD_BINARIES:-0}" == "1" ]]; then
+if [[ "${OCULI_BUILD_BINARIES:-0}" == "1" ]]; then
   python -m pip install --quiet pyinstaller
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) SEP=";" ;;
     *) SEP=":" ;;
   esac
   python -m PyInstaller --clean --noconfirm --onefile \
-    --name ocelli \
+    --name oculi \
     --distpath "${DIST}" \
     --workpath "${ROOT}/build/pyinstaller" \
     --specpath "${ROOT}/build" \
-    --collect-all ocelli \
+    --collect-all oculi \
     --add-data "schema${SEP}schema" \
-    "${ROOT}/packaging/ocelli_entry.py"
+    "${ROOT}/packaging/oculi_entry.py"
 
-  BIN="${DIST}/ocelli"
+  BIN="${DIST}/oculi"
   if [[ -n "${APPLE_SIGN_IDENTITY:-}" ]]; then
     codesign --force --options runtime --timestamp \
       --sign "${APPLE_SIGN_IDENTITY}" "${BIN}"
@@ -42,7 +42,7 @@ fi
 
 cd "${DIST}"
 shopt -s nullglob
-FILES=(./*.whl ./*.tar.gz ./ocelli ./ocelli.exe)
+FILES=(./*.whl ./*.tar.gz ./oculi ./oculi.exe)
 if command -v sha256sum >/dev/null 2>&1; then
   sha256sum "${FILES[@]}" > SHA256SUMS
 else

@@ -15,11 +15,11 @@ from cryptography.x509.oid import NameOID
 from lxml import etree
 from signxml import XMLSigner, methods
 
-from ocelli.auth import Auth
-from ocelli.correlate import Correlator
-from ocelli.saml import SAMLClient, SAMLError
-from ocelli.server import _build_handler
-from ocelli.storage import Storage
+from oculi.auth import Auth
+from oculi.correlate import Correlator
+from oculi.saml import SAMLClient, SAMLError
+from oculi.server import _build_handler
+from oculi.storage import Storage
 
 
 def _cert() -> tuple[object, str]:
@@ -37,7 +37,7 @@ def _cert() -> tuple[object, str]:
     return key, pem
 
 
-def _response(key, pem: str, *, audience: str = "urn:ocelli:sp",
+def _response(key, pem: str, *, audience: str = "urn:oculi:sp",
               not_after: str = "2030-01-01T00:00:00Z",
               request_id: str = "_req") -> bytes:
     assertion = etree.fromstring(f"""
@@ -47,7 +47,7 @@ def _response(key, pem: str, *, audience: str = "urn:ocelli:sp",
       <saml:Subject>
         <saml:NameID>alice</saml:NameID>
         <saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">
-          <saml:SubjectConfirmationData Recipient="https://ocelli.example/auth/saml/acs"
+          <saml:SubjectConfirmationData Recipient="https://oculi.example/auth/saml/acs"
             InResponseTo="{request_id}" NotOnOrAfter="{not_after}"/>
         </saml:SubjectConfirmation>
       </saml:Subject>
@@ -67,7 +67,7 @@ def _response(key, pem: str, *, audience: str = "urn:ocelli:sp",
     <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
       xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
       ID="_response" Version="2.0" IssueInstant="2026-12-03T00:00:00Z"
-      Destination="https://ocelli.example/auth/saml/acs" InResponseTo="{request_id}">
+      Destination="https://oculi.example/auth/saml/acs" InResponseTo="{request_id}">
       <saml:Issuer>https://idp.example</saml:Issuer>
       <samlp:Status><samlp:StatusCode
         Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
@@ -83,8 +83,8 @@ def _response(key, pem: str, *, audience: str = "urn:ocelli:sp",
 
 def _client(pem: str) -> SAMLClient:
     return SAMLClient({
-        "sp_entity_id": "urn:ocelli:sp",
-        "acs_url": "https://ocelli.example/auth/saml/acs",
+        "sp_entity_id": "urn:oculi:sp",
+        "acs_url": "https://oculi.example/auth/saml/acs",
         "sso_url": "https://idp.example/sso",
         "idp_entity_id": "https://idp.example",
         "idp_cert": pem,
@@ -113,7 +113,7 @@ def test_saml_start_metadata_and_signed_assertion():
                         "tenant": "tenant-a", "email": "admin@example.com",
                         "subject": "alice"}
     metadata = client.metadata()
-    assert "urn:ocelli:sp" in metadata
+    assert "urn:oculi:sp" in metadata
     assert "AssertionConsumerService" in metadata
 
 
@@ -172,7 +172,7 @@ def test_http_saml_metadata_start_and_acs(tmp_path: Path):
                                      headers={
                                          "Content-Type":
                                          "application/x-www-form-urlencoded",
-                                         "Cookie": f"ocelli_saml={state}",
+                                         "Cookie": f"oculi_saml={state}",
                                          "Origin": "https://idp.example",
                                      })
         try:
@@ -182,8 +182,8 @@ def test_http_saml_metadata_start_and_acs(tmp_path: Path):
         except urllib.error.HTTPError as exc:
             assert exc.code == 302
             cookie = dict(exc.headers).get("Set-Cookie", "")
-        assert "ocelli_session=" in cookie
-        token = cookie.split("ocelli_session=", 1)[1].split(";", 1)[0]
+        assert "oculi_session=" in cookie
+        token = cookie.split("oculi_session=", 1)[1].split(";", 1)[0]
         assert auth.session(token)["username"] == "alice"
     finally:
         server.shutdown()

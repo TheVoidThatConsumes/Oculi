@@ -1,0 +1,22 @@
+title: XDG autostart entry created or modified
+id: SIGMA-LNX-XDG-AUTOSTART
+status: experimental
+description: An XDG autostart desktop entry changed. These entries execute when a user logs into a graphical session.
+references:
+  - https://attack.mitre.org/techniques/T1547/013/
+author: Oculi Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.persistence, attack.t1547.013]
+level: medium
+confidence: 65
+detection:
+  path:
+    event_type: fim
+    data.file.path|re: '(?i)(^|/)(etc/xdg/autostart/|home/[^/]+/\.config/autostart/)'
+  changed:
+    event_type: fim
+    change: [added, modified]
+  condition: path and changed
+falsepositives:
+  - Desktop application installation or user preference changes

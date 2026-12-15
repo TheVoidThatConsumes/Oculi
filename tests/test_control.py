@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ocelli import control
+from oculi import control
 
 
 class _Auth:
@@ -161,10 +161,10 @@ def test_offsite_green_requires_matching_success_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(control, "PASSWORD", tmp_path / "password")
     monkeypatch.setattr(control, "CONFIG", tmp_path / "protection.json")
     monkeypatch.setattr(control, "OFFSITE_MARKER", tmp_path / "offsite-ok.json")
-    monkeypatch.delenv("OCELLI_BACKUP_REMOTE", raising=False)
+    monkeypatch.delenv("OCULI_BACKUP_REMOTE", raising=False)
     target = {
         "kind": "s3", "endpoint": "https://s3.example.invalid",
-        "bucket": "ocelli-backups", "prefix": "siem/",
+        "bucket": "oculi-backups", "prefix": "siem/",
         "access_key_id": "AKIATEST",
     }
     control.save_protection({
@@ -193,7 +193,7 @@ def test_offsite_env_intent_is_not_green_without_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(control, "PASSWORD", tmp_path / "password")
     monkeypatch.setattr(control, "CONFIG", tmp_path / "protection.json")
     monkeypatch.setattr(control, "OFFSITE_MARKER", tmp_path / "offsite-ok.json")
-    monkeypatch.setenv("OCELLI_BACKUP_REMOTE", "remote:backups")
+    monkeypatch.setenv("OCULI_BACKUP_REMOTE", "remote:backups")
     control.save_protection({"target": {"kind": "local", "path": str(tmp_path)}})
     state = control.protection()
     assert state["config"]["offsite"]["configured"] is False
@@ -206,11 +206,11 @@ def test_live_restore_status_reads_durable_result(tmp_path, monkeypatch):
     result.write_text(json.dumps({
         "ok": True, "state": "succeeded", "snapshot": "abc123",
         "finished": 123, "verification": {"events": 10},
-        "pre_cutover_db": "ocelli_pre_live_x",
+        "pre_cutover_db": "oculi_pre_live_x",
     }))
     monkeypatch.setattr(control, "LIVE_RESTORE_RESULT", result)
     monkeypatch.setattr(control, "LIVE_RESTORE_HELPER", tmp_path / "missing")
-    from ocelli import maintenance
+    from oculi import maintenance
     monkeypatch.setattr(maintenance, "FILE", tmp_path / "maintenance.json")
     state = control.live_restore_status()
     assert state["state"] == "succeeded"

@@ -21,7 +21,7 @@ and verifies RLS tenant isolation.
 The drill:
 
 1. builds and starts etcd ×3, Patroni ×2, HAProxy;
-2. creates the `ocelli` database and applies the RLS schema through HAProxy;
+2. creates the `oculi` database and applies the RLS schema through HAProxy;
 3. writes a marker row;
 4. stops the current leader;
 5. waits for automatic failover, writes through HAProxy, and checks both rows;
@@ -30,7 +30,7 @@ The drill:
 
 Ports on the host: `15432` (HAProxy/Postgres), `8404` (HAProxy stats),
 `8008`/`8009` (Patroni REST). Credentials are disposable:
-`postgres` / `ocelli-ha-test`.
+`postgres` / `oculi-ha-test`.
 
 Production still requires:
 

@@ -1,0 +1,39 @@
+{
+  "id": "OCULI-WEB-PROBE-THEN-SQLI-001",
+  "type": "sequence",
+  "title": "Web probe followed by SQL injection attempt",
+  "severity": "HIGH",
+  "category": "initial-access",
+  "description": "A source probed a sensitive web path and then sent a SQL-injection pattern within five minutes.",
+  "tags": [
+    "attack.initial_access",
+    "attack.t1190"
+  ],
+  "confidence": 80,
+  "references": [
+    "https://attack.mitre.org/techniques/T1190/"
+  ],
+  "sequence": [
+    {
+      "event_type": "http",
+      "all": [
+        {
+          "field": "data.http.url",
+          "regex": "(?i)(/\\.env|/\\.git/|/wp-login\\.php|/phpmyadmin)"
+        }
+      ]
+    },
+    {
+      "event_type": "http",
+      "all": [
+        {
+          "field": "data.http.url",
+          "regex": "(?i)(union(\\s|/\\*.*?\\*/)+select|(sleep|benchmark|pg_sleep)\\s*\\()"
+        }
+      ]
+    }
+  ],
+  "window_seconds": 300,
+  "group_by": "data.src_ip",
+  "throttle_seconds": 300
+}

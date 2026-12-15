@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the Ocelli deployment and failure matrix.
+"""Validate the Oculi deployment and failure matrix.
 
 The matrix is a claims document. This verifier fails closed on missing modes,
 unvalidated claims presented as implemented, forbidden network scope, or rows
@@ -14,16 +14,16 @@ from pathlib import Path
 
 MODES = {"bundled-local", "headless", "sensor-only", "split-private-lan",
          "tablet"}
-FAILURES = {"wyrmwood-down", "ocelli-down", "web-down", "vpn-down",
+FAILURES = {"wyrmwood-down", "oculi-down", "web-down", "vpn-down",
             "dns-mdns-down", "outbox-blocked", "disk-full", "clock-skew",
             "certificate-expiry"}
-DRILLS = {"stop-ocelli", "stop-wyrmwood", "stop-web", "break-dns-mdns",
+DRILLS = {"stop-oculi", "stop-wyrmwood", "stop-web", "break-dns-mdns",
           "outbox-block", "disk-full", "certificate-expiry"}
 MODE_STATUS = {"implemented", "partial", "designed", "not_validated",
                "blocked"}
 FAILURE_STATUS = MODE_STATUS
 DRILL_STATUS = {"planned", "partial", "completed", "failed"}
-OWNERS = {"ocelli", "wyrmwood", "joint"}
+OWNERS = {"oculi", "wyrmwood", "joint"}
 
 
 def _load(path: Path) -> dict:

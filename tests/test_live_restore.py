@@ -8,14 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import maintenance
+from oculi import maintenance
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "enterprise" / "free" / "backup" / "ocelli-restore-live.py"
+SCRIPT = ROOT / "enterprise" / "free" / "backup" / "oculi-restore-live.py"
 
 
 def _load():
-    spec = importlib.util.spec_from_file_location("ocelli_restore_live", SCRIPT)
+    spec = importlib.util.spec_from_file_location("oculi_restore_live", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
@@ -43,8 +43,8 @@ def test_live_restore_rejects_unsafe_snapshot_and_phrase(tmp_path: Path):
 
 def test_live_restore_identifiers_and_maintenance_file(tmp_path: Path):
     module = _load()
-    assert module._ident("ocelli_pre_live_20260101t000000z")
-    for value in ("ocelli;drop", "ocelli pre", "../ocelli", ""):
+    assert module._ident("oculi_pre_live_20260101t000000z")
+    for value in ("oculi;drop", "oculi pre", "../oculi", ""):
         with pytest.raises(module.RestoreError):
             module._ident(value)
     state = tmp_path / "state"

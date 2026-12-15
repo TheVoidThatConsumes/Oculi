@@ -1,13 +1,13 @@
-"""Tests for Ocelli 1-7 SIEM features + Gossamer-rule alignment."""
+"""Tests for Oculi 1-7 SIEM features + Gossamer-rule alignment."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from ocelli.auth import Auth, hash_password, verify_password
-from ocelli.correlate import Correlator
-from ocelli.enrich import enrich
-from ocelli.storage import Storage
+from oculi.auth import Auth, hash_password, verify_password
+from oculi.correlate import Correlator
+from oculi.enrich import enrich
+from oculi.storage import Storage
 
 
 # ---- #3 auth + RBAC ----
@@ -70,9 +70,9 @@ def test_correlation_generates_alert():
     assert len(alerts) == 1
     a = alerts[0]
     assert a["event_type"] == "alert"
-    assert a["source"] == "ocelli-correlation"
+    assert a["source"] == "oculi-correlation"
     assert a["data"]["alert"]["signature"] == "SSH brute force attempt"
-    assert a["data"]["alert"]["metadata"]["ocelli_rule"] == ["SSH-BRUTE-001"]
+    assert a["data"]["alert"]["metadata"]["oculi_rule"] == ["SSH-BRUTE-001"]
 
 
 def test_correlation_no_match():
@@ -145,7 +145,7 @@ def test_sse_subscribe_notify(tmp_path: Path):
 
 
 def test_alerting_file_output(tmp_path: Path):
-    from ocelli.alerting import emit
+    from oculi.alerting import emit
     alert = {"event_type": "alert", "data": {"alert": {"signature": "x"}}}
     out = tmp_path / "alerts.jsonl"
     emit(alert, {"enabled": True, "outputs": ["file"], "file": str(out)})
@@ -154,7 +154,7 @@ def test_alerting_file_output(tmp_path: Path):
 
 
 def test_alerting_disabled(tmp_path: Path):
-    from ocelli.alerting import emit
+    from oculi.alerting import emit
     out = tmp_path / "alerts.jsonl"
     emit({"event_type": "alert"}, {"enabled": False}, tmp_path)
     assert not out.exists()

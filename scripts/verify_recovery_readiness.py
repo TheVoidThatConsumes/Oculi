@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the recovery-critical invariants for the single-node Ocelli profile.
+"""Check the recovery-critical invariants for the single-node Oculi profile.
 
 This is a drill, not a deployment tool. It verifies that service startup does
 not depend on TPM-sealed credentials, that direct credential files are present
@@ -17,7 +17,7 @@ import sqlite3
 import stat
 from pathlib import Path
 
-UNITS = ("ocelli-server.service", "ocelli-backup.service")
+UNITS = ("oculi-server.service", "oculi-backup.service")
 CREDENTIAL_RE = re.compile(
     r"^\s*LoadCredential=(?P<name>[^:]+):(?P<path>.+?)\s*$")
 ENCRYPTED_RE = re.compile(r"^\s*LoadCredentialEncrypted=", re.M)
@@ -97,7 +97,7 @@ def verify(units_dir: Path, sqlite_path: Path,
             checks.append(_check(
                 "installed backup script includes SQLite",
                 "events-recovery.db" in text and "sqlite" in text.lower(),
-                "re-install enterprise/free/backup/ocelli-backup.sh"))
+                "re-install enterprise/free/backup/oculi-backup.sh"))
 
     if spool_dir is not None and spool_dir.exists():
         files = [p for p in spool_dir.rglob("*") if p.is_file()]
@@ -114,9 +114,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--units-dir", default="~/.config/systemd/user")
     parser.add_argument(
         "--sqlite",
-        default="~/.local/state/ocelli/events-recovery.db")
-    parser.add_argument("--spool-dir", default="~/.config/ocelli/spool")
-    parser.add_argument("--backup-script", default="~/.local/bin/ocelli-backup")
+        default="~/.local/state/oculi/events-recovery.db")
+    parser.add_argument("--spool-dir", default="~/.config/oculi/spool")
+    parser.add_argument("--backup-script", default="~/.local/bin/oculi-backup")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     result = verify(

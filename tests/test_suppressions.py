@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import suppressions
+from oculi import suppressions
 
 
 def _alert(rule="SIGMA-TEST", src="203.0.113.5", host="h") -> dict:

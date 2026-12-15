@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import setupdraft
+from oculi import setupdraft
 
 
 def _path(tmp_path: Path) -> Path:
@@ -24,7 +24,7 @@ def test_round_trip_and_schema_version(tmp_path: Path):
     assert empty["updated"] is None
 
     saved = setupdraft.save({
-        "hostname": "Ocelli.Example.COM.",
+        "hostname": "Oculi.Example.COM.",
         "timezone": "Europe/Berlin",
         "network_mode": "static",
         "tls_mode": "external",
@@ -33,7 +33,7 @@ def test_round_trip_and_schema_version(tmp_path: Path):
     }, path)
     assert saved["version"] == 1
     assert saved["configured"] is True
-    assert saved["hostname"] == "ocelli.example.com"
+    assert saved["hostname"] == "oculi.example.com"
     assert saved["timezone"] == "Europe/Berlin"
     assert saved["network_mode"] == "static"
     assert saved["tls_mode"] == "external"
@@ -49,7 +49,7 @@ def test_round_trip_and_schema_version(tmp_path: Path):
 
     # A loaded document can be passed straight back to save().
     again = setupdraft.save(loaded, path)
-    assert again["hostname"] == "ocelli.example.com"
+    assert again["hostname"] == "oculi.example.com"
 
 
 def test_partial_saves_merge_previous_stages(tmp_path: Path):
@@ -131,7 +131,7 @@ def test_saved_file_is_private_and_contains_only_whitelisted_fields(
         tmp_path: Path):
     path = _path(tmp_path)
     setupdraft.save({
-        "hostname": "ocelli.example.com",
+        "hostname": "oculi.example.com",
         "timezone": "UTC",
         "network_mode": "dhcp",
         "tls_mode": "self-signed",
@@ -165,27 +165,27 @@ def test_nested_stage_draft_round_trip(tmp_path: Path):
         "tls": {
             "enabled": True,
             "mode": "existing",
-            "hostname": "Ocelli.Example.COM.",
+            "hostname": "Oculi.Example.COM.",
             "listen_host": "0.0.0.0",
             "port": 8443,
-            "cert_path": "/etc/ocelli/server.crt",
+            "cert_path": "/etc/oculi/server.crt",
         },
         "data": {"retention_days": 120, "storage_backend": "postgres"},
         "protection": {
             "enabled": True,
             "offsite_kind": "s3",
             "offsite_endpoint": "https://s3.example.invalid",
-            "offsite_bucket": "ocelli-backups",
+            "offsite_bucket": "oculi-backups",
             "offsite_region": "us-east-1",
             "offsite_path": "siem/",
         },
     }, path)
-    assert saved["tls"]["hostname"] == "ocelli.example.com"
+    assert saved["tls"]["hostname"] == "oculi.example.com"
     assert saved["tls"]["port"] == 8443
-    assert saved["hostname"] == "ocelli.example.com"
+    assert saved["hostname"] == "oculi.example.com"
     assert saved["retention_days"] == 120
     assert saved["backup_target"] == "s3"
-    assert saved["protection"]["offsite_bucket"] == "ocelli-backups"
+    assert saved["protection"]["offsite_bucket"] == "oculi-backups"
 
     # Saving only the TLS stage preserves data/protection fields.
     setupdraft.save({"tls": {"enabled": True, "mode": "self-signed",
@@ -194,7 +194,7 @@ def test_nested_stage_draft_round_trip(tmp_path: Path):
     loaded = setupdraft.load(path)
     assert loaded["tls"]["hostname"] == "siem.internal"
     assert loaded["data"]["retention_days"] == 120
-    assert loaded["protection"]["offsite_bucket"] == "ocelli-backups"
+    assert loaded["protection"]["offsite_bucket"] == "oculi-backups"
     assert loaded["protection"]["offsite_kind"] == "s3"
 
 
@@ -229,7 +229,7 @@ def test_nested_stage_validation_rejects_unsafe_values(tmp_path: Path, payload):
 def test_clear_removes_draft_without_touching_other_state(tmp_path: Path):
     path = _path(tmp_path)
     other = path.parent / "protection.json"
-    setupdraft.save({"hostname": "ocelli.example.com"}, path)
+    setupdraft.save({"hostname": "oculi.example.com"}, path)
     other.write_text("{}")
     assert setupdraft.clear(path) is True
     assert not path.exists()

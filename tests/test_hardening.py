@@ -15,11 +15,11 @@ from urllib.error import HTTPError
 
 import pytest
 
-from ocelli import agent, collectors, config, init
-from ocelli.auth import Auth, TokenBucketLimiter
-from ocelli.contracts import validate_event_contract, validate_producer_identity
-from ocelli.schema import ValidationError
-from ocelli.storage import MAX_ATTACHMENT_BYTES, Storage
+from oculi import agent, collectors, config, init
+from oculi.auth import Auth, TokenBucketLimiter
+from oculi.contracts import validate_event_contract, validate_producer_identity
+from oculi.schema import ValidationError
+from oculi.storage import MAX_ATTACHMENT_BYTES, Storage
 
 
 def _event(**overrides):
@@ -203,7 +203,7 @@ def test_wyrm_contract_requires_id_and_shape():
 
 
 def test_totp_vectors_and_recovery_matching():
-    from ocelli import mfa
+    from oculi import mfa
 
     secret = base64.b32encode(b"12345678901234567890").decode()
     assert mfa.code_at(secret, 59) == "287082"
@@ -211,7 +211,7 @@ def test_totp_vectors_and_recovery_matching():
     assert mfa.verify(secret, "287082", at=90) is None
     assert mfa.verify("", "287082", at=59) is None
     uri = mfa.provisioning_uri("alice", secret)
-    assert uri.startswith("otpauth://totp/Ocelli%3Aalice?") and secret in uri
+    assert uri.startswith("otpauth://totp/Oculi%3Aalice?") and secret in uri
     codes = mfa.new_recovery_codes(3)
     hashes = [mfa.hash_recovery(c) for c in codes]
     assert mfa.match_recovery(hashes, codes[1]) == 1
@@ -219,8 +219,8 @@ def test_totp_vectors_and_recovery_matching():
 
 
 def test_mfa_login_requires_otp_and_blocks_replay(tmp_path: Path):
-    from ocelli import mfa
-    from ocelli.auth import Auth
+    from oculi import mfa
+    from oculi.auth import Auth
 
     users = tmp_path / "users.json"
     a = Auth(users)
@@ -254,7 +254,7 @@ def test_mfa_login_requires_otp_and_blocks_replay(tmp_path: Path):
 
 
 def test_sigma_timeframe_sum_avg_min_max():
-    from ocelli import sigma
+    from oculi import sigma
 
     def rule(condition):
         return {
@@ -297,7 +297,7 @@ def test_sigma_timeframe_sum_avg_min_max():
 
 
 def test_bundled_sigma_content_matches_common_events():
-    from ocelli import sigma
+    from oculi import sigma
 
     rules = sigma.load_rules(Path(sigma.__file__).parent / "rules" / "sigma")
     by_id = {r.get("id"): r for r in rules}
@@ -376,7 +376,7 @@ def test_bundled_sigma_content_matches_common_events():
 
 
 def test_disabled_user_loses_login_sessions_and_tokens(tmp_path: Path):
-    from ocelli.auth import Auth
+    from oculi.auth import Auth
 
     a = Auth(tmp_path / "users.json")
     a.add_user("alice", "pw", role="analyst")
@@ -395,7 +395,7 @@ def test_disabled_user_loses_login_sessions_and_tokens(tmp_path: Path):
 
 
 def test_sigma_timeframe_count_aggregation():
-    from ocelli import sigma
+    from oculi import sigma
 
     rule = {
         "id": "SIGMA-COUNT-TEST",
@@ -448,7 +448,7 @@ def test_sigma_timeframe_count_aggregation():
 
 
 def test_sigma_exists_and_numeric_modifiers():
-    from ocelli import sigma
+    from oculi import sigma
 
     without_sni = {
         "event_type": "tls", "timestamp": "2026-12-01T00:00:00Z",
@@ -475,7 +475,7 @@ def test_sigma_exists_and_numeric_modifiers():
 
 
 def test_sigma_loads_nested_rule_directories(tmp_path: Path):
-    from ocelli import sigma
+    from oculi import sigma
 
     nested = tmp_path / "windows" / "process"
     nested.mkdir(parents=True)
@@ -492,7 +492,7 @@ def test_sigma_loads_nested_rule_directories(tmp_path: Path):
 
 
 def test_sigma_loads_multi_document_yaml(tmp_path: Path):
-    from ocelli import sigma
+    from oculi import sigma
 
     (tmp_path / "multi.yml").write_text(
         "title: first\n"
@@ -517,10 +517,10 @@ def test_sigma_loads_multi_document_yaml(tmp_path: Path):
 
 def test_bundled_sigma_pack_loads_and_matches():
     from pathlib import Path
-    from ocelli import sigma
+    from oculi import sigma
 
     rules = sigma.load_rules(
-        Path(__file__).resolve().parents[1] / "ocelli" / "rules" / "sigma"
+        Path(__file__).resolve().parents[1] / "oculi" / "rules" / "sigma"
     )
     by_id = {r.get("id"): r for r in rules}
     assert "SIGMA-SUDO-FAIL" in by_id
@@ -537,24 +537,24 @@ def test_bundled_sigma_pack_loads_and_matches():
 
 def test_bundled_correlation_pack_loads():
     from pathlib import Path
-    from ocelli.correlate import Correlator
+    from oculi.correlate import Correlator
 
     rules = Correlator._load_rules_dir(
-        Path(__file__).resolve().parents[1] / "ocelli" / "rules" / "correlate"
+        Path(__file__).resolve().parents[1] / "oculi" / "rules" / "correlate"
     )
-    assert any(r.get("id") == "OCELLI-SSH-BRUTE-001" for r in rules)
-    assert any(r.get("id") == "OCELLI-HONEYPOT-AUTH-001" for r in rules)
+    assert any(r.get("id") == "OCULI-SSH-BRUTE-001" for r in rules)
+    assert any(r.get("id") == "OCULI-HONEYPOT-AUTH-001" for r in rules)
     assert all(r.get("type") in ("match", "threshold", "sequence") for r in rules)
 
 
 def test_bundled_honeypot_rule_fires_on_repeated_attempts():
     from pathlib import Path
-    from ocelli.correlate import Correlator
+    from oculi.correlate import Correlator
 
     rules = Correlator._load_rules_dir(
-        Path(__file__).resolve().parents[1] / "ocelli" / "rules" / "correlate"
+        Path(__file__).resolve().parents[1] / "oculi" / "rules" / "correlate"
     )
-    rule = next(r for r in rules if r["id"] == "OCELLI-HONEYPOT-AUTH-001")
+    rule = next(r for r in rules if r["id"] == "OCULI-HONEYPOT-AUTH-001")
     c = Correlator([rule])
 
     def event(i):
@@ -574,11 +574,11 @@ def test_bundled_honeypot_rule_fires_on_repeated_attempts():
         assert c.evaluate(event(i), now=1000 + i) == []
     alerts = c.evaluate(event(4), now=1004)
     assert len(alerts) == 1
-    assert alerts[0]["data"]["ocelli"]["threshold"]["count"] == 5
+    assert alerts[0]["data"]["oculi"]["threshold"]["count"] == 5
 
 
 def test_sigma_condition_parser():
-    from ocelli import sigma
+    from oculi import sigma
 
     event = {
         "event_type": "syslog", "timestamp": "2026-12-01T00:00:00Z",
@@ -799,7 +799,7 @@ def test_require_auth_without_users_fails_closed(tmp_path: Path):
 
 def test_cli_user_changes_are_audited_without_secrets(tmp_path: Path):
     from types import SimpleNamespace
-    from ocelli.cli import _cmd_user
+    from oculi.cli import _cmd_user
 
     users = tmp_path / "users.json"
     base = dict(users_file=str(users), username="admin", password="pw",
@@ -872,7 +872,7 @@ def test_oversized_passwords_are_rejected_without_hashing(tmp_path: Path):
 
 
 def test_legacy_password_hash_is_upgraded_on_login(tmp_path: Path):
-    from ocelli.auth import _LEGACY_PBKDF2_ITERS, _PBKDF2_ITERS, hash_password
+    from oculi.auth import _LEGACY_PBKDF2_ITERS, _PBKDF2_ITERS, hash_password
 
     users = tmp_path / "users.json"
     digest, salt = hash_password("pw", iterations=_LEGACY_PBKDF2_ITERS)
@@ -1109,7 +1109,7 @@ def test_zeek_normalizes_dns_for_network_views(tmp_path: Path):
 # ---- alert file permissions / rotation ----
 
 def test_alert_file_is_private_and_rotates(tmp_path: Path):
-    from ocelli import alerting
+    from oculi import alerting
 
     path = tmp_path / "alerts.jsonl"
     cfg = {"enabled": True, "outputs": ["file"], "file": str(path),
@@ -1122,7 +1122,7 @@ def test_alert_file_is_private_and_rotates(tmp_path: Path):
 
 
 def test_split_listen_handles_ipv4_ipv6_and_bare_port():
-    from ocelli.server import _split_listen
+    from oculi.server import _split_listen
 
     assert _split_listen("127.0.0.1:6969") == ("127.0.0.1", 6969)
     assert _split_listen("[::1]:6969") == ("::1", 6969)
@@ -1165,7 +1165,7 @@ def test_init_refuses_incomplete_ca_material(tmp_path: Path):
 
 
 def test_browser_policy_installers_are_idempotent(tmp_path: Path):
-    from ocelli import trust
+    from oculi import trust
 
     cfg_dir = tmp_path / "cfg"
     init.init("server", config_dir=cfg_dir, out=tmp_path / "server.json")
@@ -1205,12 +1205,12 @@ def test_explicit_rotation_replaces_ca_and_backs_up_public_certs(tmp_path: Path)
     backup = Path(result["backup"])
     assert (backup / "ca.crt").read_bytes() == old_ca
     assert not (backup / "ca.key").exists()
-    from ocelli.trust import verify_pin
+    from oculi.trust import verify_pin
     verify_pin(cfg_dir / "ca.crt", result["new_ca_sha256"])
 
 
 def test_platform_user_trust_commands(tmp_path: Path, monkeypatch):
-    from ocelli import trust
+    from oculi import trust
 
     cfg_dir = tmp_path / "cfg"
     init.init("server", config_dir=cfg_dir, out=tmp_path / "server.json")
@@ -1235,7 +1235,7 @@ def test_platform_user_trust_commands(tmp_path: Path, monkeypatch):
 
 
 def test_firefox_enterprise_roots_is_idempotent(tmp_path: Path, monkeypatch):
-    from ocelli import trust
+    from oculi import trust
 
     profile = tmp_path / "profile"
     profile.mkdir()
@@ -1249,7 +1249,7 @@ def test_firefox_enterprise_roots_is_idempotent(tmp_path: Path, monkeypatch):
 
 
 def test_system_trust_layout_is_complete(tmp_path: Path, monkeypatch):
-    from ocelli import trust
+    from oculi import trust
 
     cfg_dir = tmp_path / "cfg"
     init.init("server", config_dir=cfg_dir, out=tmp_path / "server.json")
@@ -1257,15 +1257,15 @@ def test_system_trust_layout_is_complete(tmp_path: Path, monkeypatch):
     root = tmp_path / "root"
     updated = trust.install_system(cfg_dir / "ca.crt", root=root,
                                    update_store=False)
-    assert (root / "usr/local/share/ca-certificates/ocelli.crt").is_file()
+    assert (root / "usr/local/share/ca-certificates/oculi.crt").is_file()
     ff = root / "etc/firefox/policies/policies.json"
-    chrome = root / "etc/opt/chrome/policies/managed/ocelli.json"
+    chrome = root / "etc/opt/chrome/policies/managed/oculi.json"
     assert ff.is_file() and chrome.is_file()
-    assert str(root / "usr/local/share/ca-certificates/ocelli.crt") in updated
+    assert str(root / "usr/local/share/ca-certificates/oculi.crt") in updated
 
 
 def test_ca_pin_rejects_substitution(tmp_path: Path):
-    from ocelli.trust import verify_pin
+    from oculi.trust import verify_pin
 
     cfg_dir = tmp_path / "cfg"
     init.init("server", config_dir=cfg_dir, out=tmp_path / "server.json")
@@ -1358,7 +1358,7 @@ def test_retention_prunes_case_attachments(tmp_path: Path):
 
 def test_export_cli_jsonl_bulk_and_file_safety(tmp_path: Path):
     from types import SimpleNamespace
-    from ocelli.cli import _cmd_export
+    from oculi.cli import _cmd_export
 
     db = tmp_path / "e.db"
     s = Storage(db)
@@ -1394,7 +1394,7 @@ def test_export_cli_jsonl_bulk_and_file_safety(tmp_path: Path):
 
 def test_archive_cli_moves_hot_events(tmp_path: Path):
     from types import SimpleNamespace
-    from ocelli.cli import _cmd_archive
+    from oculi.cli import _cmd_archive
 
     db = tmp_path / "e.db"
     s = Storage(db)
@@ -1426,7 +1426,7 @@ def test_archive_cli_moves_hot_events(tmp_path: Path):
 def test_replica_pull_once_and_dedupe(tmp_path: Path):
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from ocelli.replica import pull_once
+    from oculi.replica import pull_once
 
     events = [_event(id="replica-1")]
 
@@ -1462,7 +1462,7 @@ def test_replica_pull_once_and_dedupe(tmp_path: Path):
 
 def test_export_parquet_is_optional(tmp_path: Path):
     from types import SimpleNamespace
-    from ocelli.cli import _cmd_export
+    from oculi.cli import _cmd_export
 
     db = tmp_path / "e.db"
     Storage(db).insert(_event(id="one"))
@@ -1552,7 +1552,7 @@ def test_overdue_cases_expose_context_and_skip_closed(tmp_path: Path):
 
 def test_rules_replay_reports_matches_without_writing(tmp_path: Path, capsys):
     from types import SimpleNamespace
-    from ocelli.cli import _cmd_rules
+    from oculi.cli import _cmd_rules
 
     db = tmp_path / "events.db"
     s = Storage(db)
@@ -1575,7 +1575,7 @@ def test_rules_replay_reports_matches_without_writing(tmp_path: Path, capsys):
 
 def test_correlator_threshold_counts_within_window_and_group():
     from datetime import datetime, timezone
-    from ocelli.correlate import Correlator
+    from oculi.correlate import Correlator
 
     rule = {
         "id": "SSH-BRUTE-TEST",
@@ -1611,14 +1611,14 @@ def test_correlator_threshold_counts_within_window_and_group():
     assert c.evaluate(ev("10.0.0.2", 12), now=ts(12)) == []
     alerts = c.evaluate(ev("10.0.0.1", 20), now=ts(20))
     assert len(alerts) == 1
-    assert alerts[0]["data"]["ocelli"]["threshold"]["count"] == 3
+    assert alerts[0]["data"]["oculi"]["threshold"]["count"] == 3
     # The same burst does not alert on every subsequent event.
     assert c.evaluate(ev("10.0.0.1", 21), now=ts(21)) == []
 
 
 def test_correlator_sequence_requires_order_and_group_and_expiry():
     from datetime import datetime, timedelta, timezone
-    from ocelli.correlate import Correlator
+    from oculi.correlate import Correlator
 
     rule = {
         "id": "SCAN-EXPLOIT-TEST",
@@ -1659,7 +1659,7 @@ def test_correlator_sequence_requires_order_and_group_and_expiry():
     assert c.evaluate(ev("10.0.0.2", "EXPLOIT", 6), now=ts(6)) == []
     alerts = c.evaluate(ev("10.0.0.1", "EXPLOIT", 10), now=ts(10))
     assert len(alerts) == 1
-    assert alerts[0]["data"]["ocelli"]["sequence"]["steps"] == 2
+    assert alerts[0]["data"]["oculi"]["sequence"]["steps"] == 2
 
     # Expired first step must restart.
     assert c.evaluate(ev("10.0.0.1", "SCAN", 0), now=ts(0)) == []
@@ -1706,7 +1706,7 @@ def test_agent_heartbeat_shape_and_stable_window_id(tmp_path: Path):
     spool = agent.Spool(tmp_path / "spool")
     ev = agent._heartbeat("host1", spool, 3, ["rsyslog"], ["fim"], 60, 1000)
     assert ev["event_type"] == "health"
-    assert ev["source"] == "ocelli-agent"
+    assert ev["source"] == "oculi-agent"
     assert ev["id"] == ev["id"]
     assert ev["id"] == agent._heartbeat(
         "host1", spool, 4, ["rsyslog"], ["fim"], 60, 1001
@@ -1820,7 +1820,7 @@ def test_wyrm_device_inventory_contract():
 
 
 def test_agent_refuses_plaintext_http_outside_loopback():
-    from ocelli import agent
+    from oculi import agent
     with pytest.raises(ValueError, match="HTTPS"):
         agent.Shipper("http://sensor.example:6969")
     agent.Shipper("http://127.0.0.1:6969")
@@ -1846,7 +1846,7 @@ def test_device_inventory_stable_filter(tmp_path: Path):
 
 def test_user_passwd_missing_account_is_a_clean_error(tmp_path, capsys):
     from types import SimpleNamespace
-    from ocelli.cli import _cmd_user
+    from oculi.cli import _cmd_user
     args = SimpleNamespace(
         action="passwd", users_file=str(tmp_path / "users.json"),
         username="nobody", password="new-password",

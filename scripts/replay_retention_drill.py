@@ -2,7 +2,7 @@
 """Bounded replay/retention drill for the SQLite edge profile.
 
 Generates synthetic events, exercises retention pruning, then runs the real
-`ocelli rules test` replay path. The default is intentionally smaller than a
+`oculi rules test` replay path. The default is intentionally smaller than a
 multi-million maintenance-window run; pass --events and --replay-limit to size
 the test for the host under test.
 """
@@ -40,13 +40,13 @@ def _event(i: int, when: datetime) -> dict:
 
 def run_drill(events: int = 1_000_000, replay_limit: int = 200_000,
               workdir: Path | None = None, keep: bool = False) -> dict:
-    from ocelli.storage import Storage
+    from oculi.storage import Storage
 
     events = max(1, int(events))
     replay_limit = max(0, int(replay_limit))
     own_dir = workdir is None
     root = Path(workdir) if workdir else Path(tempfile.mkdtemp(
-        prefix="ocelli-replay-"))
+        prefix="oculi-replay-"))
     root.mkdir(parents=True, exist_ok=True)
     db = root / "events.db"
     config = root / "server.json"
@@ -78,7 +78,7 @@ def run_drill(events: int = 1_000_000, replay_limit: int = 200_000,
     if replay_limit:
         replay_started = time.monotonic()
         proc = subprocess.run(
-            [sys.executable, "-m", "ocelli.cli", "rules", "test",
+            [sys.executable, "-m", "oculi.cli", "rules", "test",
              "--config", str(config), "--limit", str(replay_limit),
              "--json"],
             cwd=ROOT, capture_output=True, text=True)
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--events", type=int, default=1_000_000)
     parser.add_argument("--replay-limit", type=int, default=200_000,
-                        help="events replayed by ocelli rules test; 0 skips")
+                        help="events replayed by oculi rules test; 0 skips")
     parser.add_argument("--workdir", default=None)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--json", action="store_true")

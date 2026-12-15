@@ -1,6 +1,6 @@
-# Ocelli control plane (v1 contract)
+# Oculi control plane (v1 contract)
 
-Ocelli remains usable headless: the API and CLI are the contract, and
+Oculi remains usable headless: the API and CLI are the contract, and
 gossamer-web is an optional consumer.  This document defines the first
 control-plane surface used by the Web UI and the setup path.
 
@@ -87,7 +87,7 @@ secret; GET only reports `has_password` / `has_secret_key`.
 `POST /api/v1/admin/protection/test` validates local/USB paths and uses restic
 to contact an S3 repository.  SMB needs an OS-mounted share and returns 501
 rather than pretending the target is ready.  A successful scheduled off-site
-copy writes `~/.local/state/ocelli-backup/offsite-ok.json` for the exact
+copy writes `~/.local/state/oculi-backup/offsite-ok.json` for the exact
 non-secret target signature; GET reports off-site green only when that marker
 matches the current target.  Selecting an S3 target without a successful copy
 leaves the deployment amber.
@@ -113,11 +113,11 @@ database.  A separate live cutover path is maintenance-gated:
   the allowlisted helper outside the Web sandbox.
 
 The helper dumps the current database, restores into a side database, verifies
-row security and grants, stops Ocelli, renames the databases, starts Ocelli,
+row security and grants, stops Oculi, renames the databases, starts Oculi,
 and rolls back the rename and services on any failure.  The pre-cutover database
 is retained.  The helper is also available headless as
-`ocelli-restore-live <snapshot> --confirm LIVE-RESTORE`; `--preflight` and
-`--drill` are read-only/non-cutover modes.  `ocelli maintenance on|off|status`
+`oculi-restore-live <snapshot> --confirm LIVE-RESTORE`; `--preflight` and
+`--drill` are read-only/non-cutover modes.  `oculi maintenance on|off|status`
 controls the durable maintenance flag.
 
 `POST /api/v1/admin/protection/recovery-kit` issues a one-time download token

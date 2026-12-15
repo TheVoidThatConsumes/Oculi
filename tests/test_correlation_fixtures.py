@@ -1,7 +1,7 @@
 """Correlation fixture evaluator tests."""
 from __future__ import annotations
 
-from ocelli.content import _correlation_fixture_satisfied
+from oculi.content import _correlation_fixture_satisfied
 
 
 def _rule() -> dict:

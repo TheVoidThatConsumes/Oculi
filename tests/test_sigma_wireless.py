@@ -4,12 +4,12 @@ from __future__ import annotations
 import datetime
 from pathlib import Path
 
-from ocelli import sigma
+from oculi import sigma
 
 
 def _rules() -> dict[str, dict]:
     rules = sigma.load_rules(Path(__file__).resolve().parents[1]
-                             / "ocelli/rules/sigma")
+                             / "oculi/rules/sigma")
     return {r["id"]: r for r in rules}
 
 

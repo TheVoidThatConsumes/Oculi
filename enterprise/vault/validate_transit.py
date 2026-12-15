@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the Ocelli Vault Transit provider against a disposable Vault.
+"""Validate the Oculi Vault Transit provider against a disposable Vault.
 
 This uses Vault dev mode only to exercise the HTTP contract, key creation,
 wrap/unwrap context binding, and key rotation. Production still requires Vault
@@ -20,11 +20,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from ocelli.envelope import (  # noqa: E402
+from oculi.envelope import (  # noqa: E402
     EnvelopeCipher, FileKeyStore, VaultTransitProvider,
 )
 
-NAME = "ocelli-vault-validate"
+NAME = "oculi-vault-validate"
 ADDR = "http://127.0.0.1:18200"
 TOKEN = "dev-" + secrets.token_urlsafe(24)
 
@@ -67,14 +67,14 @@ def main() -> int:
             if exc.code != 400:  # already mounted
                 raise
         req = urllib.request.Request(
-            ADDR + "/v1/transit/keys/ocelli-dek",
+            ADDR + "/v1/transit/keys/oculi-dek",
             data=b"{}", method="POST",
             headers={"X-Vault-Token": TOKEN,
                      "Content-Type": "application/json"})
         urllib.request.urlopen(req, timeout=5).read()
 
-        tmp = Path(tempfile.mkdtemp(prefix="ocelli-vault-"))
-        provider = VaultTransitProvider(ADDR, TOKEN, key_name="ocelli-dek")
+        tmp = Path(tempfile.mkdtemp(prefix="oculi-vault-"))
+        provider = VaultTransitProvider(ADDR, TOKEN, key_name="oculi-dek")
         cipher = EnvelopeCipher(provider, FileKeyStore(tmp / "keys.json"))
         event = {"event_type": "flow", "host": "sensor",
                  "data": {"src_ip": "203.0.113.5", "password": "hidden"}}
@@ -98,7 +98,7 @@ def main() -> int:
         print(json.dumps({
             "result": "PASS",
             "provider": "vault-transit",
-            "key": "ocelli-dek",
+            "key": "oculi-dek",
             "old_key_id": old,
             "new_key_id": new,
             "tenant_binding": "PASS",

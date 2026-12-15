@@ -1,4 +1,4 @@
-# Digest-pinned container images used by the Ocelli enterprise/HA reference
+# Digest-pinned container images used by the Oculi enterprise/HA reference
 # stacks. Every compose file, Dockerfile, and CI service image must appear here
 # with a @sha256 digest; scripts/verify_supply_chain.py enforces this.
 #

@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from ocelli.cli import _cmd_backup, _cmd_restore
-from ocelli.storage import Storage
+from oculi.cli import _cmd_backup, _cmd_restore
+from oculi.storage import Storage
 
 
 def _config(tmp_path: Path, db: Path) -> Path:
@@ -54,23 +54,23 @@ def test_restore_keeps_a_safety_copy_of_a_corrupt_database(tmp_path: Path):
 
 def test_restore_binary_must_match_server_major(tmp_path: Path, monkeypatch):
     import pytest
-    from ocelli.pgstorage import find_pg_restore
+    from oculi.pgstorage import find_pg_restore
 
     fake = tmp_path / "pg_restore-16"
     fake.write_text("#!/bin/sh\necho 'pg_restore (PostgreSQL) 16.15'\n")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.delenv("OCELLI_PG_RESTORE", raising=False)
+    monkeypatch.delenv("OCULI_PG_RESTORE", raising=False)
     assert find_pg_restore(16).endswith("pg_restore-16")
     with pytest.raises(RuntimeError, match="PostgreSQL 15"):
         find_pg_restore(15)
 
 
 def test_postgres_connection_env_keeps_password_out_of_argv():
-    from ocelli.pgstorage import pg_connection_env
+    from oculi.pgstorage import pg_connection_env
     env, database = pg_connection_env(
-        "postgresql://backup:p%40ss@db.example:15432/ocelli?sslmode=require")
-    assert database == "ocelli"
+        "postgresql://backup:p%40ss@db.example:15432/oculi?sslmode=require")
+    assert database == "oculi"
     assert env["PGPASSWORD"] == "p@ss"
     assert env["PGHOST"] == "db.example"
     assert env["PGPORT"] == "15432"
@@ -80,7 +80,7 @@ def test_postgres_connection_env_keeps_password_out_of_argv():
 
 def test_s3_repository_requires_https_outside_loopback():
     import pytest
-    from ocelli.control import _s3_repository
+    from oculi.control import _s3_repository
     with pytest.raises(ValueError, match="HTTPS"):
         _s3_repository({"kind": "s3", "endpoint": "http://s3.example",
                         "bucket": "backups"})

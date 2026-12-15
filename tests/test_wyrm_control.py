@@ -1,4 +1,4 @@
-"""Tests for the Wyrmwood local profile control client and its Ocelli proxy."""
+"""Tests for the Wyrmwood local profile control client and its Oculi proxy."""
 from __future__ import annotations
 
 import json
@@ -11,15 +11,15 @@ from pathlib import Path
 
 import pytest
 
-from ocelli.auth import Auth
-from ocelli.correlate import Correlator
-from ocelli.server import (
+from oculi.auth import Auth
+from oculi.correlate import Correlator
+from oculi.server import (
     _build_handler,
     _clone_handler,
     profile_artifact_filename,
 )
-from ocelli.storage import Storage
-from ocelli.wyrm_control import WyrmControl, WyrmControlError
+from oculi.storage import Storage
+from oculi.wyrm_control import WyrmControl, WyrmControlError
 
 TOKEN = "test-control-token"
 
@@ -266,7 +266,7 @@ def test_client_requires_token(tmp_path: Path):
         client.list_profiles()
 
 
-def test_upstream_token_failure_is_not_an_ocelli_401(tmp_path: Path, upstream):
+def test_upstream_token_failure_is_not_an_oculi_401(tmp_path: Path, upstream):
     token_file = tmp_path / "wrong.token"
     token_file.write_text("wrong-token\n", encoding="utf-8")
     token_file.chmod(0o600)

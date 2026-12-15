@@ -24,6 +24,6 @@ jobs:
         run: python -m pytest -q
       - name: JavaScript syntax
         run: |
-          for f in ocelli/web/static/*.js ocelli/web/static/views/*.js; do
+          for f in oculi/web/static/*.js oculi/web/static/views/*.js; do
             node --check "$f"
           done

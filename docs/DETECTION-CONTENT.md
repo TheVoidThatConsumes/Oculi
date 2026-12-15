@@ -1,6 +1,6 @@
 # Detection content and analytics
 
-Ocelli ships an original, offline detection pack.  It does not silently import
+Oculi ships an original, offline detection pack.  It does not silently import
 third-party rule text; external Sigma rules can be added through
 `correlation.sigma_dir` after reviewing their license and field mappings.
 
@@ -10,9 +10,9 @@ The bundle contains three complementary layers:
 
 | Layer | Location | Purpose |
 |---|---|---|
-| Sigma rules | `ocelli/rules/sigma/` | Per-event and stateful detection over normalized events |
-| Correlation rules | `ocelli/rules/correlate/` | Threshold and ordered multi-event behavior |
-| Auditd watches | `ocelli/rules/auditd/` | Low-volume Linux telemetry for persistence and credential access |
+| Sigma rules | `oculi/rules/sigma/` | Per-event and stateful detection over normalized events |
+| Correlation rules | `oculi/rules/correlate/` | Threshold and ordered multi-event behavior |
+| Auditd watches | `oculi/rules/auditd/` | Low-volume Linux telemetry for persistence and credential access |
 
 The initial pack covered SSH, auditd account creation, FIM on sensitive files,
 web probes/SQLi, DNS length, VPN failures, wireless deauth/rogue AP/RF jamming,
@@ -37,10 +37,10 @@ honeypots, and YARA.  The expanded pack adds:
 Run the headless replay to see what the pack does against stored data:
 
 ```bash
-ocelli rules test --config server.json --limit 20000
-ocelli rules test --config server.json --limit 20000 --json
+oculi rules test --config server.json --limit 20000
+oculi rules test --config server.json --limit 20000 --json
 # Streaming backtest over all retained events, with bounded memory:
-ocelli rules test --config server.json --limit 0 --batch-size 2000 --json
+oculi rules test --config server.json --limit 0 --batch-size 2000 --json
 ```
 
 `--limit 0` streams until the retained dataset is exhausted.  Run it against
@@ -94,8 +94,8 @@ The FIM and `cred_access` rules need the corresponding audit watches.  The
 provided watch file is intentionally low-volume:
 
 ```bash
-sudo install -m 0640 ocelli/rules/auditd/ocelli-detection.rules \
-  /etc/audit/rules.d/ocelli-detection.rules
+sudo install -m 0640 oculi/rules/auditd/oculi-detection.rules \
+  /etc/audit/rules.d/oculi-detection.rules
 sudo augenrules --load
 sudo auditctl -l | grep -E 'persist_|cred_access|perm_mod'
 ```
@@ -158,7 +158,7 @@ risk contribution = severity weight × confidence × exp(-age / half-life)
 - Half-life: 12 hours.
 - Entities: source/destination IP, user, host, MAC/BSSID, session, VPN peer,
   honeypot peer, and DNS query where present.
-- Scope: persisted to the Ocelli state directory for v1, with a short write
+- Scope: persisted to the Oculi state directory for v1, with a short write
   debounce and 0600 permissions.  Restarting the server retains the ranking;
   the UI still labels the score as process-scoped because it is not a
   cluster-wide calculation.

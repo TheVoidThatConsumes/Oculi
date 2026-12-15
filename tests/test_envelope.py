@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ocelli.envelope import (
+from oculi.envelope import (
     EnvelopeCipher,
     EnvelopeError,
     FileKeyStore,
@@ -137,12 +137,12 @@ class _VaultHandler(BaseHTTPRequestHandler):
             return
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}")
-        if self.path.endswith("/encrypt/ocelli-dek"):
+        if self.path.endswith("/encrypt/oculi-dek"):
             plain = base64.b64decode(body["plaintext"])
             cid = f"c{len(self.blobs) + 1}"
             self.blobs[cid] = (plain, body["context"])
             self._json(200, {"data": {"ciphertext": f"vault:v{self.version}:{cid}"}})
-        elif self.path.endswith("/decrypt/ocelli-dek"):
+        elif self.path.endswith("/decrypt/oculi-dek"):
             try:
                 cid = body["ciphertext"].split(":", 2)[2]
                 plain, context = self.blobs[cid]
@@ -153,7 +153,7 @@ class _VaultHandler(BaseHTTPRequestHandler):
                 self._json(400, {"errors": ["invalid context"]})
                 return
             self._json(200, {"data": {"plaintext": base64.b64encode(plain).decode()}})
-        elif self.path.endswith("/keys/ocelli-dek/rotate"):
+        elif self.path.endswith("/keys/oculi-dek/rotate"):
             type(self).version += 1
             self._json(204, {})
         else:

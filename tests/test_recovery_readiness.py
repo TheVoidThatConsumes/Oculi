@@ -27,10 +27,10 @@ def _fixture(tmp_path: Path):
     cred = tmp_path / "credential.secret"
     cred.write_text("not-a-real-secret\n")
     cred.chmod(0o600)
-    (units / "ocelli-server.service").write_text(
-        f"LoadCredential=ocelli-test:{cred}\n")
-    (units / "ocelli-backup.service").write_text(
-        f"LoadCredential=ocelli-test:{cred}\n")
+    (units / "oculi-server.service").write_text(
+        f"LoadCredential=oculi-test:{cred}\n")
+    (units / "oculi-backup.service").write_text(
+        f"LoadCredential=oculi-test:{cred}\n")
     db = tmp_path / "events.db"
     conn = sqlite3.connect(db)
     conn.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, payload TEXT)")
@@ -51,8 +51,8 @@ def test_recovery_readiness_accepts_direct_credentials(tmp_path: Path):
 def test_recovery_readiness_rejects_tpm_sealed_credentials(tmp_path: Path):
     module = _load()
     units, db, _ = _fixture(tmp_path)
-    with (units / "ocelli-server.service").open("a") as fh:
-        fh.write("LoadCredentialEncrypted=ocelli-test:sealed.cred\n")
+    with (units / "oculi-server.service").open("a") as fh:
+        fh.write("LoadCredentialEncrypted=oculi-test:sealed.cred\n")
     result = module.verify(units, db)
     assert result["ok"] is False
     assert any("TPM-sealed" in check["name"] and not check["ok"]
@@ -62,7 +62,7 @@ def test_recovery_readiness_rejects_tpm_sealed_credentials(tmp_path: Path):
 def test_recovery_readiness_checks_installed_backup_script(tmp_path: Path):
     module = _load()
     units, db, _ = _fixture(tmp_path)
-    script = tmp_path / "ocelli-backup"
+    script = tmp_path / "oculi-backup"
     script.write_text("sqlite3 \"$SQLITE_DB\" \".backup\"\n"
                       "SQLITE_DB=events-recovery.db\n")
     assert module.verify(units, db, backup_script=script)["ok"] is True

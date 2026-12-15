@@ -16,7 +16,7 @@ ADVANCED = [
 
 def _run(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, "-m", "ocelli.cli", *args],
+        [sys.executable, "-m", "oculi.cli", *args],
         cwd=ROOT, capture_output=True, text=True, timeout=20,
     )
 

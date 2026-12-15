@@ -6,8 +6,8 @@
 #   scripts/verify-release.sh [--checksums-only] [DIST_DIR]
 #
 # Environment:
-#   OCELLI_RELEASE_PUBKEY   Public key file (default docs/release-public.asc)
-#   OCELLI_RELEASE_FINGERPRINT
+#   OCULI_RELEASE_PUBKEY   Public key file (default docs/release-public.asc)
+#   OCULI_RELEASE_FINGERPRINT
 #                           Optional expected signing-key fingerprint
 set -euo pipefail
 
@@ -28,7 +28,7 @@ for arg in "$@"; do
   esac
 done
 DIST="${DIST:-${ROOT}/dist}"
-PUBKEY="${OCELLI_RELEASE_PUBKEY:-${ROOT}/docs/release-public.asc}"
+PUBKEY="${OCULI_RELEASE_PUBKEY:-${ROOT}/docs/release-public.asc}"
 
 die() { echo "release verification FAILED: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 not found"; }
@@ -68,7 +68,7 @@ done
 need gpg
 [[ -f "${PUBKEY}" ]] || die "release public key not found: ${PUBKEY}"
 
-GNUPGHOME="$(mktemp -d "${TMPDIR:-/tmp}/ocelli-release-gpg.XXXXXX")"
+GNUPGHOME="$(mktemp -d "${TMPDIR:-/tmp}/oculi-release-gpg.XXXXXX")"
 export GNUPGHOME
 chmod 700 "${GNUPGHOME}"
 trap 'rm -rf "${GNUPGHOME}"' EXIT
@@ -81,12 +81,12 @@ for artifact in "${artifacts[@]}" "${DIST}/SHA256SUMS"; do
   if ! gpg --batch --quiet --verify "${artifact}.asc" "${artifact}"; then
     die "bad signature: $(basename "${artifact}")"
   fi
-  if [[ -n "${OCELLI_RELEASE_FINGERPRINT:-}" ]]; then
+  if [[ -n "${OCULI_RELEASE_FINGERPRINT:-}" ]]; then
     fingerprint="$(
       gpg --batch --with-colons --verify "${artifact}.asc" "${artifact}" 2>/dev/null \
         | awk -F: '/^VALIDSIG/ {print $10; exit}'
     )"
-    [[ "${fingerprint}" == "${OCELLI_RELEASE_FINGERPRINT}" ]] \
+    [[ "${fingerprint}" == "${OCULI_RELEASE_FINGERPRINT}" ]] \
       || die "signature key ${fingerprint:-unknown} does not match expected fingerprint"
   fi
 done

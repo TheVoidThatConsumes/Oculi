@@ -1,6 +1,6 @@
 # PostgreSQL runtime
 
-Ocelli can run its full storage layer on PostgreSQL. SQLite remains the
+Oculi can run its full storage layer on PostgreSQL. SQLite remains the
 default edge backend; set `storage.backend` to `postgres` for enterprise mode.
 
 ## 1. Prepare the database
@@ -8,26 +8,26 @@ default edge backend; set `storage.backend` to `postgres` for enterprise mode.
 Use the reference schema:
 
 ```bash
-psql -v ON_ERROR_STOP=1 -U postgres -d ocelli \
+psql -v ON_ERROR_STOP=1 -U postgres -d oculi \
   -f enterprise/postgres/schema.sql
 ```
 
 Create a login role that inherits the non-superuser application role:
 
 ```sql
-CREATE ROLE ocelli_login LOGIN PASSWORD '…';
-GRANT ocelli_app TO ocelli_login;
+CREATE ROLE oculi_login LOGIN PASSWORD '…';
+GRANT oculi_app TO oculi_login;
 ```
 
 The application role is subject to RLS. The migration/partition-maintenance
-role should be `ocelli_admin` or a superuser.
+role should be `oculi_admin` or a superuser.
 
 ## 2. Migrate existing SQLite data
 
 ```bash
-ocelli migrate postgres \
-  --config /etc/ocelli/server.json \
-  --dsn 'postgresql://ocelli_admin:…@db/ocelli' \
+oculi migrate postgres \
+  --config /etc/oculi/server.json \
+  --dsn 'postgresql://oculi_admin:…@db/oculi' \
   --verify
 ```
 
@@ -40,8 +40,8 @@ rejects. Keep the SQLite file until the Postgres instance has been validated.
 ```json
 "storage": {
   "backend": "postgres",
-  "dsn": "postgresql://ocelli_login:…@db/ocelli",
-  "backup_dsn": "postgresql://ocelli_admin:…@db/ocelli",
+  "dsn": "postgresql://oculi_login:…@db/oculi",
+  "backup_dsn": "postgresql://oculi_admin:…@db/oculi",
   "tenant": "default",
   "retention_days": 90,
   "encryption": {
@@ -51,13 +51,13 @@ rejects. Keep the SQLite file until the Postgres instance has been validated.
     "vault": {
       "addr": "https://vault.internal:8200",
       "token_env": "VAULT_TOKEN",
-      "key_name": "ocelli-dek"
+      "key_name": "oculi-dek"
     }
   }
 }
 ```
 
-`ocelli backup` uses `storage.backup_dsn` (or `OCELLI_PG_BACKUP_DSN`) when
+`oculi backup` uses `storage.backup_dsn` (or `OCULI_PG_BACKUP_DSN`) when
 set. Use a dedicated `BYPASSRLS` backup role: `pg_dump` cannot read RLS tables
 as the normal application role. The admin DSN is only used for the dump.
 
@@ -81,17 +81,17 @@ for migrated timestamps; a DBA or scheduled maintenance role should pre-create
 future months:
 
 ```bash
-ocelli partitions ensure --dsn 'postgresql://ocelli_admin:…@db/ocelli' --months 4
+oculi partitions ensure --dsn 'postgresql://oculi_admin:…@db/oculi' --months 4
 ```
 
 Application inserts fail closed if a partition is missing.
 
-Free-text search uses `ocelli_search(pattern, limit)`, a `SECURITY DEFINER`
-function owned by `ocelli_admin`. PostgreSQL refuses GIN/trigram index scans
+Free-text search uses `oculi_search(pattern, limit)`, a `SECURITY DEFINER`
+function owned by `oculi_admin`. PostgreSQL refuses GIN/trigram index scans
 under RLS because the operators are not leakproof; the function runs without
-RLS, derives the tenant from `current_setting('ocelli.tenant_id', true)`, and
+RLS, derives the tenant from `current_setting('oculi.tenant_id', true)`, and
 returns at most 10,001 candidates. It takes no tenant argument and is granted
-only to `ocelli_app`.
+only to `oculi_app`.
 
 The schema includes `events_source_type_ts` on `(source, event_type, ts DESC)`
 for collector-filtered counts and recent-window searches. On an existing
@@ -130,7 +130,7 @@ scans can use the visibility map.
 Validated on 2026-12-10 against snapshot `eaf14af0`: the restore helper
 restored the logical dump into a disposable side database and verified
 **4,235,495 events**, **1 tenant**, **20 RLS policies**, `relrowsecurity=true`
-for `events`, and `ocelli_app` SELECT privilege. The side database was dropped
+for `events`, and `oculi_app` SELECT privilege. The side database was dropped
 after the check. This proves the PostgreSQL restore and RLS path; it does not
 decrypt payloads sealed by the lost 2026-12-09 TPM/OpenBao key.
 
@@ -139,10 +139,10 @@ decrypt payloads sealed by the lost 2026-12-09 TPM/OpenBao key.
 `pg_restore` must match the PostgreSQL server major version. A newer client
 can send settings the older server rejects, including
 `transaction_timeout` from PostgreSQL 18 clients against a PostgreSQL 16
-server. `ocelli restore` detects the server major version and uses a matching
-binary when one is installed. Set `OCELLI_PG_RESTORE` to an explicit path if
-the matching client is outside `PATH`. `OCELLI_PG_DUMP` does the same for
-backups. The Ocelli Free restore helper uses the client inside the PostgreSQL
+server. `oculi restore` detects the server major version and uses a matching
+binary when one is installed. Set `OCULI_PG_RESTORE` to an explicit path if
+the matching client is outside `PATH`. `OCULI_PG_DUMP` does the same for
+backups. The Oculi Free restore helper uses the client inside the PostgreSQL
 container, so it stays matched.
 
 The staging restore verifies the backup's `SHA256SUMS` manifest before the
@@ -190,10 +190,10 @@ offline MMDB. Events ingested before GeoIP was enabled have no country
 dimension. Enrich their metadata without decrypting payloads:
 
 ```bash
-ocelli geoip fetch                    # explicit, offline-friendly MMDB download
-ocelli geoip backfill                 # all retained events, default tenant
-ocelli geoip backfill --since 2026-12-01T00:00:00Z
-ocelli geoip backfill --tenant default --batch-size 2000
+oculi geoip fetch                    # explicit, offline-friendly MMDB download
+oculi geoip backfill                 # all retained events, default tenant
+oculi geoip backfill --since 2026-12-01T00:00:00Z
+oculi geoip backfill --tenant default --batch-size 2000
 ```
 
 The backfill updates only public source/destination addresses, is resumable by

@@ -1,0 +1,22 @@
+title: Sensitive credential file or SSH directory accessed
+id: SIGMA-LNX-SHADOW-ACCESS
+status: stable
+description: Auditd recorded access to shadow, sudoers, or SSH key material. The rule depends on a cred_access audit watch being deployed.
+references:
+  - https://attack.mitre.org/techniques/T1003/008/
+  - https://attack.mitre.org/techniques/T1552/004/
+author: Oculi Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.credential_access, attack.t1003.008, attack.t1552.004]
+level: high
+confidence: 70
+detection:
+  selection:
+    event_type: auditd
+    type: PATH
+    key|contains: cred_access
+    name|re: '(?i)(^|/)(etc/(shadow|gshadow|sudoers)|root/\.ssh/|home/[^/]+/\.ssh/)'
+  condition: selection
+falsepositives:
+  - Backup, configuration-management, or vulnerability-scanning processes

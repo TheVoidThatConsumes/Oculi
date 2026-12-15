@@ -1,4 +1,4 @@
-# Enterprise sensor/Ocelli topology
+# Enterprise sensor/Oculi topology
 
 ## Reference split
 
@@ -16,7 +16,7 @@
                     └──────────────┬───────────────┘
                                    │ mTLS /ingest
                     ┌──────────────▼───────────────┐
-                    │ Ocelli management plane      │
+                    │ Oculi management plane      │
                     │ API + Web + Postgres/HA      │
                     │ cases, correlation, retention│
                     └──────────────▲───────────────┘
@@ -27,22 +27,22 @@
                     └──────────────────────────────┘
 ```
 
-- **Ocelli** owns storage, search, correlation, cases, identity, retention,
+- **Oculi** owns storage, search, correlation, cases, identity, retention,
   UI, and tenancy. It is not a packet-capture appliance.
 - **Capture sensor** owns the mirror NIC, Suricata/Zeek, packet loss, local
   buffering, and event normalization.
 - **Wireless sensor** owns monitor-mode capture, Wyrmwood producers, and its
   local outbox.
-- All sensor-to-Ocelli traffic is mTLS over the management network. Sensors do
-  not write the database and Ocelli does not manage sensor interfaces.
+- All sensor-to-Oculi traffic is mTLS over the management network. Sensors do
+  not write the database and Oculi does not manage sensor interfaces.
 
 For a small single-site deployment, co-location is acceptable. For an
 air-gapped/enterprise deployment, separate the capture plane from the
-management plane. Ocelli can be HA/failed over without moving packet capture.
+management plane. Oculi can be HA/failed over without moving packet capture.
 
 ## Multi-sensor behavior
 
-Ocelli `/ingest` is already multi-sensor:
+Oculi `/ingest` is already multi-sensor:
 
 - Every event carries `host`; the server does not assume one sensor.
 - `source_health` is grouped by `(source, host)` and supports source-specific
@@ -109,27 +109,27 @@ different planes. Correlate on:
 - shared entities (`src_ip`, `user`, `mac`, `peer`) and alert timing.
 
 Suricata signature IDs and Wyrmwood 910xxx/911xxx/912xxx/913xxx IDs live in
-different namespaces; Ocelli stores and displays them as producer metadata.
+different namespaces; Oculi stores and displays them as producer metadata.
 A cross-source case is built by entity/time correlation, not by forcing a
 single ID.
 
 ## Ideal placement of SPAN and Suricata
 
-Use a **dedicated capture sensor**, separate from Ocelli:
+Use a **dedicated capture sensor**, separate from Oculi:
 
 1. SPAN/mirror at the distribution/core switch.
 2. Dedicated mirror NIC with no IP, no routes, no DHCP/IPv6 RA, promiscuous
    mode, NetworkManager unmanaged.
 3. Suricata (and optionally Zeek) on that sensor host.
 4. Local bounded spool and health telemetry.
-5. mTLS to Ocelli over the management network.
+5. mTLS to Oculi over the management network.
 
-Why not the Ocelli host:
+Why not the Oculi host:
 
 - capture is CPU, PCIe, ring-buffer and disk intensive; indexing/query load on
   the same box causes packet loss;
-- a compromise of Ocelli/Web would expose the capture plane;
-- Ocelli failover/HA should not move NICs or mirror configuration;
+- a compromise of Oculi/Web would expose the capture plane;
+- Oculi failover/HA should not move NICs or mirror configuration;
 - sensor tuning and sensor lifecycle are independent of SIEM retention.
 
 The wireless sensor can share the dedicated capture host only when it has
@@ -138,7 +138,7 @@ separate adapters and enough CPU/thermal headroom. Otherwise keep it separate.
 ## Middle path: second NIC on the existing box, no IP
 
 This is acceptable as a **transitional lab/edge** design, but not as the
-airtight end state, unless the box is treated as a dedicated sensor and Ocelli
+airtight end state, unless the box is treated as a dedicated sensor and Oculi
 is moved off it.
 
 Checklist:
@@ -156,13 +156,13 @@ Checklist:
 - VLAN tags preserved/stripped consistently; configure Suricata VLAN handling;
 - NTP/PTP on the sensor; event timestamps, not ingest time, drive correlation;
 - local spool bounded and health reports `outbox_pending`, oldest age, drops;
-- Ocelli/DB/Web not competing for the same CPU/disk during capture;
+- Oculi/DB/Web not competing for the same CPU/disk during capture;
 - SPAN sees ciphertext for TLS; full L7 plaintext requires termination,
   keys, or an AP/decrypt mirror. Do not overclaim L7 visibility.
 
-If the existing box must run Ocelli and capture temporarily, use cgroups/CPU
+If the existing box must run Oculi and capture temporarily, use cgroups/CPU
 pinning, separate disks, a dedicated mirror NIC, and explicit drop/backlog
-alerts. Move Ocelli off before calling the deployment airtight.
+alerts. Move Oculi off before calling the deployment airtight.
 
 ## Alignment with Wyrmwood's producer model
 
@@ -173,17 +173,17 @@ The comparison is valid at the producer/platform boundary:
 | Capture | sensor host (SPAN/TAP, wireless monitor) |
 | Sensor/detect | Suricata/Zeek/Wyrmwood |
 | Transport | mTLS, stable IDs, bounded outbox |
-| Platform | Ocelli Postgres/HA, search, cases, retention, identity, UI |
+| Platform | Oculi Postgres/HA, search, cases, retention, identity, UI |
 | Trust | internal CA, Vault/HSM, offline-signed updates, air-gap mirror |
 
 It is not a justification for a single-box enterprise deployment, and it does
 not make Wyrmwood a second SIEM platform. Wyrmwood stays headless: capture,
-normalize, spool, health, deliver. Ocelli owns the platform and UI.
+normalize, spool, health, deliver. Oculi owns the platform and UI.
 
 Deployment profiles:
 
 - **Edge/lab:** co-location acceptable; second no-IP mirror NIC allowed; not
   called airtight.
-- **Enterprise/air-gapped:** dedicated capture sensor(s), separate Ocelli
+- **Enterprise/air-gapped:** dedicated capture sensor(s), separate Oculi
   management plane, Postgres/Patroni/Vault/Keycloak, mTLS over the management
   network, sensor-local spools, internal time, offline-signed updates.

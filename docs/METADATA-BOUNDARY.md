@@ -2,14 +2,14 @@
 
 Status: current behavior, 2026-12-14.
 
-Ocelli encrypts the event payload with per-tenant envelope encryption, but a
+Oculi encrypts the event payload with per-tenant envelope encryption, but a
 searchable projection is stored in clear text. This document states exactly
 what stays clear so producers and operators do not assume more protection than
 exists.
 
 ## What stays clear
 
-`ocelli/envelope.py::extract_metadata()` copies an explicit allowlist
+`oculi/envelope.py::extract_metadata()` copies an explicit allowlist
 (`_META_PATHS`) from each event:
 
 - Envelope: `event_id`, `event_type`, `source`, `host`, `sensor_id`, `ts`,
@@ -30,7 +30,7 @@ new event fields do not become clear automatically.
 - Anyone who can read the database, a backup, or a query result can see the
   metadata above without any key. That includes IP addresses, domain names,
   URLs, SNI, usernames, process names, file paths, and WiFi identifiers.
-- `ocelli/sanitize.py` only replaces control characters that would break JSON
+- `oculi/sanitize.py` only replaces control characters that would break JSON
   or terminals. It does **not** redact passwords, tokens, or PII.
 - Metadata is retained with the event for the configured retention period
   (90 days by default) and appears in exports and the Web UI.
@@ -51,7 +51,7 @@ producers are told this at the boundary.
   (`0700`/`0600`).
 - Treat backups as sensitive as the live database.
 - If metadata must be less sensitive, configure a redaction/retention policy
-  at the producer or in a future Ocelli policy layer; silently dropping fields
+  at the producer or in a future Oculi policy layer; silently dropping fields
   would break hunting and correlation.
 
 ## Deduplication and retention
@@ -59,9 +59,9 @@ producers are told this at the boundary.
 Event deduplication uses the stable `id` (tenant-scoped unique index). It only
 survives while the event is retained: a producer replaying an event after the
 retention window cannot be deduplicated. Keep producer replay windows
-(`outbox_replay_max_days` on Wyrmwood) below Ocelli's retention period. When
+(`outbox_replay_max_days` on Wyrmwood) below Oculi's retention period. When
 Wyrmwood exposes `thresholds.outbox_replay_max_days`, the edge console warns if
-it exceeds Ocelli's configured retention.
+it exceeds Oculi's configured retention.
 
 `ingest.strict_sources` (a list, default empty) rejects events from those
 sources when they lack a stable `id` or a declared `schema_version`.
@@ -97,11 +97,11 @@ authorized users. Invalid values fall back to `standard`.
 A metadata **redaction** job is available:
 
 ```bash
-# dry run (default); reads the storage backend from the Ocelli config
-python scripts/redact_metadata.py --config /etc/ocelli/server.json --days 14
+# dry run (default); reads the storage backend from the Oculi config
+python scripts/redact_metadata.py --config /etc/oculi/server.json --days 14
 
 # real run: a verified state archive and the explicit token are required
-python scripts/redact_metadata.py --config /etc/ocelli/server.json --days 14 \
+python scripts/redact_metadata.py --config /etc/oculi/server.json --days 14 \
   --backup /var/backups/wyrm-state-YYYY-MM-DD.tgz --confirm REDACT
 ```
 
@@ -113,7 +113,7 @@ writes one audit entry per batch.
 For the recurring run, use the wrapper instead of the job directly:
 
 ```bash
-python scripts/redact_metadata_daily.py --config /etc/ocelli/server.json
+python scripts/redact_metadata_daily.py --config /etc/oculi/server.json
 ```
 
 It takes a consistent SQLite copy through the backup API, archives it
@@ -122,7 +122,7 @@ the job, which refuses a real run without a verified backup. The first
 confirmed run on 2026-12-15 redacted 13,407 events in 29 audited batches;
 identity fields were verified identical against the pre-run backup and every
 remaining payload parsed as JSON. A systemd user timer
-(`ocelli-redact.timer`, daily, persistent) runs it with lingering enabled.
+(`oculi-redact.timer`, daily, persistent) runs it with lingering enabled.
 
 PostgreSQL is supported through the same script: it rewrites `payload_meta`
 per tenant (`--tenant` or every tenant visible to the connecting role). The

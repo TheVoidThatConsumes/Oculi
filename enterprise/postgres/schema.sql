@@ -1,11 +1,11 @@
--- Ocelli enterprise PostgreSQL reference schema (phase 1).
--- This is not yet wired into the SQLite-backed Ocelli runtime.
+-- Oculi enterprise PostgreSQL reference schema (phase 1).
+-- This is not yet wired into the SQLite-backed Oculi runtime.
 --
 -- Isolation model:
 --   * tenant_id on every tenant-owned table
---   * RLS policy reads ocelli.tenant_id
---   * ocelli_app is the non-superuser application role
---   * ocelli_admin is the explicit cross-tenant role (BYPASSRLS)
+--   * RLS policy reads oculi.tenant_id
+--   * oculi_app is the non-superuser application role
+--   * oculi_admin is the explicit cross-tenant role (BYPASSRLS)
 --
 -- Encryption model:
 --   * payload_enc holds application-encrypted event JSON
@@ -141,13 +141,13 @@ CREATE INDEX IF NOT EXISTS dashboard_daily_day
 ALTER TABLE dashboard_daily ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_isolation ON dashboard_daily;
 CREATE POLICY tenant_isolation ON dashboard_daily
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 ALTER TABLE dashboard_entities ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_isolation ON dashboard_entities;
 CREATE POLICY tenant_isolation ON dashboard_entities
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 CREATE TABLE IF NOT EXISTS audit_log (
     id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
@@ -452,125 +452,125 @@ ALTER TABLE tenant_keys ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS tenant_isolation ON events;
 CREATE POLICY tenant_isolation ON events
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON audit_log;
 CREATE POLICY tenant_isolation ON audit_log
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON alert_index;
 CREATE POLICY tenant_isolation ON alert_index
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON case_state;
 CREATE POLICY tenant_isolation ON case_state
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON cases;
 CREATE POLICY tenant_isolation ON cases
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON case_alerts;
 CREATE POLICY tenant_isolation ON case_alerts
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON case_observables;
 CREATE POLICY tenant_isolation ON case_observables
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON case_comments;
 CREATE POLICY tenant_isolation ON case_comments
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON ingest_rejects;
 CREATE POLICY tenant_isolation ON ingest_rejects
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON case_evidence;
 CREATE POLICY tenant_isolation ON case_evidence
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON case_attachments;
 CREATE POLICY tenant_isolation ON case_attachments
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON case_activity;
 CREATE POLICY tenant_isolation ON case_activity
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON saved_objects;
 CREATE POLICY tenant_isolation ON saved_objects
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON saved_searches;
 CREATE POLICY tenant_isolation ON saved_searches
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON reports;
 CREATE POLICY tenant_isolation ON reports
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON meta;
 CREATE POLICY tenant_isolation ON meta
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON alert_state;
 CREATE POLICY tenant_isolation ON alert_state
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DROP POLICY IF EXISTS tenant_isolation ON tenant_keys;
 CREATE POLICY tenant_isolation ON tenant_keys
-    USING (tenant_id = current_setting('ocelli.tenant_id', true))
-    WITH CHECK (tenant_id = current_setting('ocelli.tenant_id', true));
+    USING (tenant_id = current_setting('oculi.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('oculi.tenant_id', true));
 
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ocelli_app') THEN
-        CREATE ROLE ocelli_app NOLOGIN;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'oculi_app') THEN
+        CREATE ROLE oculi_app NOLOGIN;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ocelli_admin') THEN
-        CREATE ROLE ocelli_admin NOLOGIN;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'oculi_admin') THEN
+        CREATE ROLE oculi_admin NOLOGIN;
     END IF;
 END
 $$;
 
-ALTER ROLE ocelli_admin BYPASSRLS;
-GRANT USAGE ON SCHEMA public TO ocelli_app;
+ALTER ROLE oculi_admin BYPASSRLS;
+GRANT USAGE ON SCHEMA public TO oculi_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON events, audit_log, alert_index, case_state, case_comments, ingest_rejects,
        case_evidence, case_attachments, case_activity, saved_objects, saved_searches,
        reports, meta, alert_state, tenant_keys, dashboard_entities,
        dashboard_daily, content_packs, content_rules, content_correlations,
        content_installs, cases, case_alerts, case_observables
-    TO ocelli_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ocelli_app;
-GRANT SELECT, INSERT ON tenants TO ocelli_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ocelli_admin;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ocelli_admin;
-GRANT SELECT, INSERT, UPDATE, DELETE ON tenant_keys TO ocelli_admin;
+    TO oculi_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO oculi_app;
+GRANT SELECT, INSERT ON tenants TO oculi_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO oculi_admin;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO oculi_admin;
+GRANT SELECT, INSERT, UPDATE, DELETE ON tenant_keys TO oculi_admin;
 
 -- RLS makes PostgreSQL refuse GIN/trigram index scans for free-text search.
 -- This narrowly scoped definer function runs without RLS, derives the tenant
 -- from the session setting, and returns at most 10,001 candidates. It takes no
 -- tenant argument and is executable only by the application role.
-CREATE OR REPLACE FUNCTION ocelli_search(p_pattern text, p_limit integer)
+CREATE OR REPLACE FUNCTION oculi_search(p_pattern text, p_limit integer)
 RETURNS SETOF events
 LANGUAGE sql
 SECURITY DEFINER
@@ -579,12 +579,12 @@ SET row_security = off
 AS $$
   SELECT *
   FROM events
-  WHERE tenant_id = current_setting('ocelli.tenant_id', true)
+  WHERE tenant_id = current_setting('oculi.tenant_id', true)
     AND payload_meta::text ILIKE p_pattern
   LIMIT LEAST(GREATEST(COALESCE(p_limit, 1000), 1), 10001)
 $$;
-ALTER FUNCTION ocelli_search(text, integer) OWNER TO ocelli_admin;
-REVOKE ALL ON FUNCTION ocelli_search(text, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION ocelli_search(text, integer) TO ocelli_app;
+ALTER FUNCTION oculi_search(text, integer) OWNER TO oculi_admin;
+REVOKE ALL ON FUNCTION oculi_search(text, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION oculi_search(text, integer) TO oculi_app;
 
 COMMIT;

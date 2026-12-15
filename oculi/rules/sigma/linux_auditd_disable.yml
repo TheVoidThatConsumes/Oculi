@@ -1,0 +1,23 @@
+title: Linux audit service disabled or modified
+id: SIGMA-LNX-AUDIT-DISABLE
+status: stable
+description: A command attempted to stop, disable, mask, or silently reconfigure the Linux audit service.
+references:
+  - https://attack.mitre.org/techniques/T1562/001/
+author: Oculi Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.defense_evasion, attack.t1562.001]
+level: critical
+confidence: 85
+detection:
+  audit:
+    event_type: auditd
+    type: EXECVE
+    a2|re: '(?i)(systemctl\s+(stop|disable|mask)\s+auditd|service\s+auditd\s+stop|auditctl\s+-e\s*0)'
+  syslog:
+    event_type: [syslog, journald]
+    message|re: '(?i)(systemctl\s+(stop|disable|mask)\s+auditd|service\s+auditd\s+stop|auditctl\s+-e\s*0)'
+  condition: audit or syslog
+falsepositives:
+  - Approved audit-policy maintenance or a host being decommissioned

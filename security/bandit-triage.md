@@ -3,7 +3,7 @@
 Command used by `.github/workflows/security.yml`:
 
 ```bash
-bandit -q -r ocelli -ll -iii -s B608,B310 -f txt
+bandit -q -r oculi -ll -iii -s B608,B310 -f txt
 ```
 
 `-ll` reports medium and high severity, `-iii` reports high confidence, and the
@@ -11,8 +11,8 @@ two skipped IDs are reviewed below. Any other medium/high finding fails CI.
 
 ## B608 — possible SQL built by string formatting
 
-Current findings are in `ocelli/storage.py`, `ocelli/pgstorage.py`, and
-`ocelli/pgmigrate.py`. The interpolated fragments are internal identifiers
+Current findings are in `oculi/storage.py`, `oculi/pgstorage.py`, and
+`oculi/pgmigrate.py`. The interpolated fragments are internal identifiers
 (table/column names, aggregate field names, partition suffixes), not values.
 Values are bound with `?`/`%s` parameters. User-controlled search aggregation
 fields are validated against a strict allowlist; regression coverage:
@@ -30,7 +30,7 @@ code. Each path validates or explicitly configures its scheme:
 
 - agent/replica default to HTTPS and require an explicit `allow_http` opt-in;
 - OIDC/Vault endpoints come from operator configuration;
-- GeoIP is an explicit `ocelli geoip fetch`, never automatic;
+- GeoIP is an explicit `oculi geoip fetch`, never automatic;
 - no user-supplied URL is passed to `urlopen` without validation.
 
 If a new caller accepts a URL from an untrusted report or event, fix it instead

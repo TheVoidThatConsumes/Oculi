@@ -13,12 +13,12 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from ocelli.auth import Auth
-from ocelli.correlate import Correlator
-from ocelli.oidc import OIDCClient, OIDCError
-from ocelli.server import (_build_handler, _client_is_loopback,
+from oculi.auth import Auth
+from oculi.correlate import Correlator
+from oculi.oidc import OIDCClient, OIDCError
+from oculi.server import (_build_handler, _client_is_loopback,
                            _safe_idp_path, _safe_next_path)
-from ocelli.storage import Storage
+from oculi.storage import Storage
 
 
 def _b64(value: bytes) -> str:
@@ -32,8 +32,8 @@ def _int_b64(value: int) -> str:
 def _client(public_jwk: dict, token: str | None = None) -> OIDCClient:
     client = OIDCClient({
         "issuer": "https://idp.example",
-        "client_id": "ocelli",
-        "redirect_uri": "https://ocelli.example/auth/oidc/callback",
+        "client_id": "oculi",
+        "redirect_uri": "https://oculi.example/auth/oidc/callback",
         "authorization_endpoint": "https://idp.example/authorize",
         "token_endpoint": "https://idp.example/token",
         "jwks_uri": "https://idp.example/jwks",
@@ -76,7 +76,7 @@ def test_oidc_start_consume_and_identity():
 
     now = time.time()
     claims = {
-        "iss": "https://idp.example", "aud": "ocelli",
+        "iss": "https://idp.example", "aud": "oculi",
         "exp": now + 300, "iat": now, "nonce": "nonce-1",
         "preferred_username": "alice", "email": "admin@example.com",
         "email_verified": True,
@@ -96,7 +96,7 @@ def test_oidc_exchange_and_reject_bad_nonce():
            "n": _int_b64(nums.n), "e": _int_b64(nums.e)}
     now = time.time()
     claims = {
-        "iss": "https://idp.example", "aud": ["ocelli"],
+        "iss": "https://idp.example", "aud": ["oculi"],
         "exp": now + 300, "nonce": "good-nonce",
         "sub": "subject-1", "preferred_username": "bob",
     }
@@ -158,7 +158,7 @@ def test_oidc_local_http_discovery_token_and_jwks():
     try:
         state["issuer"] = f"http://127.0.0.1:{server.server_address[1]}"
         client = OIDCClient({
-            "issuer": state["issuer"], "client_id": "ocelli",
+            "issuer": state["issuer"], "client_id": "oculi",
             "redirect_uri": "http://127.0.0.1/callback",
             "allow_insecure_http": True,
         })
@@ -166,7 +166,7 @@ def test_oidc_local_http_discovery_token_and_jwks():
         pending = client.consume(flow["state"])
         now = time.time()
         state["token"] = _signed(key, {
-            "iss": state["issuer"], "aud": "ocelli", "exp": now + 300,
+            "iss": state["issuer"], "aud": "oculi", "exp": now + 300,
             "nonce": pending["nonce"], "preferred_username": "local-user",
         })
         claims = client.exchange("code", pending["verifier"],
@@ -238,35 +238,35 @@ def test_http_oidc_start_callback_and_session(tmp_path: Path):
     try:
         status, headers, _ = get("/auth/oidc/start")
         assert status == 302 and headers["Location"] == "https://idp.example/auth"
-        assert "ocelli_oidc=state-1" in headers.get("Set-Cookie", "")
+        assert "oculi_oidc=state-1" in headers.get("Set-Cookie", "")
 
         # A second tab must not overwrite the first flow's state.
         status, headers, _ = get("/auth/oidc/start",
-                                 cookie="ocelli_oidc=state-1")
+                                 cookie="oculi_oidc=state-1")
         assert status == 302
-        assert "ocelli_oidc=state-1.state-2" in headers.get("Set-Cookie", "")
+        assert "oculi_oidc=state-1.state-2" in headers.get("Set-Cookie", "")
 
         status, headers, body = get(
             "/auth/oidc/callback?state=state-1&code=abc",
-            cookie="ocelli_oidc=state-1.state-2")
+            cookie="oculi_oidc=state-1.state-2")
         assert status == 302
         cookie = headers.get("Set-Cookie", "")
-        assert "ocelli_session=" in cookie
-        token = cookie.split("ocelli_session=", 1)[1].split(";", 1)[0]
+        assert "oculi_session=" in cookie
+        token = cookie.split("oculi_session=", 1)[1].split(";", 1)[0]
         assert auth.session(token)["username"] == "alice"
 
-        status, _, _ = get("/events", cookie=f"ocelli_session={token}")
+        status, _, _ = get("/events", cookie=f"oculi_session={token}")
         assert status == 200
 
         # A stale flow retries once, then shows a clean error page.
         status, headers, _ = get("/auth/oidc/callback?state=bad&code=x",
-                                 cookie="ocelli_oidc=bad")
+                                 cookie="oculi_oidc=bad")
         assert status == 302
         assert "/auth/oidc/start?next=%2F" in headers["Location"]
-        assert "ocelli_oidc_retry=1" in headers.get("Set-Cookie", "")
+        assert "oculi_oidc_retry=1" in headers.get("Set-Cookie", "")
         status, _, body = get(
             "/auth/oidc/callback?state=bad&code=x",
-            cookie="ocelli_oidc=bad; ocelli_oidc_retry=1")
+            cookie="oculi_oidc=bad; oculi_oidc_retry=1")
         assert status == 401
         assert b"Sign in again" in body
 
@@ -274,7 +274,7 @@ def test_http_oidc_start_callback_and_session(tmp_path: Path):
         # retry cookie between redirects.
         status, _, body = get(
             "/auth/oidc/callback?state=retry-bad&code=x",
-            cookie="ocelli_oidc=bad")
+            cookie="oculi_oidc=bad")
         assert status == 401
         assert b"Sign in again" in body
     finally:
@@ -318,12 +318,12 @@ def test_idp_proxy_keeps_one_origin(tmp_path: Path):
     try:
         base = f"http://127.0.0.1:{server.server_address[1]}"
         with urllib.request.urlopen(
-                base + "/signin/realms/ocelli?x=1", timeout=5) as resp:
+                base + "/signin/realms/oculi?x=1", timeout=5) as resp:
             assert resp.status == 200
-            assert resp.read() == b"/signin/realms/ocelli?x=1|http||"
+            assert resp.read() == b"/signin/realms/oculi?x=1|http||"
         req = urllib.request.Request(
             base + "/signin/resources/theme.css",
-            headers={"Cookie": "ocelli_session=secret; KEYCLOAK_SESSION=keep",
+            headers={"Cookie": "oculi_session=secret; KEYCLOAK_SESSION=keep",
                      "Authorization": "Bearer app-token"})
         with urllib.request.urlopen(req, timeout=5) as resp:
             assert resp.read() == (
@@ -364,7 +364,7 @@ def test_oidc_password_grant_is_opt_in_and_uses_keycloak_direct_grant():
            "n": _int_b64(nums.n), "e": _int_b64(nums.e)}
     now = time.time()
     token = _signed(key, {
-        "iss": "https://idp.example", "aud": "ocelli",
+        "iss": "https://idp.example", "aud": "oculi",
         "exp": now + 300, "iat": now,
         "preferred_username": "alice", "email": "alice@example.com",
     })
@@ -402,20 +402,20 @@ def test_safe_next_path_rejects_header_and_absolute_injection():
         assert _safe_next_path(value) == "/"
 
 
-def test_safe_idp_path_only_publishes_the_ocelli_realm():
-    assert _safe_idp_path("/signin/realms/ocelli") == "/signin/realms/ocelli"
-    assert (_safe_idp_path("/signin/realms/ocelli/protocol/openid-connect/auth")
-            == "/signin/realms/ocelli/protocol/openid-connect/auth")
+def test_safe_idp_path_only_publishes_the_oculi_realm():
+    assert _safe_idp_path("/signin/realms/oculi") == "/signin/realms/oculi"
+    assert (_safe_idp_path("/signin/realms/oculi/protocol/openid-connect/auth")
+            == "/signin/realms/oculi/protocol/openid-connect/auth")
     assert (_safe_idp_path("/signin/resources/abc/theme.css")
             == "/signin/resources/abc/theme.css")
     for value in (
         "/signin/realms/master/.well-known/openid-configuration",
         "/signin/admin/realms/master",
         "/signin/realms/other/protocol/openid-connect/auth",
-        "/signin/realms/ocelli/../../admin/realms/master",
-        "/signin/realms/ocelli/%2e%2e/%2e%2e/admin",
+        "/signin/realms/oculi/../../admin/realms/master",
+        "/signin/realms/oculi/%2e%2e/%2e%2e/admin",
         "/signin/resources/../admin",
-        "/signin/realms/ocelli\\..\\admin",
+        "/signin/realms/oculi\\..\\admin",
     ):
         assert _safe_idp_path(value) is None
 
@@ -442,7 +442,7 @@ def test_multi_audience_token_requires_matching_azp():
     jwk = {"kty": "RSA", "kid": "k1",
            "n": _int_b64(nums.n), "e": _int_b64(nums.e)}
     now = time.time()
-    base = {"iss": "https://idp.example", "aud": ["ocelli", "other"],
+    base = {"iss": "https://idp.example", "aud": ["oculi", "other"],
             "exp": now + 300, "iat": now, "sub": "s1",
             "nonce": "nonce-1"}
     client = _client(jwk)
@@ -451,5 +451,5 @@ def test_multi_audience_token_requires_matching_azp():
     with pytest.raises(OIDCError):
         client.verify_id_token(_signed(key, {**base, "azp": "other"}), "nonce-1")
     claims = client.verify_id_token(
-        _signed(key, {**base, "azp": "ocelli"}), "nonce-1")
+        _signed(key, {**base, "azp": "oculi"}), "nonce-1")
     assert claims["sub"] == "s1"

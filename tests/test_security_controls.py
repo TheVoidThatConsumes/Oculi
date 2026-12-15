@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from ocelli import sbom
-from ocelli.auth import Auth, RateLimiter
-from ocelli.correlate import Correlator
-from ocelli.server import _build_handler, _query_timed_out
-from ocelli.storage import Storage
+from oculi import sbom
+from oculi.auth import Auth, RateLimiter
+from oculi.correlate import Correlator
+from oculi.server import _build_handler, _query_timed_out
+from oculi.storage import Storage
 
 
 def request(base: str, path: str, method: str = "GET", body=None, token=None,

@@ -2,7 +2,7 @@
 """Age out sensitive event metadata. Dry-run by default.
 
 Real redaction requires an explicit confirmation token and a verified backup
-archive. Identity/index fields are preserved by ocelli.privacy.
+archive. Identity/index fields are preserved by oculi.privacy.
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ocelli.config import load  # noqa: E402
-from ocelli.storage import Storage  # noqa: E402
+from oculi.config import load  # noqa: E402
+from oculi.storage import Storage  # noqa: E402
 
 
 def verify_backup(path: str) -> str:
@@ -68,12 +68,12 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
 
     if backend == "postgres":
-        from ocelli.envelope import EnvelopeCipher
-        from ocelli.pgstorage import PostgresStorage
+        from oculi.envelope import EnvelopeCipher
+        from oculi.pgstorage import PostgresStorage
 
-        dsn = storage_cfg.get("dsn") or os.environ.get("OCELLI_PG_DSN")
+        dsn = storage_cfg.get("dsn") or os.environ.get("OCULI_PG_DSN")
         if not dsn:
-            raise SystemExit("postgres backend requires storage.dsn or OCELLI_PG_DSN")
+            raise SystemExit("postgres backend requires storage.dsn or OCULI_PG_DSN")
         enc_cfg = storage_cfg.get("encryption") or {}
         if not enc_cfg.get("enabled"):
             raise SystemExit("postgres backend requires storage.encryption")

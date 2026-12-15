@@ -1,0 +1,23 @@
+title: Systemd generator created or modified
+id: SIGMA-LNX-SYSTEMD-GENERATOR
+status: experimental
+description: A systemd generator changed. Generators execute early at boot and can synthesize malicious units or run payloads directly.
+references:
+  - https://attack.mitre.org/techniques/T1543/002/
+  - https://man7.org/linux/man-pages/man7/systemd.generator.7.html
+author: Oculi Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.persistence, attack.t1543.002]
+level: critical
+confidence: 75
+detection:
+  path:
+    event_type: fim
+    data.file.path|re: '(?i)(^|/)(etc|usr/local/lib|run)/systemd/(system|user)-generators/'
+  changed:
+    event_type: fim
+    change: [added, modified]
+  condition: path and changed
+falsepositives:
+  - Package-managed generators or a deliberate administrative change

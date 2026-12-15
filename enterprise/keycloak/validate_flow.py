@@ -2,10 +2,10 @@
 """End-to-end OIDC validation against a real Keycloak container.
 
 What this proves:
-  * Ocelli discovery, authorization-code + PKCE, token exchange, JWKS
+  * Oculi discovery, authorization-code + PKCE, token exchange, JWKS
     signature verification, and identity mapping against Keycloak;
-  * the browser flow reaches the dashboard with an Ocelli session;
-  * Keycloak-initiated back-channel logout revokes the Ocelli session.
+  * the browser flow reaches the dashboard with an Oculi session;
+  * Keycloak-initiated back-channel logout revokes the Oculi session.
 
 Requires Docker. The disposable Keycloak container is removed unless --keep.
 """
@@ -33,16 +33,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from ocelli.auth import Auth  # noqa: E402
-from ocelli.correlate import Correlator  # noqa: E402
-from ocelli.oidc import OIDCClient  # noqa: E402
-from ocelli.server import _build_handler  # noqa: E402
-from ocelli.storage import Storage  # noqa: E402
+from oculi.auth import Auth  # noqa: E402
+from oculi.correlate import Correlator  # noqa: E402
+from oculi.oidc import OIDCClient  # noqa: E402
+from oculi.server import _build_handler  # noqa: E402
+from oculi.storage import Storage  # noqa: E402
 
-KC_NAME = "ocelli-keycloak-validate"
+KC_NAME = "oculi-keycloak-validate"
 KC_PORT = 18080
 KC = f"http://127.0.0.1:{KC_PORT}"
-REALM = "ocelli"
+REALM = "oculi"
 USER = "alice"
 PASSWORD = secrets.token_urlsafe(18)
 ADMIN_PASSWORD = secrets.token_urlsafe(18)
@@ -143,7 +143,7 @@ def configure_keycloak(redirect_uri: str) -> tuple[str, str]:
         pass
     print("   create client")
     admin("POST", f"/realms/{REALM}/clients", token, {
-        "clientId": "ocelli", "enabled": True, "publicClient": True,
+        "clientId": "oculi", "enabled": True, "publicClient": True,
         "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
         "protocol": "openid-connect",
         "redirectUris": [redirect_uri],
@@ -202,9 +202,9 @@ def main() -> int:
         print("FAIL: docker is not available", file=sys.stderr)
         return 2
 
-    ocelli_port = free_port()
-    redirect_uri = f"http://127.0.0.1:{ocelli_port}/auth/oidc/callback"
-    tmp = Path(tempfile.mkdtemp(prefix="ocelli-keycloak-"))
+    oculi_port = free_port()
+    redirect_uri = f"http://127.0.0.1:{oculi_port}/auth/oidc/callback"
+    tmp = Path(tempfile.mkdtemp(prefix="oculi-keycloak-"))
     storage = None
     server = None
     try:
@@ -224,7 +224,7 @@ def main() -> int:
 
         client = OIDCClient({
             "issuer": f"{KC}/realms/{REALM}",
-            "client_id": "ocelli",
+            "client_id": "oculi",
             "redirect_uri": redirect_uri,
             "allow_insecure_http": True,
             "default_role": "analyst",
@@ -240,11 +240,11 @@ def main() -> int:
         # Bind all interfaces so the Keycloak container can reach the
         # back-channel endpoint through host.docker.internal. This is a
         # disposable test server on an ephemeral port.
-        server = ThreadingHTTPServer(("0.0.0.0", ocelli_port), handler)
+        server = ThreadingHTTPServer(("0.0.0.0", oculi_port), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
 
-        base = f"http://127.0.0.1:{ocelli_port}"
+        base = f"http://127.0.0.1:{oculi_port}"
         browser = None
         driver = None
         if args.browser:
@@ -290,7 +290,7 @@ def main() -> int:
                 page_html = resp.read().decode("utf-8", "replace")
                 if resp.geturl().startswith(base):
                     raise RuntimeError(
-                        f"unexpected Ocelli response: {resp.geturl()}")
+                        f"unexpected Oculi response: {resp.geturl()}")
             action, fields = parse_form(page_html)
             body = urllib.parse.urlencode(fields).encode()
             # Keycloak marks its auth-session cookies Secure even on the local
@@ -357,7 +357,7 @@ def main() -> int:
             driver.quit()
         if not revoked:
             raise RuntimeError("back-channel logout did not revoke the session")
-        print("   PASS: back-channel logout revoked the Ocelli session")
+        print("   PASS: back-channel logout revoked the Oculi session")
         print("RESULT: PASS")
         return 0
     except Exception as exc:
@@ -372,10 +372,10 @@ def main() -> int:
                  for s in auth_obj._sessions.values()]), file=sys.stderr)
         base = locals().get("base")
         if jar is not None and base:
-            value = next((c.value for c in jar if c.name == "ocelli_session"), None)
+            value = next((c.value for c in jar if c.name == "oculi_session"), None)
             if value:
                 req = urllib.request.Request(base + "/events")
-                req.add_header("Cookie", f"ocelli_session={value}")
+                req.add_header("Cookie", f"oculi_session={value}")
                 try:
                     with urllib.request.urlopen(req, timeout=5) as resp:
                         print(f"DEBUG explicit cookie /events -> {resp.status}",

@@ -1,23 +1,23 @@
 {
   "role": "server",
   "listen": "127.0.0.1:6969",
-  "data_dir": "~/.local/state/ocelli",
+  "data_dir": "~/.local/state/oculi",
   "tls": {
-    "ca": "~/.config/ocelli/ca.crt",
-    "cert": "~/.config/ocelli/server.crt",
-    "key": "~/.config/ocelli/server.key",
+    "ca": "~/.config/oculi/ca.crt",
+    "cert": "~/.config/oculi/server.crt",
+    "key": "~/.config/oculi/server.key",
     "client_auth": false
   },
   "storage": {
     "backend": "sqlite",
-    "path": "~/.local/state/ocelli/events.db",
+    "path": "~/.local/state/oculi/events.db",
     "retention_days": 90,
     "wal": true
   },
-  "auth": { "rbac": true, "users_file": "~/.config/ocelli/users.json" },
+  "auth": { "rbac": true, "users_file": "~/.config/oculi/users.json" },
   "tenancy": { "enabled": true, "max_events_per_tenant": 0, "quotas": {} },
-  "rules": { "sigma_dir": "~/.config/ocelli/sigma" },
-  "enrichment": { "geoip_db": "~/.config/ocelli/GeoLite2.mmdb" },
+  "rules": { "sigma_dir": "~/.config/oculi/sigma" },
+  "enrichment": { "geoip_db": "~/.config/oculi/GeoLite2.mmdb" },
   "correlation": { "sagan": false, "sagan_config": "/etc/sagan/sagan.conf" },
   "alerting": { "enabled": true, "outputs": ["file"] },
   "web": { "enabled": true, "bind": "127.0.0.1:7777" }

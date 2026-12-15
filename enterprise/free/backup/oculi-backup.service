@@ -1,0 +1,13 @@
+[Unit]
+Description=Oculi encrypted backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/oculi-backup
+EnvironmentFile=-%h/.config/oculi/backup.env
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+TimeoutStartSec=2h

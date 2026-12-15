@@ -1,7 +1,7 @@
 """Entity risk scoring and decay."""
 from __future__ import annotations
 
-from ocelli.risk import RiskEngine
+from oculi.risk import RiskEngine
 
 
 def _alert(severity: int = 1, confidence: int = 90,

@@ -1,0 +1,24 @@
+title: File timestamp manipulation
+id: SIGMA-LNX-TIMESTOMP
+status: experimental
+description: touch was invoked with a reference or explicit timestamp, which can hide a recently modified persistence file.
+references:
+  - https://attack.mitre.org/techniques/T1070/006/
+author: Oculi Detection Engineering
+date: 2026-12-04
+license: GPL-3.0-or-later
+tags: [attack.defense_evasion, attack.t1070.006]
+level: medium
+confidence: 55
+detection:
+  audit:
+    event_type: auditd
+    type: EXECVE
+    a0|re: '(?i)(^|/)touch$'
+    a1|re: '^-[rt]'
+  syslog:
+    event_type: [syslog, journald]
+    message|re: '(?i)\btouch\s+-[rt]\b'
+  condition: audit or syslog
+falsepositives:
+  - Build systems, backup tools, and packaging that preserve timestamps

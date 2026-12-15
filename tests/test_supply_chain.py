@@ -73,7 +73,7 @@ def test_verifier_rejects_unpinned_image(tmp_path: Path):
 
 
 def test_verifier_rejects_external_web_asset(tmp_path: Path):
-    web = tmp_path / "ocelli" / "web"
+    web = tmp_path / "oculi" / "web"
     web.mkdir(parents=True)
     (web / "app.js").write_text("fetch('https://cdn.example/x.js')\n")
     problems = verify.check_web_assets(tmp_path)
@@ -81,7 +81,7 @@ def test_verifier_rejects_external_web_asset(tmp_path: Path):
 
 
 def test_verifier_rejects_hardcoded_runtime_url(tmp_path: Path):
-    pkg = tmp_path / "ocelli"
+    pkg = tmp_path / "oculi"
     pkg.mkdir()
     (pkg / "net.py").write_text('API_BASE = "https://api.example.invalid/v1"\n')
     problems = verify.check_python_runtime_urls(tmp_path)

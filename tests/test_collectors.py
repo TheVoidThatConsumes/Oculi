@@ -1,10 +1,10 @@
-"""Tests for the Ocelli collectors."""
+"""Tests for the Oculi collectors."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from ocelli.collectors import fim, sca, inventory, syslog, suricata, follow
+from oculi.collectors import fim, sca, inventory, syslog, suricata, follow
 
 
 def test_fim_detects_add_modify_remove(tmp_path: Path):
@@ -88,7 +88,7 @@ def test_follow_survives_rotation(tmp_path: Path):
 
 
 def test_stream_factories_keep_their_own_path(monkeypatch):
-    from ocelli import agent
+    from oculi import agent
 
     calls = []
     monkeypatch.setattr(

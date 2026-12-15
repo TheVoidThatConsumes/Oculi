@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the Ocelli auditd watches on one approved host.
+# Install the Oculi auditd watches on one approved host.
 #
 # Default is a read-only dry-run.  Use --apply on a host you own and have
 # approved for audit-policy changes.  The EXECVE watch is optional because it
@@ -8,16 +8,16 @@ set -euo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-RULES="${OCELLI_AUDITD_RULES:-}"
+RULES="${OCULI_AUDITD_RULES:-}"
 if [ -z "$RULES" ]; then
     for candidate in \
-        "$SCRIPT_DIR/ocelli-detection.rules" \
-        "$SCRIPT_DIR/../../../ocelli/rules/auditd/ocelli-detection.rules" \
-        "/usr/share/ocelli/rules/auditd/ocelli-detection.rules"; do
+        "$SCRIPT_DIR/oculi-detection.rules" \
+        "$SCRIPT_DIR/../../../oculi/rules/auditd/oculi-detection.rules" \
+        "/usr/share/oculi/rules/auditd/oculi-detection.rules"; do
         if [ -f "$candidate" ]; then RULES="$candidate"; break; fi
     done
 fi
-DEST="/etc/audit/rules.d/ocelli-detection.rules"
+DEST="/etc/audit/rules.d/oculi-detection.rules"
 APPLY=0
 ENABLE_EXECVE=0
 MEASURE=0
@@ -59,7 +59,7 @@ for cmd in auditctl augenrules; do
     fi
 done
 [ -n "$RULES" ] || {
-    echo "rule file not found; pass --rules /path/to/ocelli-detection.rules" >&2
+    echo "rule file not found; pass --rules /path/to/oculi-detection.rules" >&2
     exit 1
 }
 [ -f "$RULES" ] || { echo "rule file not found: $RULES" >&2; exit 1; }
@@ -123,10 +123,10 @@ if ! augenrules --load; then
     exit 1
 fi
 loaded=$(auditctl -l 2>/dev/null | grep -cE 'persist_|cred_access|perm_mod' || true)
-echo "loaded Ocelli watches: ${loaded}"
+echo "loaded Oculi watches: ${loaded}"
 auditctl -l | grep -E 'persist_|cred_access|perm_mod' || true
 if [ "${loaded:-0}" -eq 0 ]; then
-    echo "no Ocelli watches loaded; auditd may still be inactive or the kernel rejected the rules" >&2
+    echo "no Oculi watches loaded; auditd may still be inactive or the kernel rejected the rules" >&2
     exit 1
 fi
 
