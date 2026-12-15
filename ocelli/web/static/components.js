@@ -32,9 +32,10 @@ export function sparkline(values, color = 'var(--primary)') {
 
 export function severityBar(items) {
   const total = items.reduce((a, b) => a + b.count, 0) || 1;
-  const bar = items.map((i) => `<span class="sevseg sev-${esc(i.key)}" style="width:${(i.count / total) * 100}%"><i></i></span>`).join('');
+  const bar = items.map((i) => `<span class="sevseg sev-${esc(i.key)}" style="width:${(i.count / total) * 100}%" title="${esc(i.key)}: ${i.count}"><i></i></span>`).join('');
   const legend = items.map((i) => `<span class="sevlg"><b class="sev-${esc(i.key)}">${i.count}</b> ${esc(i.key)}</span>`).join('');
-  return `<div class="sevbar">${bar}</div><div class="sevlegend">${legend}</div>`;
+  const label = 'Severity distribution: ' + items.map((i) => `${i.key} ${i.count}`).join(', ');
+  return `<div class="sevbar" role="img" aria-label="${esc(label)}">${bar}</div><div class="sevlegend">${legend}</div>`;
 }
 
 export function panel(title, body, extra = '', action = '') {
@@ -57,15 +58,26 @@ export function bars(items, color) {
 export function donut(items) {
   const total = items.reduce((s, i) => s + i.count, 0) || 1;
   const R = 56, r = 36, cx = 66, cy = 66; let a = -Math.PI / 2, arcs = '';
-  items.slice(0, 6).forEach((it, i) => {
+  const shown = items.slice(0, 6);
+  const rest = items.slice(6).reduce((sum, i) => sum + i.count, 0);
+  shown.forEach((it, i) => {
     const frac = it.count / total, a1 = a + frac * 2 * Math.PI, large = frac > 0.5 ? 1 : 0;
     const x0 = cx + R * Math.cos(a), y0 = cy + R * Math.sin(a), x1 = cx + R * Math.cos(a1), y1 = cy + R * Math.sin(a1);
     const xi0 = cx + r * Math.cos(a1), yi0 = cy + r * Math.sin(a1), xi1 = cx + r * Math.cos(a), yi1 = cy + r * Math.sin(a);
-    arcs += `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A ${R} ${R} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L ${xi0.toFixed(1)} ${yi0.toFixed(1)} A ${r} ${r} 0 ${large} 0 ${xi1.toFixed(1)} ${yi1.toFixed(1)} Z" fill="${PAL[i % PAL.length]}"/>`;
+    arcs += `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A ${R} ${R} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L ${xi0.toFixed(1)} ${yi0.toFixed(1)} A ${r} ${r} 0 ${large} 0 ${xi1.toFixed(1)} ${yi1.toFixed(1)} Z" fill="${PAL[i % PAL.length]}"><title>${esc(it.key)}: ${it.count}</title></path>`;
     a = a1;
   });
-  const legend = items.slice(0, 6).map((it, i) => `<div class="lg"><span class="sw" style="background:${PAL[i % PAL.length]}"></span>${esc(it.key)} <b style="color:var(--text)">${it.count}</b></div>`).join('');
-  return `<div class="donut"><svg width="132" height="132" viewBox="0 0 132 132">${arcs}<text x="66" y="66" text-anchor="middle" dy="5" fill="var(--text)" font-size="18" font-weight="700">${total}</text></svg><div class="legend">${legend || '—'}</div></div>`;
+  if (rest) {
+    const frac = rest / total, a1 = a + frac * 2 * Math.PI, large = frac > 0.5 ? 1 : 0;
+    const x0 = cx + R * Math.cos(a), y0 = cy + R * Math.sin(a), x1 = cx + R * Math.cos(a1), y1 = cy + R * Math.sin(a1);
+    const xi0 = cx + r * Math.cos(a1), yi0 = cy + r * Math.sin(a1), xi1 = cx + r * Math.cos(a), yi1 = cy + r * Math.sin(a);
+    arcs += `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A ${R} ${R} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L ${xi0.toFixed(1)} ${yi0.toFixed(1)} A ${r} ${r} 0 ${large} 0 ${xi1.toFixed(1)} ${yi1.toFixed(1)} Z" fill="var(--faint)"><title>other: ${rest}</title></path>`;
+  }
+  const legend = shown.map((it, i) => `<div class="lg"><span class="sw" style="background:${PAL[i % PAL.length]}"></span>${esc(it.key)} <b style="color:var(--text)">${it.count}</b></div>`).join('')
+    + (rest ? `<div class="lg"><span class="sw" style="background:var(--faint)"></span>other <b style="color:var(--text)">${rest}</b></div>` : '');
+  const label = 'Distribution: ' + (shown.map((it) => `${it.key} ${it.count}`).join(', ') || 'no data')
+    + (rest ? `, other ${rest}` : '');
+  return `<div class="donut"><svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="${esc(label)}">${arcs}<text x="66" y="66" text-anchor="middle" dy="5" fill="var(--text)" font-size="18" font-weight="700">${total}</text></svg><div class="legend">${legend || '—'}</div></div>`;
 }
 
 export function radial(items) {
@@ -74,17 +86,20 @@ export function radial(items) {
   items.slice(0, 14).forEach((it, i) => {
     const ang = (i / n) * 2 * Math.PI - Math.PI / 2, len = 10 + (it.count / max) * 54;
     const x0 = cx + 10 * Math.cos(ang), y0 = cy + 10 * Math.sin(ang), x1 = cx + len * Math.cos(ang), y1 = cy + len * Math.sin(ang);
-    out += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${PAL[i % PAL.length]}" stroke-width="5" stroke-linecap="round"/>`;
+    out += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${PAL[i % PAL.length]}" stroke-width="5" stroke-linecap="round"><title>${esc(it.key)}: ${it.count}</title></line>`;
   });
   const legend = items.slice(0, 8).map((it, i) => `<div class="lg"><span class="sw" style="background:${PAL[i % PAL.length]}"></span>${esc(it.key)} <b style="color:var(--text)">${it.count}</b></div>`).join('');
-  return `<div class="donut"><svg width="132" height="132" viewBox="0 0 132 132">${out}</svg><div class="legend">${legend || '—'}</div></div>`;
+  const label = 'Radial summary: ' + (items.slice(0, 8).map((it) => `${it.key} ${it.count}`).join(', ') || 'no data');
+  return `<div class="donut"><svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="${esc(label)}">${out}</svg><div class="legend">${legend || '—'}</div></div>`;
 }
 
 export function histStacked(buckets) {
   if (!buckets || !buckets.length) return empty('no events');
   const totals = Object.create(null);
   buckets.forEach((b) => { const s = b.series || { events: b.count }; for (const k in s) totals[k] = (totals[k] || 0) + s[k]; });
-  const series = Object.keys(totals).sort((a, b) => totals[b] - totals[a]).slice(0, 7);
+  const allSeries = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
+  const series = allSeries.slice(0, 6);
+  if (allSeries.length > series.length) series.push('other');
   const W = 560, H = 150, PL = 30, PB = 16, PT = 6, PR = 6, plotW = W - PL - PR, plotH = H - PT - PB;
   const max = Math.max(1, ...buckets.map((b) => b.count));
   const bw = plotW / buckets.length;
@@ -92,9 +107,12 @@ export function histStacked(buckets) {
   buckets.forEach((b, i) => {
     const s = b.series || { events: b.count }; let y = PT + plotH;
     series.forEach((k, si) => {
-      const v = s[k] || 0; if (!v) return;
+      const v = k === 'other'
+        ? allSeries.slice(6).reduce((sum, name) => sum + (s[name] || 0), 0)
+        : (s[k] || 0);
+      if (!v) return;
       const bh = (v / max) * plotH; y -= bh;
-      const col = k === 'alert' ? 'var(--crit)' : PAL[si % PAL.length];
+      const col = k === 'alert' ? 'var(--crit)' : k === 'other' ? 'var(--faint)' : PAL[si % PAL.length];
       bars += `<rect x="${(PL + i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="${col}"><title>${esc(k)} ×${v}</title></rect>`;
     });
   });
@@ -108,7 +126,7 @@ export function histStacked(buckets) {
   const fmt = (t) => { const d = new Date(t); if (isNaN(d)) return t; return multiDay ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
   grid += `<text x="${PL}" y="${H - 3}" fill="var(--faint)" font-size="9">${fmt(buckets[0].key)}</text>`;
   grid += `<text x="${W - PR}" y="${H - 3}" text-anchor="end" fill="var(--faint)" font-size="9">${fmt(buckets[buckets.length - 1].key)}</text>`;
-  const legend = series.map((k, si) => `<span class="lg"><span class="sw" style="background:${k === 'alert' ? 'var(--crit)' : PAL[si % PAL.length]}"></span>${esc(k)}</span>`).join('');
+  const legend = series.map((k, si) => `<span class="lg"><span class="sw" style="background:${k === 'alert' ? 'var(--crit)' : k === 'other' ? 'var(--faint)' : PAL[si % PAL.length]}"></span>${esc(k)}</span>`).join('');
   const label = `Stacked event volume: ${buckets.length} intervals, series ${series.join(', ') || 'events'}`;
   return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(label)}">${grid}${bars}</svg><div class="legend" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:11.5px">${legend}</div>`;
 }
