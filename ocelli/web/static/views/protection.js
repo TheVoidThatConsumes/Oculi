@@ -314,7 +314,7 @@ function offsiteFieldset(p) {
 
 function configForm(p) {
   return `<form id="protectionForm" class="prot-form" novalidate>
-    <div class="panel"><h3>Configuration</h3>
+    <div class="panel"><h2>Configuration</h2>
       ${targetFieldset(p)}
       <div class="grid2">${scheduleFieldset(p)}${retentionFieldset(p)}</div>
       ${offsiteFieldset(p)}
@@ -329,7 +329,7 @@ function credentialsPanel(p) {
   const kind = String(t.kind || 'local').toLowerCase();
   const applies = kind === 'smb' || kind === 's3';
   return `<div class="panel" id="protectionCredentials">
-    <h3>Write-only credentials</h3>
+    <h2>Write-only credentials</h2>
     <p class="dim">Credentials are written through <span class="mono">POST /api/v1/admin/protection/credentials</span> with <span class="mono">{kind, credentials, reauth}</span>. They are never echoed, included in the GET/PUT configuration, placed in a URL, or stored in local storage.</p>
     <div id="protectionCredTarget" class="field-help">${applies ? `Selected target: ${C.esc(protectionKind(kind))}. Enter a new secret in the selected target fields above. A blank secret is never sent.` : 'Select an SMB or S3 target to store credentials. Local disk and USB targets do not use credentials.'}</div>
     <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
@@ -344,7 +344,7 @@ function credentialsPanel(p) {
 }
 
 function actionsPanel() {
-  return `<div class="panel"><h3>Operations</h3>
+  return `<div class="panel"><h2>Operations</h2>
     <div class="prot-actions">
       <button type="button" class="btn" data-protection-test id="protectionTest">Test connection</button>
       <button type="button" class="btn pri" data-protection-backup id="protectionBackup">Backup now</button>
@@ -365,8 +365,8 @@ function snapshotTable(p) {
     <td class="dim">${C.esc((s.paths || []).join(', ') || '—')}</td>
     <td class="row-actions"><button type="button" class="btn" data-protection-restore="${i}">Restore</button></td>
   </tr>`).join('');
-  return `<div class="panel"><h3>Restore points</h3>
-    ${p.snapshots.length ? `<table class="table-scroll"><thead><tr><th>Snapshot</th><th>Created</th><th>Host</th><th>Size</th><th>Paths</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : C.emptyState('No restore points',
+  return `<div class="panel"><h2>Restore points</h2>
+    ${p.snapshots.length ? `<table class="table-scroll"><thead><tr><th>Snapshot</th><th>Created</th><th>Host</th><th>Size</th><th>Paths</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table>` : C.emptyState('No restore points',
       'No snapshots are visible from the control plane. Run a backup only after the target and recovery kit are in place.',
       '<button type="button" class="btn" data-protection-backup>Backup now</button>')}
     <div class="mnote">Restore stages the selected snapshot into a recovery area; it does not overwrite live data in this control plane. Review the staged data before switching anything over.</div>
@@ -402,7 +402,7 @@ function liveRestorePanel(p) {
       C.esc(lr.maintenance.reason || 'A maintenance operation is in progress.'));
   }
   const disabled = (!available || !snapshots.length) ? ' disabled' : '';
-  return `<div class="panel"><h3>Live cutover</h3>
+  return `<div class="panel"><h2>Live cutover</h2>
     <p class="dim">Staging restore never touches live data. Live cutover stops Ocelli, restores into a side PostgreSQL database, verifies row security and grants, renames the databases, starts the service, and rolls back on failure. It requires a maintenance window and the exact phrase <span class="mono">LIVE-RESTORE</span>.</p>
     ${banner}
     <div class="form-grid">
@@ -501,7 +501,7 @@ export function renderProtection(state) {
       `${C.esc(prot.error || 'The protection endpoint did not answer successfully.')} ` +
       `The control plane answered HTTP ${C.esc(prot.http || 404)} for <span class="mono">GET /api/v1/admin/protection</span>. No backup or restore was attempted.`,
       refreshAction())}
-      <div class="panel"><h3>Advertised capability</h3>
+      <div class="panel"><h2>Advertised capability</h2>
         ${C.capabilityRow('Protection', caps.backup.state, caps.backup.targets.length ? caps.backup.targets.join(', ') : '')}
         ${C.capabilityRow('Off-site backup', caps.backup.offsite === 'no' ? 'warn' : caps.backup.offsite, caps.backup.offsite === 'no' ? 'not configured' : '', caps.backup.offsite === 'no' ? 'absent' : undefined)}
       </div>`);

@@ -186,7 +186,7 @@ function landing(state) {
     ${controlPlaneBanner(state)}
     ${capabilitySummary(state)}
     <div class="settings-grid">${cards}</div>
-    ${cs === 'available' ? `<div class="panel settings-note"><h3>Operator note</h3>
+    ${cs === 'available' ? `<div class="panel settings-note"><h2>Operator note</h2>
       <p class="dim">Every value on these pages comes from the connected Ocelli control plane. When an endpoint is missing,
       the page says so and leaves the last known state untouched. No change is reported as saved until the server confirms it.</p>
     </div>` : ''}`;
@@ -556,7 +556,7 @@ function dangerPage(state) {
         actions: '<button type="button" class="btn danger" disabled>Revoke sessions</button>',
       })}
     </div>
-    <div class="panel"><h3>Why these controls are disabled</h3>
+    <div class="panel"><h2>Why these controls are disabled</h2>
       <p class="dim">A danger-zone button is enabled only when the server explicitly reports the capability. A missing capability is
         treated as unavailable, not as permission. Destructive operations also require a specific confirmation phrase and a fresh
         re-authentication; the server remains the authority for both checks.</p>
