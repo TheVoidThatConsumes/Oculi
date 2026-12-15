@@ -2,6 +2,7 @@
 // Run with: node --experimental-default-type=module tests/web_render_checks.mjs
 import assert from 'node:assert/strict';
 import { esc, panel } from '../ocelli/web/static/components.js';
+import { chooseKpiColumns } from '../ocelli/web/static/lib/grid.js';
 import { errorText } from '../ocelli/web/static/api.js';
 import { renderDependencies } from '../ocelli/web/static/views/dependencies.js';
 import { renderSupply } from '../ocelli/web/static/views/supply.js';
@@ -211,4 +212,10 @@ assert.ok(contentHtml.includes('Content registry'));
 // local key-confusion cases, not global prototype pollution.
 assert.ok(POLLUTED.every((name) => typeof name === 'string'));
 
+assert.equal(chooseKpiColumns(6, 1152), 6, 'six cards fit one row');
+assert.equal(chooseKpiColumns(6, 1020), 3, 'balanced 3+3 when six do not fit');
+assert.equal(chooseKpiColumns(5, 700), 3, 'balanced 3+2 for five cards');
+assert.equal(chooseKpiColumns(4, 1440), 4, 'four cards in one row');
+assert.equal(chooseKpiColumns(4, 400), 2, 'mobile falls back to two columns');
+assert.equal(chooseKpiColumns(0, 400), 1, 'no cards still yields a valid track');
 console.log('web render safety checks passed');

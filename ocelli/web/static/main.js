@@ -19,6 +19,7 @@ import { renderNetwork } from './views/network.js';
 import { renderDependencies } from './views/dependencies.js';
 import * as C from './components.js';
 import { summarizeEvent, flattenEventData, maskEventData, setMaskPolicy } from './lib/format.js';
+import { chooseKpiColumns } from './lib/grid.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -70,6 +71,24 @@ function wireChartTips() {
   });
 }
 wireChartTips();
+
+function wireKpiGrids(root) {
+  root.querySelectorAll('.kpis').forEach((grid) => {
+    const width = grid.clientWidth || (grid.parentElement || {}).clientWidth || 0;
+    const columns = chooseKpiColumns(grid.children.length, width);
+    grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+  });
+}
+
+let kpiRaf = 0;
+window.addEventListener('resize', () => {
+  if (kpiRaf) return;
+  kpiRaf = requestAnimationFrame(() => {
+    kpiRaf = 0;
+    const app = document.getElementById('app');
+    if (app) wireKpiGrids(app);
+  });
+});
 
 
 function currentSearch() {
@@ -769,6 +788,7 @@ function render() {
   app.innerHTML = html;
   labelTables(app);
   wireSortHeaders(app);
+  wireKpiGrids(app);
   wireChips(app);
   wireDetails(app);
   if (focusID) {
