@@ -638,6 +638,60 @@ class PostgresStorage(Storage):
                 cur.execute("DELETE FROM alert_index WHERE ts < %s", (cutoff,))
             return deleted
 
+    def redact_metadata(self, days: int, *, dry_run: bool = True,
+                        batch: int = 500, actor: str = "system",
+                        tenant: str | None = None) -> dict:
+        """Age out the clear metadata projection; the payload stays sealed.
+
+        Only ``payload_meta`` can be rewritten without decrypting events. The
+        encrypted payload still holds the original values for anyone with the
+        tenant key, so this is a reduced-exposure measure, not full erasure.
+        """
+        from .privacy import redact_event_payload
+        days = max(1, int(days))
+        batch = max(1, min(int(batch), 5000))
+        tenant_id = self._tenant(tenant)
+        cutoff = datetime.datetime.now(
+            datetime.timezone.utc) - datetime.timedelta(days=days)
+        stats: dict = {"cutoff": cutoff.isoformat(), "dry_run": bool(dry_run),
+                       "tenant": tenant_id, "scanned": 0, "changed_events": 0,
+                       "fields": {}, "batches": 0}
+        last_id = 0
+        while True:
+            with self._cur(tenant) as cur:
+                cur.execute(
+                    "SELECT id, ts, payload_meta FROM events "
+                    "WHERE tenant_id=%s AND ts < %s AND id > %s "
+                    "ORDER BY id LIMIT %s",
+                    (tenant_id, cutoff, last_id, batch))
+                rows = [dict(r) for r in cur.fetchall()]
+            if not rows:
+                break
+            updates = []
+            for row in rows:
+                last_id = row["id"]
+                stats["scanned"] += 1
+                meta = row.get("payload_meta") or {}
+                clean, fields = redact_event_payload(meta)
+                if not fields:
+                    continue
+                stats["changed_events"] += 1
+                for key, count in fields.items():
+                    stats["fields"][key] = stats["fields"].get(key, 0) + count
+                updates.append((json.dumps(clean, sort_keys=True),
+                                tenant_id, row["id"], row["ts"]))
+            stats["batches"] += 1
+            if updates and not dry_run:
+                with self._cur(tenant) as cur:
+                    cur.executemany(
+                        "UPDATE events SET payload_meta=%s::jsonb "
+                        "WHERE tenant_id=%s AND id=%s AND ts=%s", updates)
+                self.audit(actor, "privacy_redact",
+                           target=f"tenant-{tenant_id}-through-id-{last_id}",
+                           detail={"changed": len(updates), "tenant": tenant_id},
+                           tenant=tenant_id)
+        return stats
+
     def prune(self) -> int:
         cutoff = (datetime.datetime.now(datetime.timezone.utc)
                   - datetime.timedelta(days=self.retention_days))

@@ -85,12 +85,12 @@ def redact_value(key: str, value: str, parent: str = "") -> str:
         return "[REDACTED]"
     if low in {"url", "http_url"}:
         return mask_url(value)
-    if low in {"sni", "dns_query", "rrname"} or (
+    if low in {"sni", "tls_sni", "dns_query", "rrname"} or (
             low == "query" and parent == "dns"):
         return mask_domain(value)
     if low in {"user", "username"}:
         return mask_user(value)
-    if low == "mac" or low.endswith("_mac") or low == "bssid":
+    if low == "mac" or low.endswith("_mac") or low.endswith("bssid"):
         return mask_mac(value)
     if low in {"ssid", "device_ssid"}:
         return "[REDACTED SSID]"

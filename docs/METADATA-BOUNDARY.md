@@ -110,3 +110,8 @@ job keeps identity/index fields (`id`, tenant, timestamp, type, source, host,
 sensor), rewrites the sensitive dimensions, commits in bounded batches, and
 writes one audit entry per batch. Run it from a timer only after the first
 confirmed run.
+
+PostgreSQL is supported through the same script: it rewrites `payload_meta`
+per tenant (`--tenant` or every tenant visible to the connecting role). The
+sealed `payload_enc` is deliberately left untouched, so this reduces the clear
+projection but is not full erasure for anyone holding the tenant key.

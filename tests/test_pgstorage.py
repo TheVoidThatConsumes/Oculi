@@ -597,3 +597,39 @@ def test_postgres_audit_chain_detects_tampering(pg, tmp_path: Path):
     finally:
         s.close()
         admin.close()
+
+
+def test_postgres_metadata_redaction_is_tenant_scoped(pg, tmp_path: Path):
+    admin_dsn, app_dsn = pg
+    cipher = _cipher(tmp_path)
+    s = PostgresStorage(app_dsn, envelope=cipher, tenant="tenant-redact")
+    try:
+        event = {
+            "id": "evt-redact", "event_type": "dns", "source": "suricata",
+            "host": "sensor", "timestamp": "2026-12-01T00:00:00Z",
+            "tenant": "tenant-redact",
+            "data": {"src_ip": "203.0.113.9", "user": "alice",
+                     "dns": {"query": "a.b.example.com"}},
+        }
+        assert s.insert(event) > 0
+        dry = s.redact_metadata(1, dry_run=True, tenant="tenant-redact")
+        assert dry["changed_events"] == 1
+        with s._cur("tenant-redact") as cur:
+            cur.execute("SELECT payload_meta FROM events LIMIT 1")
+            assert dict(cur.fetchone())["payload_meta"]["src_ip"] == "203.0.113.9"
+
+        result = s.redact_metadata(1, dry_run=False, tenant="tenant-redact")
+        assert result["changed_events"] == 1
+        with s._cur("tenant-redact") as cur:
+            cur.execute("SELECT payload_meta FROM events LIMIT 1")
+            meta = dict(cur.fetchone())["payload_meta"]
+        assert meta["src_ip"] == "203.0.113.x"
+        assert meta["dns_query"] == "example.com"
+        assert meta["user"] == "a…"
+        assert meta["event_type"] == "dns"
+        assert meta["source"] == "suricata"
+
+        # The clear projection is redacted; the sealed payload is unchanged.
+        assert s.query(event_type="dns")[0]["data"]["src_ip"] == "203.0.113.9"
+    finally:
+        s.close()
