@@ -26,7 +26,7 @@ export function renderMitre(state) {
         <div class="mid">${C.esc(x.id)}</div><div class="mname">${C.esc(x.name)}</div><div class="mct">${x.count}</div>
       </div>`;
     }).join('');
-    return `<div class="mcol"><div class="mhead">${C.esc(t.name)}<span>${t.count}</span></div><div class="mbody">${cells || '<div class="mempty">—</div>'}</div></div>`;
+    return `<div class="mcol"><div class="mhead" title="${C.esc(t.name)}"><span class="mtactic">${C.esc(t.name)}</span><span class="mcount">${t.count}</span></div><div class="mbody">${cells || '<div class="mempty">—</div>'}</div></div>`;
   }).join('');
 
   const rows = techniques.map((x) => `<tr>

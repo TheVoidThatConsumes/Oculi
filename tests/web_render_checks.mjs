@@ -327,6 +327,10 @@ const allViews = {
 };
 // The content registry is a fragment embedded in Settings, so it starts at h2.
 const headingFragments = new Set(['content']);
+assert.ok(allViews.mitre.includes('class="mtactic"'),
+  'tactic names must be wrapped so long ones cannot push the header underline');
+assert.ok(allViews.mitre.includes('title="Initial Access"'),
+  'the full tactic name must stay available as a tooltip');
 for (const [name, html] of Object.entries(allViews)) {
   assertHeadingOrder(html, name, !headingFragments.has(name));
   for (const m of html.matchAll(/<(input|select|textarea)\b([^>]*)>/g)) {
