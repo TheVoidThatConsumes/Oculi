@@ -85,7 +85,8 @@ def _reject_rf_identifiers(obj: dict, label: str) -> None:
 
 def validate_producer_identity(
         event: dict[str, Any],
-        known_sources: frozenset[str] = KNOWN_SOURCES) -> None:
+        known_sources: frozenset[str] = KNOWN_SOURCES,
+        *, check_registry: bool = True) -> None:
     """Strict producer contract used when ingest.strict_contracts is on.
 
     Requires a stable ``id``, a declared ``schema_version``, and a registered
@@ -98,7 +99,7 @@ def validate_producer_identity(
     if version != 1:
         raise ValidationError(f"unsupported schema_version: {version!r}")
     source = _require_string(event.get("source"), "source")
-    if source not in known_sources:
+    if check_registry and source not in known_sources:
         raise ValidationError(f"unregistered source: {source!r}")
 
 

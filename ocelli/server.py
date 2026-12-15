@@ -220,6 +220,13 @@ def _accepts_gzip(headers) -> bool:
     return "gzip" in value and "gzip;q=0" not in value
 
 
+def strict_applies(strict_all: bool, strict_sources, source) -> bool:
+    """True when the producer identity contract applies to this event."""
+    if strict_all:
+        return True
+    return source in (strict_sources or ())
+
+
 def privacy_mode_for(cfg: dict | None, tenant: str | None) -> str:
     """Effective metadata-masking mode; unknown values fail safe to standard."""
     cfg = cfg or {}
@@ -275,6 +282,7 @@ def profile_artifact_filename(profile_id: str, ctype: str, disposition: str) -> 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "Ocelli"
     strict_contracts = False
+    strict_sources = frozenset()
     privacy = {}
     sys_version = ""
     MAX_BODY = 16 * 1024 * 1024
@@ -2204,8 +2212,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     ev["tenant"] = str(ev.get("tenant") or "default")[:64]
             try:
                 validate_event_contract(ev)
-                if self.strict_contracts:
-                    validate_producer_identity(ev)
+                if strict_applies(self.strict_contracts,
+                                  self.strict_sources, ev.get("source")):
+                    validate_producer_identity(
+                        ev, check_registry=self.strict_contracts)
             except (ValidationError, TypeError) as exc:
                 rejected.append({
                     "error": str(exc),
@@ -3502,8 +3512,13 @@ def run(config_path: str) -> None:
                              risk_path=control.STATE / "risk.json",
                              wyrm_control=wyrm_control)
     handler.tenant_max_events = tenant_max_events
-    handler.strict_contracts = bool(
-        (cfg.get("ingest") or {}).get("strict_contracts", False))
+    ingest_cfg = cfg.get("ingest") or {}
+    handler.strict_contracts = bool(ingest_cfg.get("strict_contracts", False))
+    raw_sources = ingest_cfg.get("strict_sources") or []
+    if isinstance(raw_sources, str):
+        raw_sources = [raw_sources]
+    handler.strict_sources = frozenset(
+        str(item).strip() for item in raw_sources if str(item).strip())
     handler.privacy = cfg.get("privacy") or {}
     handler.tenant_quotas = tenant_quotas
     rate_cfg = (cfg.get("server") or {}).get("rate_limit") or {}

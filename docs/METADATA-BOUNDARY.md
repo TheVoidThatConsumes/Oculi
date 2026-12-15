@@ -63,10 +63,16 @@ retention window cannot be deduplicated. Keep producer replay windows
 Wyrmwood exposes `thresholds.outbox_replay_max_days`, the edge console warns if
 it exceeds Ocelli's configured retention.
 
-`ingest.strict_contracts` (default `false`) additionally rejects events without
-a stable `id`, a declared `schema_version`, or a registered `source`. Turn it on
-only after producers adopt the contract: for Wyrmwood that means deploying
-`46e0c19`, which validates `id`/`schema_version`/`source` at outbox enqueue.
+`ingest.strict_sources` (a list, default empty) rejects events from those
+sources when they lack a stable `id` or a declared `schema_version`.
+`ingest.strict_contracts` (default `false`) applies the same rule to every
+source and also enforces the source registry.
+
+Prefer the scoped form: on this deployment only the Wyrm sources satisfy the
+contract (rsyslog, journald, auditd, sigma, fim and inventory send neither
+`id` nor `schema_version`), so a global strict mode would reject most events.
+The live server scopes it to the Wyrm sources. Wyrmwood's enqueue validation
+(`64ff4b9`) is the producer-side prerequisite and is deployed.
 
 List views and CSV exports mask the fields above (registrable domain, URL
 origin, initial-only user, OUI-only MAC, basename); the event detail keeps full

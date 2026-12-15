@@ -593,3 +593,12 @@ def test_privacy_mode_is_tenant_scoped():
     assert privacy_mode_for({"metadata_masking": "off",
                              "tenants": {"default": "standard"}}, "default") == "standard"
     assert privacy_mode_for({"metadata_masking": "nonsense"}, "default") == "standard"
+
+
+def test_strict_applies_can_be_scoped_to_sources():
+    from ocelli.server import strict_applies
+    sources = frozenset({"wyrm-ids", "wyrm-health"})
+    assert strict_applies(False, sources, "wyrm-ids") is True
+    assert strict_applies(False, sources, "rsyslog") is False
+    assert strict_applies(True, frozenset(), "rsyslog") is True
+    assert strict_applies(False, frozenset(), "wyrm-ids") is False
