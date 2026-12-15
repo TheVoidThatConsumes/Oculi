@@ -1,0 +1,9 @@
+[Unit]
+Description=Oculi WAL archive prune
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/oculi-wal-prune
+Nice=10
+IOSchedulingClass=idle
