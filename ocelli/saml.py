@@ -135,7 +135,7 @@ class SAMLClient:
         except ImportError as exc:
             raise SAMLError(
                 "SAML requires the optional signxml package "
-                "(pip install 'ocelli[saml]')") from exc
+                "(pip install 'oculi[saml]')") from exc
         parser = etree.XMLParser(resolve_entities=False, no_network=True,
                                  load_dtd=False)
         try:

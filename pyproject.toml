@@ -1,6 +1,6 @@
 [project]
 name = "oculi"
-version = "0.1.0"
+version = "0.3.0"
 description = "Ocelli — a self-hosted, offline-first SIEM (server + agent) with SQLite retention, TLS, RBAC, and a Gossamer Web viewer"
 readme = "README.md"
 requires-python = ">=3.12"

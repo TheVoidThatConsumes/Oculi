@@ -1460,7 +1460,7 @@ def _write_export(storage, out, fmt: str, index: str,
             except ImportError as exc:
                 raise RuntimeError(
                     "Parquet export requires the optional pyarrow package "
-                    "(pip install 'ocelli[parquet]')") from exc
+                    "(pip install 'oculi[parquet]')") from exc
             parquet_schema = pa.schema([
                 ("timestamp", pa.string()), ("event_type", pa.string()),
                 ("source", pa.string()), ("host", pa.string()),

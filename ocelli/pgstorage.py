@@ -236,7 +236,7 @@ class PostgresStorage(Storage):
             from psycopg.rows import dict_row  # type: ignore
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError(
-                "PostgreSQL support requires psycopg: pip install 'ocelli[postgres]'"
+                "PostgreSQL support requires psycopg: pip install 'oculi[postgres]'"
             ) from exc
         if envelope is None:
             raise ValueError(

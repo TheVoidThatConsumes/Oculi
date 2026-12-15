@@ -24,7 +24,7 @@ def _connect(dsn: str):
         import psycopg  # type: ignore
     except ImportError as exc:  # pragma: no cover - exercised by installs
         raise RuntimeError(
-            "PostgreSQL support requires psycopg: pip install 'ocelli[postgres]'"
+            "PostgreSQL support requires psycopg: pip install 'oculi[postgres]'"
         ) from exc
     return psycopg.connect(dsn)
 

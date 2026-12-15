@@ -79,7 +79,7 @@ python3 -m venv /opt/ocelli/venv
 python -m pip install --no-index --find-links wheelhouse \
   --require-hashes -r /path/to/repo/requirements/runtime.txt
 python -m pip install --no-index --find-links wheelhouse --no-deps \
-  artifacts/ocelli-*.whl
+  artifacts/oculi-*.whl
 
 ocelli doctor
 ocelli init --role server
