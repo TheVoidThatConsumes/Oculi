@@ -246,7 +246,7 @@ function identityPage(state) {
       `The control plane answered HTTP ${C.esc(ident.http || 404)} for <span class="mono">GET /api/v1/admin/identity/users</span>. ` +
       'User administration is not exposed by this Ocelli build. No accounts were changed.',
       refreshAction())}
-      <div class="panel"><h3>What is available</h3>${C.capabilityRow('Local identity', capsOf(state).identity.local)}${C.capabilityRow('OIDC', capsOf(state).identity.oidc)}${C.capabilityRow('SAML', capsOf(state).identity.saml)}</div>`;
+      <div class="panel"><h2>What is available</h2>${C.capabilityRow('Local identity', capsOf(state).identity.local)}${C.capabilityRow('OIDC', capsOf(state).identity.oidc)}${C.capabilityRow('SAML', capsOf(state).identity.saml)}</div>`;
   } else if (ident.status === 'forbidden') {
     body = C.callout('warn', 'Administrator access required', C.esc(ident.error || 'The identity endpoint rejected this session.'), refreshAction());
   } else if (ident.status === 'error') {
@@ -285,7 +285,7 @@ function identityPage(state) {
         ${C.stat('MFA enrolled', mfa, { sub: users.length ? `${Math.round((mfa / users.length) * 100)}%` : '' })}
       </div>
       <div class="panel">
-        <div class="huntbar"><h3 style="margin:0">Local breakglass &amp; service accounts</h3><span class="spacer"></span><button type="button" class="btn pri" data-identity-new>Add local user</button></div>
+        <div class="huntbar"><h2 style="margin:0">Local breakglass &amp; service accounts</h2><span class="spacer"></span><button type="button" class="btn pri" data-identity-new>Add local user</button></div>
         ${users.length ? `<table><thead><tr><th>User</th><th>Role</th><th>MFA</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No identities returned by the control plane.</div>'}
         <div class="mnote">Local breakglass/service accounts. These do not control Keycloak SIGN IN while local auth is disabled.</div>
       </div>`;
@@ -542,14 +542,14 @@ function dangerPage(state) {
       'Nothing on this page runs from a shell command. Every available operation requires a typed confirmation and administrator re-authentication. Operations the control plane does not advertise are shown disabled and are never attempted.')}
     <div class="grid">
       ${C.dangerZone({
-        id: 'danger-erase', title: 'Erase local event data',
+        id: 'danger-erase', title: 'Erase local event data', level: 2,
         body: '<p>Removes stored events and cases from this Ocelli deployment. Protection snapshots are separate and are not deleted by this action.</p>',
         disabled: erase !== 'yes',
         reason: 'The connected control plane does not advertise a data-erasure endpoint. No request will be sent.',
         actions: `<button type="button" class="btn danger" disabled>Erase all event data</button>`,
       })}
       ${C.dangerZone({
-        id: 'danger-sessions', title: 'Revoke all sessions',
+        id: 'danger-sessions', title: 'Revoke all sessions', level: 2,
         body: '<p>Forces every signed-in administrator and analyst to authenticate again. Use this after a credential or device loss.</p>',
         disabled: sessions !== 'yes',
         reason: 'Session revocation is not advertised by this control plane. Sign out individually from the account menu instead.',

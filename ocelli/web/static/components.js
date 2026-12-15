@@ -433,8 +433,9 @@ export function toast(message, kind = 'info', timeout = 6000) {
 export function dangerZone(opts = {}) {
   const id = opts.id || 'danger-zone';
   const disabled = !!opts.disabled;
+  const level = Number(opts.level) === 2 ? 2 : 3;
   return `<section class="danger-zone" aria-labelledby="${esc(id)}-title">
-    <div class="dz-head"><div><div class="eyebrow">Destructive action</div><h3 id="${esc(id)}-title">${esc(opts.title || 'Danger zone')}</h3></div><span class="danger-tag">Caution</span></div>
+    <div class="dz-head"><div><div class="eyebrow">Destructive action</div><h${level} id="${esc(id)}-title">${esc(opts.title || 'Danger zone')}</h${level}></div><span class="danger-tag">Caution</span></div>
     ${opts.body ? `<div class="dz-body">${opts.body}</div>` : ''}
     ${disabled ? `<div class="dz-disabled"><span class="cap-badge off"><span class="d" aria-hidden="true"></span>unavailable</span><span>${esc(opts.reason || 'This control plane does not advertise this operation.')}</span></div>` : ''}
     ${opts.actions ? `<div class="dz-actions">${opts.actions}</div>` : ''}

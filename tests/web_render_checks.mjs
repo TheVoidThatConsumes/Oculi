@@ -11,6 +11,8 @@ import { renderSiem, renderWyrmwood, wyrmGroupAlerts } from '../ocelli/web/stati
 import { renderCases } from '../ocelli/web/static/views/cases.js';
 import { renderContentRegistry } from '../ocelli/web/static/views/content.js';
 import { renderAlerts } from '../ocelli/web/static/views/alerts.js';
+import { renderSettings } from '../ocelli/web/static/views/settings.js';
+import { renderProtection } from '../ocelli/web/static/views/protection.js';
 
 const XSS = '<img src=x onerror="globalThis.__xss=1">';
 const POLLUTED = ['__proto__', 'constructor', 'prototype'];
@@ -251,5 +253,29 @@ const emptySel = renderAlerts({
 });
 assert.ok(/data-bulkbar hidden>/.test(emptySel), 'bulk bar should hide without a selection');
 assert.ok(emptySel.includes('colspan="7"'), 'empty queue should span the new column');
+
+
+// Heading order: no page may jump from h1 to h3 or deeper.
+const headingLevels = (html) => [...html.matchAll(/<h([1-6])[\s>]/g)].map((m) => Number(m[1]));
+const assertHeadingOrder = (html, label) => {
+  const levels = headingLevels(html);
+  assert.equal(levels[0], 1, `${label} should start at h1`);
+  levels.slice(1).forEach((level, i) => {
+    assert.ok(level <= levels[i] + 1, `${label} skips from h${levels[i]} to h${level}`);
+  });
+};
+const settingsState = {
+  siemAvailable: true, capabilities: { status: 'available', data: {} },
+  identity: { status: 'ok', users: [{ username: 'admin', role: 'admin', enabled: true, mfa: true }] },
+  protection: { status: 'available', data: { snapshots: [{
+    id: 'abc123', time: '2026-12-15T10:00:00Z', hostname: 'h', size: 1, paths: ['/x'] }] } },
+};
+for (const sub of ['identity', 'data', 'sensors', 'system', 'danger']) {
+  assertHeadingOrder(renderSettings({ ...settingsState, settingsSub: sub }), `settings/${sub}`);
+}
+const protectionHtml = renderProtection(settingsState);
+assertHeadingOrder(protectionHtml, 'protection');
+assert.ok(protectionHtml.includes('<th scope="col"><span class="sr-only">Actions</span></th>'),
+  'restore-point table is missing its action header');
 
 console.log('web render safety checks passed');
