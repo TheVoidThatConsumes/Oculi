@@ -67,7 +67,7 @@ export function renderAlerts(state) {
     ${a.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
     ${a.error ? C.callout('bad', 'Search failed', C.esc(a.error)) : ''}
     <div class="panel panel-flush">
-      <div class="panel-head"><h3>Alert queue</h3><div class="panel-action"><span class="table-hint">Select rows for bulk actions, or open a row to triage</span></div></div>
+      <div class="panel-head"><h2>Alert queue</h2><div class="panel-action"><span class="table-hint">Select rows for bulk actions, or open a row to triage</span></div></div>
       <div class="pills queuefilters">${statusPills}</div>
       ${bulkbar}
       <table><thead><tr><th class="pick"><input type="checkbox" data-alert-selectall="1" aria-label="Select all alerts on this page"${allSelected ? ' checked' : ''}></th><th>Time</th><th>Severity</th><th>Signature</th><th>Path</th><th>Host</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>

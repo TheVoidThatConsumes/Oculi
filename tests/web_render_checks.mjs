@@ -13,6 +13,14 @@ import { renderContentRegistry } from '../ocelli/web/static/views/content.js';
 import { renderAlerts } from '../ocelli/web/static/views/alerts.js';
 import { renderSettings } from '../ocelli/web/static/views/settings.js';
 import { renderProtection } from '../ocelli/web/static/views/protection.js';
+import { renderEvents } from '../ocelli/web/static/views/events.js';
+import { renderNetwork } from '../ocelli/web/static/views/network.js';
+import { renderHunting } from '../ocelli/web/static/views/hunting.js';
+import { renderMitre } from '../ocelli/web/static/views/mitre.js';
+import { renderStatus } from '../ocelli/web/static/views/status.js';
+import { renderSetup } from '../ocelli/web/static/views/setup.js';
+import { renderHeadless } from '../ocelli/web/static/views/headless.js';
+import { renderScOverview } from '../ocelli/web/static/views/sc_overview.js';
 
 const XSS = '<img src=x onerror="globalThis.__xss=1">';
 const POLLUTED = ['__proto__', 'constructor', 'prototype'];
@@ -257,9 +265,9 @@ assert.ok(emptySel.includes('colspan="7"'), 'empty queue should span the new col
 
 // Heading order: no page may jump from h1 to h3 or deeper.
 const headingLevels = (html) => [...html.matchAll(/<h([1-6])[\s>]/g)].map((m) => Number(m[1]));
-const assertHeadingOrder = (html, label) => {
+const assertHeadingOrder = (html, label, startAtH1 = true) => {
   const levels = headingLevels(html);
-  assert.equal(levels[0], 1, `${label} should start at h1`);
+  if (startAtH1) assert.equal(levels[0], 1, `${label} should start at h1`);
   levels.slice(1).forEach((level, i) => {
     assert.ok(level <= levels[i] + 1, `${label} skips from h${levels[i]} to h${level}`);
   });
@@ -277,5 +285,62 @@ const protectionHtml = renderProtection(settingsState);
 assertHeadingOrder(protectionHtml, 'protection');
 assert.ok(protectionHtml.includes('<th scope="col"><span class="sr-only">Actions</span></th>'),
   'restore-point table is missing its action header');
+
+
+// Every route: heading order, labelled controls and real table headers.
+const a11yHit = {
+  _eid: 1, event_id: 'e1', timestamp: '2026-12-15T10:00:00Z', event_type: 'dns',
+  source: 'suricata', host: 'sensor-1', ack_status: 'open',
+  data: { src_ip: '192.168.1.42', dest_ip: '192.168.1.10', dest_port: 53,
+    dns: { query: 'example.com' }, alert: { signature: 'ET SCAN', severity_label: 'HIGH' } },
+};
+const a11yAlert = { ...a11yHit, _eid: 2, event_type: 'alert' };
+const allViews = {
+  supply: supplyHtml, dependencies: depHtml, reports: reportsHtml, siem: siemHtml,
+  wyrmwood: edgeActionHtml, cases: casesHtml, content: contentHtml, alerts: alertsHtml,
+  protection: protectionHtml,
+  events: renderEvents({ range: 'today', sort: { key: 'ts', dir: -1 },
+    events: { q: '', eventType: '', page: 0, pageSize: 50, bucket: null,
+      data: { hits: [a11yHit], total: 1, aggregations: {
+        types: { buckets: [{ key: 'dns', count: 1 }] },
+        over_time: { buckets: [{ key: '2026-12-15T10:00:00Z', count: 1, series: { dns: 1 } }] } } } } }),
+  network: renderNetwork({ range: 'today', network: {
+    data: { total: 1, hits: [a11yHit], aggregations: {} },
+    alerts: { hits: [], total: 0, aggregations: {} } } }),
+  hunting: renderHunting({ hunt: { data: { total: 1, hits: [a11yHit] },
+    fields: ['data.src_ip', 'host'], filters: [], pageSize: 25 } }),
+  mitre: renderMitre({ mitre: { tactics: [{ id: 'TA0001', name: 'Initial Access',
+    count: 1, techniques: [{ id: 'T1190', name: 'Exploit', count: 1,
+      signatures: [{ signature: 'ET SCAN' }] }] }], techniques: [],
+    total_alerts: 1, mapped_alerts: 1, unmapped_alerts: 0 } }),
+  status: renderStatus({ status: { config: {}, ingest: {}, counts: { dns: 1 },
+    sources: [{ source: 'suricata', host: 'sensor-1', count: 1,
+      last: '2026-12-15T10:00:00Z' }] }, audit: [], detections: { detections: [] } }),
+  setup: renderSetup({ siemAvailable: true, setup: { status: 'ok',
+    data: { complete: true } } }),
+  headless: renderHeadless({ headless: { status: 'ok', health: { ok: true },
+    setup: { ok: true, data: { complete: true } }, capabilities: { ok: true, data: {} } } }),
+  'sc-overview': renderScOverview({ reports: [{ id: 1, name: 'r', repo: 'demo',
+    findings: 2, dependencies: 3, critical: 1, high: 1, medium: 0 }] }),
+};
+// The content registry is a fragment embedded in Settings, so it starts at h2.
+const headingFragments = new Set(['content']);
+for (const [name, html] of Object.entries(allViews)) {
+  assertHeadingOrder(html, name, !headingFragments.has(name));
+  for (const m of html.matchAll(/<(input|select|textarea)\b([^>]*)>/g)) {
+    const attrs = m[2];
+    if (/type="hidden"/.test(attrs)) continue;
+    const id = (attrs.match(/\bid="([^"]+)"/) || [])[1];
+    const before = html.slice(0, m.index);
+    const enclosed = before.lastIndexOf('<label') > before.lastIndexOf('</label>');
+    const labelled = enclosed || /aria-label(?:ledby)?=/.test(attrs)
+      || /\btitle="/.test(attrs)
+      || (id && new RegExp(`<label[^>]*for="${id}"`).test(html));
+    assert.ok(labelled, `${name}: unlabelled ${m[1]}${id ? '#' + id : ''}`);
+  }
+  for (const t of html.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/g)) {
+    assert.ok(/<th[\s>]/.test(t[1]), `${name}: table without a header cell`);
+  }
+}
 
 console.log('web render safety checks passed');

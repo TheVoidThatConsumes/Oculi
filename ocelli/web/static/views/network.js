@@ -311,7 +311,7 @@ export function renderNetwork(state) {
 
     <section class="panel topo-panel flow-panel">
       <div class="panel-head">
-        <h3>Observed flow topology</h3>
+        <h2>Observed flow topology</h2>
         <div class="net-legend flow-legend" aria-label="Flow legend">
           <span><i class="net-key dns"></i>DNS</span>
           <span><i class="net-key tls"></i>TLS / SSH</span>
@@ -333,7 +333,7 @@ export function renderNetwork(state) {
       </div>
       <div class="flow-table-wrap">
         <div class="flow-table-head">
-          <h4>Observed connections</h4>
+          <h3>Observed connections</h3>
           <span>${model.tablePairs.length} pairs · map shows ${model.pairs.length} · top by event count</span>
         </div>
         <div class="flow-table-scroll">
@@ -350,7 +350,7 @@ export function renderNetwork(state) {
     </section>
 
     <aside class="panel net-feed">
-      <div class="panel-head"><h3>Live network signals</h3><div class="panel-action"><a href="#/alerts">All alerts</a></div></div>
+      <div class="panel-head"><h2>Live network signals</h2><div class="panel-action"><a href="#/alerts">All alerts</a></div></div>
       ${alertHit ? `<div class="net-attack-callout"><span class="net-attack-kicker">Observed alert flow</span><b>${C.esc(clip(alertHit.signature, 54))}</b><span>${C.esc(alertHit.src)} → ${C.esc(alertHit.dst)}</span></div>` : ''}
       <div class="net-signals">${liveSignals(alerts)}</div>
     </aside>
