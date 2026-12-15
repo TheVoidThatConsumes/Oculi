@@ -56,6 +56,10 @@
   --v3:#7c3aed;
   --v5:#db2777;
   --v9:#dc2626;
+  /* Categorical chart series: audited for >=3:1 contrast on the surface and
+     for pairwise separation under deuteranopia, protanopia and tritanopia. */
+  --chart-0:#65a30d; --chart-1:#0072b2; --chart-2:#7c3aed;
+  --chart-3:#cc79a7; --chart-4:#be123c; --chart-5:#475569;
   --sidebar:#0b1322;
   --sidebar-2:#142033;
   --sidebar-border:#1e2b3f;
@@ -116,6 +120,8 @@
   --v3:#a78bfa;
   --v5:#f472b6;
   --v9:#f87171;
+  --chart-0:#65a30d; --chart-1:#0072b2; --chart-2:#7c3aed;
+  --chart-3:#db2777; --chart-4:#56b4e9; --chart-5:#f0e442;
   --sidebar:#070c14;
   --sidebar-2:#0d1623;
   --sidebar-border:#1a2637;

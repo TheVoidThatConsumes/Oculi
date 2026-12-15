@@ -4,7 +4,8 @@ export const SEV = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 export const SEVC = { CRITICAL: 'var(--crit)', HIGH: 'var(--high)', MEDIUM: 'var(--med)', LOW: 'var(--low)', INFO: 'var(--info)' };
 export const SEVERITY = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 
-const PAL = ['var(--v0)', 'var(--v1)', 'var(--v2)', 'var(--v3)', 'var(--v5)', 'var(--v9)'];
+const PAL = ['var(--chart-0)', 'var(--chart-1)', 'var(--chart-2)',
+  'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)'];
 
 export function stat(label, value, opts = {}) {
   const cls = opts.cls || '';
