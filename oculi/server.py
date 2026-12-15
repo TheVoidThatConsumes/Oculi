@@ -162,7 +162,9 @@ def _normalize_ts(ts):
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _IDP_PATH_RE = re.compile(r"^[A-Za-z0-9._~!$&'()*+,;=:@/-]+$")
-_IDP_PREFIXES = ("/signin/realms/oculi", "/signin/resources")
+# The ocelli realm path stays accepted until the Keycloak realm is migrated.
+_IDP_PREFIXES = ("/signin/realms/oculi", "/signin/realms/ocelli",
+                 "/signin/resources")
 
 
 def _safe_next_path(raw: str | None, default: str = "/") -> str:
