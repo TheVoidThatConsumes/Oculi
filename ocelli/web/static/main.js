@@ -301,8 +301,11 @@ async function loadEvents() {
   const e = s().events || {};
   const q = {
     size: e.pageSize || 50, offset: (e.page || 0) * (e.pageSize || 50),
-    sort: 'ts', order: 'desc',
-    aggs: [{ name: 'types', type: 'terms', field: 'event_type', size: 20 }],
+    sort: mapSort(s().sort.key), order: s().sort.dir < 0 ? 'desc' : 'asc',
+    aggs: [
+      { name: 'types', type: 'terms', field: 'event_type', size: 20 },
+      { name: 'over_time', type: 'date_histogram', interval: intervalFor(s().range), split: 'event_type' },
+    ],
   };
   if (e.q) q.q = e.q;
   if (e.eventType) q.event_type = e.eventType;
@@ -621,9 +624,11 @@ function wireChips(root) {
 }
 
 function wireSortHeaders(root) {
+  const sort = s().sort || {};
   root.querySelectorAll('th[data-k]').forEach((th) => {
     th.tabIndex = 0;
-    if (!th.hasAttribute('aria-sort')) th.setAttribute('aria-sort', 'none');
+    th.setAttribute('aria-sort', th.dataset.k === sort.key
+      ? (sort.dir < 0 ? 'descending' : 'ascending') : 'none');
   });
 }
 
@@ -2279,9 +2284,6 @@ function onClick(e) {
   if (th) {
     const k = th.dataset.k;
     const dir = s().sort.key === k ? -s().sort.dir : 1;
-    const head = th.closest('thead');
-    if (head) head.querySelectorAll('th[data-k]').forEach((h) => h.setAttribute('aria-sort', 'none'));
-    th.setAttribute('aria-sort', dir < 0 ? 'descending' : 'ascending');
     store.set({ sort: { key: k, dir }, page: 0 });
     load();
     return;

@@ -109,7 +109,8 @@ export function histStacked(buckets) {
   grid += `<text x="${PL}" y="${H - 3}" fill="var(--faint)" font-size="9">${fmt(buckets[0].key)}</text>`;
   grid += `<text x="${W - PR}" y="${H - 3}" text-anchor="end" fill="var(--faint)" font-size="9">${fmt(buckets[buckets.length - 1].key)}</text>`;
   const legend = series.map((k, si) => `<span class="lg"><span class="sw" style="background:${k === 'alert' ? 'var(--crit)' : PAL[si % PAL.length]}"></span>${esc(k)}</span>`).join('');
-  return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${bars}</svg><div class="legend" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:11.5px">${legend}</div>`;
+  const label = `Stacked event volume: ${buckets.length} intervals, series ${series.join(', ') || 'events'}`;
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(label)}">${grid}${bars}</svg><div class="legend" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:11.5px">${legend}</div>`;
 }
 export function histBars(buckets) {
   if (!buckets || !buckets.length) return empty('no events');
@@ -129,7 +130,8 @@ export function histBars(buckets) {
   const fmt = (t) => { const d = new Date(t); if (isNaN(d)) return t; return multiDay ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
   grid += `<text x="${PL}" y="${H - 3}" fill="var(--faint)" font-size="9">${fmt(buckets[0].key)}</text>`;
   grid += `<text x="${W - PR}" y="${H - 3}" text-anchor="end" fill="var(--faint)" font-size="9">${fmt(buckets[buckets.length - 1].key)}</text>`;
-  return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${bars}</svg>`;
+  const label = `Event volume: ${buckets.reduce((a, b) => a + (b.count || 0), 0)} events in ${buckets.length} intervals`;
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(label)}">${grid}${bars}</svg>`;
 }
 
 function shade(t) { t = Math.max(0.14, Math.min(1, t)); const a = [0, 212, 255], b = [255, 59, 141]; const m = a.map((v, i) => Math.round(v + (b[i] - v) * t)); return `rgb(${m[0]},${m[1]},${m[2]})`; }

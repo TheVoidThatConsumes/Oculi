@@ -413,6 +413,8 @@ thead th{
   border-bottom:1px solid var(--border);
 }
 thead th[data-k]{cursor:pointer;}
+thead th[aria-sort="ascending"]::after{content:" \25B4";font-size:9px;}
+thead th[aria-sort="descending"]::after{content:" \25BE";font-size:9px;}
 thead th[data-k]:hover{color:var(--text);}
 thead th.sorted{color:var(--primary-text);}
 thead th .ar{margin-left:3px;font-size:9px;opacity:0;}
