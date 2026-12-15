@@ -235,7 +235,7 @@ export function callout(kind, title, body = '', actions = '') {
 }
 
 export function emptyState(title, body = '', action = '') {
-  return `<div class="empty-state"><div class="empty-mark" aria-hidden="true"></div><h3>${esc(title)}</h3>${body ? `<p>${body}</p>` : ''}${action ? `<div class="empty-action">${action}</div>` : ''}</div>`;
+  return `<div class="empty-state"><div class="empty-mark" aria-hidden="true"></div><h2>${esc(title)}</h2>${body ? `<p>${body}</p>` : ''}${action ? `<div class="empty-action">${action}</div>` : ''}</div>`;
 }
 
 export function loading(label = 'Loading…') {

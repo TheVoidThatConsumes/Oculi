@@ -45,7 +45,7 @@ export function renderMitre(state) {
       ${C.stat('Tactics covered', covered, { sub: `of ${tactics.length}` })}
       ${C.stat('Unmapped', unmapped, { cls: unmapped ? 'crit' : '' })}
     </div>
-    <div class="panel"><div class="panel-head"><h3>ATT&amp;CK coverage — Enterprise</h3><div class="panel-action"><span class="table-hint">Technique click = explicit hunt</span></div></div>
+    <div class="panel"><div class="panel-head"><h2>ATT&amp;CK coverage — Enterprise</h2><div class="panel-action"><span class="table-hint">Technique click = explicit hunt</span></div></div>
       <div class="mmatrix" tabindex="0" role="region" aria-label="ATT&CK technique matrix">${cols}</div>
       <div class="mnote">Alerts map to techniques from Sigma tags / Suricata metadata; signatures without ATT&amp;CK data use Ocelli's mapping table. Clicking a technique is an explicit pivot into hunting.</div>
     </div>

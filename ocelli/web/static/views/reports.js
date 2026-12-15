@@ -48,13 +48,13 @@ export function renderReports(state) {
     </div>
 
     <div class="panel panel-flush">
-      <div class="panel-head"><h3>Report library</h3><div class="panel-action"><span class="table-hint">Newest first · reports stay on this node</span></div></div>
+      <div class="panel-head"><h2>Report library</h2><div class="panel-action"><span class="table-hint">Newest first · reports stay on this node</span></div></div>
       <table><thead><tr><th>Report</th><th>Repository</th><th>Imported</th><th>Findings</th><th>Packages</th><th>Gate</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     </div>
 
     <div class="grid">
       <div class="panel">
-        <div class="panel-head"><h3>Report sources</h3><div class="panel-action"><span class="table-hint">Gossamer suite</span></div></div>
+        <div class="panel-head"><h2>Report sources</h2><div class="panel-action"><span class="table-hint">Gossamer suite</span></div></div>
         <div class="suite-grid suite-grid-2">
           <div class="suite-card"><span class="suite-kicker">Secrets</span><b>tokenwatch</b><span>Committed credentials and history exposure.</span></div>
           <div class="suite-card"><span class="suite-kicker">CI/CD</span><b>pipewatch</b><span>Pipeline and workflow integrity.</span></div>

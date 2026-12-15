@@ -506,7 +506,10 @@ export function renderSiem(state, res, geo) {
       ${C.panel('Event types', C.donut(types), '', '<a href="#/events">Filter events</a>')}
       ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `<div class="mnote">${filtered ? 'Source-IP grouping is paused while a type/search filter is active; collector counts stay indexed and immediate.' : `Each bar has an explicit hunt action. Opening an event never leaves the list.${sampledSources ? ' Source IPs are sampled from the most recent 10,000 events.' : ''}`}</div>`, '', '<a href="#/hunting">Hunt a field</a>')}
     </div>
-    ${C.panel('Attack origins: world map', C.worldMap(geo || [], cmap, cmapDst), 'style="margin-bottom:18px"', hasGeo ? `<span class="table-hint">${sampledCountries ? 'sampled recent' : 'source and destination'} countries</span>` : '<span class="table-hint">no public geolocation in this window</span>')}
+    <section class="panel map-panel">
+      <div class="panel-head"><h2>Attack origins: world map</h2><div class="panel-controls"><div class="panel-action">${hasGeo ? `<span class="table-hint">${sampledCountries ? 'sampled recent' : 'source and destination'} countries</span>` : '<span class="table-hint">no public geolocation in this window</span>'}</div></div></div>
+      ${C.worldMap(geo || [], cmap, cmapDst)}
+    </section>
     <div class="panel panel-flush">
       <div class="panel-head"><h3>Latest events</h3><div class="panel-action"><a href="#/events">Open event explorer</a></div></div>
       <div class="pills">${pills}</div>

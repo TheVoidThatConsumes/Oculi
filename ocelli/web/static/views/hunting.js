@@ -61,10 +61,10 @@ export function renderHunting(state) {
       ${C.stat('Page', total ? page + 1 : 0, { sub: total ? `of ${pages}` : '' })}
     </div>
     <div class="panel">
-      <div class="panel-head"><h3>Hunt query</h3><div class="panel-action"><span class="table-hint">Results open in place; this query is not a dashboard</span></div></div>
+      <div class="panel-head"><h2>Hunt query</h2><div class="panel-action"><span class="table-hint">Results open in place; this query is not a dashboard</span></div></div>
       <div class="huntbar">
         <input id="huntQ" class="search" placeholder="free-text search…" value="${C.esc(h.q || '')}">
-        <select id="huntType" class="sel"><option value="">any event type</option>${opts(typeNames, h.eventType || '')}</select>
+        <select id="huntType" class="sel" aria-label="Event type"><option value="">any event type</option>${opts(typeNames, h.eventType || '')}</select>
         <button class="btn pri" data-hunt="run">Run</button>
         <button class="btn" data-hunt="add">+ Condition</button>
         <button class="btn" data-hunt="clear">Clear</button>

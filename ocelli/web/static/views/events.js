@@ -50,12 +50,12 @@ export function renderEvents(state) {
       ${C.stat('Page', total ? page + 1 : 0, { sub: total ? `of ${pages}` : '' })}
     </div>
     <div class="panel">
-      <div class="panel-head"><h3>Filter by event type</h3><div class="panel-action"><button class="btn" type="button" data-event-clear="1">Clear filters</button></div></div>
+      <div class="panel-head"><h2>Filter by event type</h2><div class="panel-action"><button class="btn" type="button" data-event-clear="1">Clear filters</button></div></div>
       <div class="pills">${pills || '<span class="dim">no event types in range</span>'}</div>
       ${activeFilters.length ? `<div class="activefilters"><span>Active:</span>${activeFilters.map((x) => `<span class="filter-tag">${C.esc(x)}</span>`).join('')}</div>` : '<div class="table-hint">Use the search box and time range above. Click a type to filter this list.</div>'}
     </div>
     <div class="panel panel-flush">
-      <div class="panel-head"><h3>Event stream</h3><div class="panel-action"><span class="table-hint">Click any row to inspect it in place</span></div></div>
+      <div class="panel-head"><h2>Event stream</h2><div class="panel-action"><span class="table-hint">Click any row to inspect it in place</span></div></div>
       <table><thead><tr><th>Time</th><th>Type</th><th>Collector</th><th>Host</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="count"><span class="pager"><button class="pg" data-event-pg="-1" aria-label="Previous events page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-event-pg="1" aria-label="Next events page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
     </div>`;
