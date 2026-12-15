@@ -1134,16 +1134,21 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             if q is not None and len(q) > 2000:
                 self._json(400, {"error": "q must be at most 2000 characters"})
                 return
-            events = self.storage.query(
-                event_type=qs.get("event_type", [None])[0],
-                source=qs.get("source", [None])[0],
-                host=qs.get("host", [None])[0],
-                since=qs.get("since", [None])[0],
-                until=qs.get("until", [None])[0],
-                q=q,
-                limit=limit,
-                tenant=self._tenant_filter(),
-            )
+            try:
+                events = self.storage.query(
+                    event_type=qs.get("event_type", [None])[0],
+                    source=qs.get("source", [None])[0],
+                    host=qs.get("host", [None])[0],
+                    since=qs.get("since", [None])[0],
+                    until=qs.get("until", [None])[0],
+                    q=q,
+                    ack_status=qs.get("ack_status", [None])[0],
+                    limit=limit,
+                    tenant=self._tenant_filter(),
+                )
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+                return
             self._json(200, {"events": events})
         elif path == "/stream":
             self._sse()
@@ -1375,8 +1380,16 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                        if self.risk_engine else
                        {"entities": [], "total_alerts": 0, "scope": "process"})
         elif path == "/api/alerts":
-            self._json(200, self.storage.alert_summary(
-                tenant=self._tenant_filter()))
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                summary = self.storage.alert_summary(
+                    tenant=self._tenant_filter(),
+                    since=qs.get("since", [None])[0],
+                    until=qs.get("until", [None])[0])
+            except ValueError:
+                self._json(400, {"error": "invalid since or until"})
+                return
+            self._json(200, summary)
         elif path == "/api/reports":
             self._json(200, {"reports": self.storage.list_reports(
                 tenant=self._tenant_filter())})

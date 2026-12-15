@@ -533,8 +533,12 @@ export async function reportDiff(base, target) {
 export async function deleteReport(id) {
   try { await req('/api/reports/' + encodeURIComponent(id), { method: 'DELETE' }); } catch (_) {}
 }
-export async function alertsSummary() {
-  try { const r = await req('/api/alerts'); return r.ok ? await r.json() : null; }
+export async function alertsSummary(since, until) {
+  const q = new URLSearchParams();
+  if (since) q.set('since', since);
+  if (until) q.set('until', until);
+  const suffix = q.toString() ? '?' + q.toString() : '';
+  try { const r = await req('/api/alerts' + suffix); return r.ok ? await r.json() : null; }
   catch (_) { return null; }
 }
 

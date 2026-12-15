@@ -400,5 +400,30 @@ def test_search_filters_by_alert_ack_status(tmp_path: Path):
         assert s.search(event_type="alert", ack_status="ack")["total"] == 1
         assert s.search(event_type="alert", ack_status="closed")["total"] == 1
         assert s.search(event_type="alert")["total"] == 3
+        assert len(s.query(event_type="alert", ack_status="ack")) == 1
+        assert len(s.query(event_type="alert", ack_status="open")) == 1
         with pytest.raises(ValueError):
             s.search(ack_status="bogus")
+        with pytest.raises(ValueError):
+            s.query(ack_status="bogus")
+
+
+def test_alert_summary_counts_open_and_respects_window(tmp_path: Path):
+    with Storage(tmp_path / "a.db") as s:
+        s.insert(_ev("alert", "2026-11-01T10:00:00Z",
+                     {"alert": {"signature": "old"}}))
+        a = s.insert(_ev("alert", "2026-12-15T10:00:00Z",
+                         {"alert": {"signature": "a"}}))
+        b = s.insert(_ev("alert", "2026-12-15T11:00:00Z",
+                         {"alert": {"signature": "b"}}))
+        c = s.insert(_ev("alert", "2026-12-15T12:00:00Z",
+                         {"alert": {"signature": "c"}}))
+        s.set_alert_states([b], status="ack")
+        s.set_alert_states([c], status="closed")
+        everything = s.alert_summary()
+        assert everything["total"] == 4
+        # Untracked alerts count as open, not as zero.
+        assert everything["ack"] == {"open": 2, "ack": 1, "closed": 1}
+        windowed = s.alert_summary(since="2026-12-15T00:00:00Z")
+        assert windowed["total"] == 3
+        assert windowed["ack"] == {"open": 1, "ack": 1, "closed": 1}

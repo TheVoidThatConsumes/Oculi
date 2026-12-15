@@ -135,8 +135,17 @@ def test_postgres_event_search_cases_and_metadata(pg, tmp_path: Path):
     s.record_reject({"time": "2026-12-03T12:00:00Z", "error": "bad",
                      "tenant": "tenant-a"})
     assert s.recent_rejects()[0]["error"] == "bad"
-    assert s.set_alert_state(result["hits"][0]["_eid"], status="ack",
+    alert_eid = s.insert({
+        "id": "alert-1", "event_type": "alert", "source": "suricata",
+        "host": "sensor", "timestamp": "2026-12-03T12:01:00Z",
+        "tenant": "tenant-a",
+        "data": {"alert": {"signature": "test", "severity": 2}},
+    })
+    assert alert_eid > 0
+    assert s.set_alert_state(alert_eid, status="ack",
                              assignee="alice")["status"] == "ack"
+    # The summary counts state on alert events only; the dns hit above is not
+    # an alert, so only this one is acknowledged.
     assert s.alert_summary()["ack"]["ack"] == 1
     from ocelli.pgstorage import ensure_partitions
     names = ensure_partitions(admin_dsn, 2)
@@ -654,7 +663,14 @@ def test_postgres_search_filters_by_alert_ack_status(pg, tmp_path: Path):
         assert s.search(event_type="alert", ack_status="ack")["total"] == 1
         assert s.search(event_type="alert", ack_status="closed")["total"] == 1
         assert s.search(event_type="alert")["total"] == 3
+        assert len(s.query(event_type="alert", ack_status="ack")) == 1
+        assert len(s.query(event_type="alert", ack_status="open")) == 1
+        summary = s.alert_summary(since="2026-12-03T00:00:00Z")
+        assert summary["total"] == 3
+        assert summary["ack"] == {"open": 1, "ack": 1, "closed": 1}
         with pytest.raises(ValueError):
             s.search(ack_status="bogus")
+        with pytest.raises(ValueError):
+            s.query(ack_status="bogus")
     finally:
         s.close()

@@ -626,6 +626,7 @@ class Storage:
         since: str | None = None,
         until: str | None = None,
         q: str | None = None,
+        ack_status: str | None = None,
         tenant: str | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
@@ -649,6 +650,18 @@ class Storage:
         if until:
             clauses.append("ts <= ?")
             params.append(until)
+        if ack_status:
+            status = str(ack_status).strip().lower()
+            if status not in {"open", "ack", "closed"}:
+                raise ValueError("ack_status must be open, ack or closed")
+            if status == "open":
+                clauses.append(
+                    "id NOT IN (SELECT eid FROM alert_state "
+                    "WHERE status IN ('ack','closed'))")
+            else:
+                clauses.append(
+                    "id IN (SELECT eid FROM alert_state WHERE status=?)")
+                params.append(status)
         if q:
             clause, qparams = self._text_filter(q)
             clauses.append(clause)
@@ -1369,19 +1382,28 @@ class Storage:
             return cur.rowcount > 0
 
     # ---- alarms ----
-    def alert_summary(self, limit: int = 5000, tenant: str | None = None) -> dict:
+    def alert_summary(self, limit: int = 5000, tenant: str | None = None,
+                      since=None, until=None) -> dict:
         limit = max(1, min(int(limit), 20000))
         tenant_sql, tenant_params = self._tenant_clause(tenant)
         extra = f" AND {tenant_sql}" if tenant_sql else ""
+        window, window_e, window_params = "", "", []
+        if since:
+            window += " AND ts>=?"; window_e += " AND e.ts>=?"
+            window_params.append(since)
+        if until:
+            window += " AND ts<=?"; window_e += " AND e.ts<=?"
+            window_params.append(until)
+        params = [*tenant_params, *window_params]
         with self._lock:
             total_count = self._conn.execute(
                 "SELECT COUNT(*) FROM events WHERE event_type='alert'"
-                + extra, tenant_params
+                + extra + window, params
             ).fetchone()[0]
             rows = self._conn.execute(
                 "SELECT payload FROM events WHERE event_type='alert'"
-                + extra + " ORDER BY ts DESC LIMIT ?",
-                [*tenant_params, limit],
+                + extra + window + " ORDER BY ts DESC LIMIT ?",
+                [*params, limit],
             ).fetchall()
         sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
         sigs: dict[str, int] = {}
@@ -1398,12 +1420,20 @@ class Storage:
             host = ev.get("host") or "?"
             hosts[host] = hosts.get(host, 0) + 1
         with self._lock:
+            # Count state over the same alert set as the page. Untracked
+            # alerts are open, and state rows outside the window are ignored.
             ackrows = self._conn.execute(
-                "SELECT status, COUNT(*) AS n FROM alert_state GROUP BY status"
+                "SELECT COALESCE(s.status, 'open') AS status, COUNT(*) AS n "
+                "FROM events e LEFT JOIN alert_state s ON s.eid=e.id "
+                "WHERE e.event_type='alert'"
+                + (f" AND e.{tenant_sql}" if tenant_sql else "")
+                + window_e + " GROUP BY 1",
+                params,
             ).fetchall()
         ack = {"open": 0, "ack": 0, "closed": 0}
         for r in ackrows:
-            ack[r["status"]] = r["n"]
+            if r["status"] in ack:
+                ack[r["status"]] = r["n"]
         return {
             "total": total_count,
             "sampled": len(rows),

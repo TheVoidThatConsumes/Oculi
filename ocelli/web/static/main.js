@@ -390,7 +390,7 @@ async function loadAlerts(live = false) {
   if (!live) store.set({ alerts: { ...s().alerts, searching: true, error: null } });
   try {
     const prevTop = a.data && a.data.hits && a.data.hits[0] ? a.data.hits[0].timestamp : null;
-    const [summary, data] = await Promise.all([api.alertsSummary(), api.search(q)]);
+    const [summary, data] = await Promise.all([api.alertsSummary(since), api.search(q)]);
     if (!summary) throw new Error('The alert summary is unavailable.');
     const top = data && data.hits && data.hits[0] ? data.hits[0].timestamp : null;
     const fresh = !!live && !!top && (!prevTop || String(top) > String(prevTop));

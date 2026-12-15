@@ -29,7 +29,7 @@ export function renderAlerts(state) {
   const end = Math.min(total, (page + 1) * pageSize);
 
   const ackCounts = summary.ack || {};
-  const openCount = Math.max(0, (summary.total || 0) - (ackCounts.ack || 0) - (ackCounts.closed || 0));
+  const openCount = ackCounts.open || 0;
   const statusCount = { open: openCount, ack: ackCounts.ack || 0, closed: ackCounts.closed || 0 };
 
   const kpis = SEVS.map((s) => C.stat(s, sev[s] || 0, { cls: SEV_COL[s], href: `#/alerts?sev=${s}` })).join('');

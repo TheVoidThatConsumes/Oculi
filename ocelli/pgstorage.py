@@ -507,6 +507,7 @@ class PostgresStorage(Storage):
               source: str | None = None, host: str | None = None,
               limit: int = 100, since: str | None = None,
               until: str | None = None, q: str | None = None,
+              ack_status: str | None = None,
               tenant: str | None = None) -> list[dict[str, Any]]:
         clauses, params = [], []
         if event_type:
@@ -519,6 +520,21 @@ class PostgresStorage(Storage):
             clauses.append("ts>=%s"); params.append(_dt(since))
         if until:
             clauses.append("ts<=%s"); params.append(_dt(until))
+        if ack_status:
+            status = str(ack_status).strip().lower()
+            if status not in {"open", "ack", "closed"}:
+                raise ValueError("ack_status must be open, ack or closed")
+            tid = self._tenant(tenant)
+            if status == "open":
+                clauses.append(
+                    "id NOT IN (SELECT eid FROM alert_state "
+                    "WHERE tenant_id=%s AND status IN ('ack','closed'))")
+                params.append(tid)
+            else:
+                clauses.append(
+                    "id IN (SELECT eid FROM alert_state "
+                    "WHERE tenant_id=%s AND status=%s)")
+                params.extend([tid, status])
         if q:
             clauses.append("payload_meta::text ILIKE %s")
             params.append("%" + q.lower() + "%")
@@ -2431,20 +2447,33 @@ class PostgresStorage(Storage):
         return out
 
     def alert_summary(self, limit: int = 5000,
-                      tenant: str | None = None) -> dict:
+                      tenant: str | None = None,
+                      since=None, until=None) -> dict:
         """Exact alert counts from indexed metadata, without decryption."""
         tenant_id = self._tenant(tenant)
+        window, iwindow, ewindow, window_params = "", "", "", []
+        if since:
+            window += " AND ts>=%s"
+            iwindow += " AND i.ts>=%s"
+            ewindow += " AND e.ts>=%s"
+            window_params.append(_dt(since))
+        if until:
+            window += " AND ts<=%s"
+            iwindow += " AND i.ts<=%s"
+            ewindow += " AND e.ts<=%s"
+            window_params.append(_dt(until))
+        params = (tenant_id, *window_params)
         sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
         if self._alert_index_available():
             with self._cur(tenant) as cur:
                 cur.execute(
                     "SELECT count(*) AS n FROM alert_index "
-                    "WHERE tenant_id=%s", (tenant_id,))
+                    "WHERE tenant_id=%s" + window, params)
                 total = int(cur.fetchone()["n"])
                 cur.execute(
                     "SELECT severity_label AS label, severity AS numeric, "
-                    "count(*) AS n FROM alert_index WHERE tenant_id=%s "
-                    "GROUP BY 1,2", (tenant_id,))
+                    "count(*) AS n FROM alert_index WHERE tenant_id=%s"
+                    + window + " GROUP BY 1,2", params)
                 for r in cur.fetchall():
                     label = str(r["label"] or "").strip()
                     a = {"severity": r["numeric"],
@@ -2453,20 +2482,23 @@ class PostgresStorage(Storage):
                     sev[self._sev(a)] += int(r["n"])
                 cur.execute(
                     "SELECT signature, count(*) AS n FROM alert_index "
-                    "WHERE tenant_id=%s GROUP BY 1 ORDER BY n DESC LIMIT 50",
-                    (tenant_id,))
+                    "WHERE tenant_id=%s" + window +
+                    " GROUP BY 1 ORDER BY n DESC LIMIT 50", params)
                 signatures = [{"signature": r["signature"],
                                "count": int(r["n"])}
                               for r in cur.fetchall()]
                 cur.execute(
                     "SELECT host, count(*) AS n FROM alert_index "
-                    "WHERE tenant_id=%s GROUP BY 1 ORDER BY n DESC LIMIT 20",
-                    (tenant_id,))
+                    "WHERE tenant_id=%s" + window +
+                    " GROUP BY 1 ORDER BY n DESC LIMIT 20", params)
                 hosts = [{"host": r["host"], "count": int(r["n"])}
                          for r in cur.fetchall()]
+                # Untracked alerts are open; state outside the window is ignored.
                 cur.execute(
-                    "SELECT status, count(*) AS n FROM alert_state "
-                    "WHERE tenant_id=%s GROUP BY status", (tenant_id,))
+                    "SELECT COALESCE(s.status, 'open') AS status, count(*) AS n "
+                    "FROM alert_index i LEFT JOIN alert_state s "
+                    "ON s.tenant_id=i.tenant_id AND s.eid=i.eid "
+                    "WHERE i.tenant_id=%s" + iwindow + " GROUP BY 1", params)
                 ack = {"open": 0, "ack": 0, "closed": 0}
                 for r in cur.fetchall():
                     if r["status"] in ack:
@@ -2480,14 +2512,14 @@ class PostgresStorage(Storage):
         with self._cur(tenant) as cur:
             cur.execute(
                 "SELECT count(*) AS n FROM events "
-                "WHERE event_type='alert' AND tenant_id=%s", (tenant_id,))
+                "WHERE event_type='alert' AND tenant_id=%s" + ewindow, params)
             total = int(cur.fetchone()["n"])
             cur.execute(
                 "SELECT payload_meta->>'severity_label' AS label, "
                 "payload_meta->>'alert_severity' AS numeric, "
                 "count(*) AS n FROM events "
-                "WHERE event_type='alert' AND tenant_id=%s "
-                "GROUP BY 1,2", (tenant_id,))
+                "WHERE event_type='alert' AND tenant_id=%s" + ewindow +
+                " GROUP BY 1,2", params)
             for r in cur.fetchall():
                 try:
                     numeric = int(r["numeric"])
@@ -2500,20 +2532,23 @@ class PostgresStorage(Storage):
             cur.execute(
                 "SELECT COALESCE(NULLIF(payload_meta->>'signature',''),'alert') "
                 "AS signature, count(*) AS n FROM events "
-                "WHERE event_type='alert' AND tenant_id=%s "
-                "GROUP BY 1 ORDER BY n DESC LIMIT 50", (tenant_id,))
+                "WHERE event_type='alert' AND tenant_id=%s" + ewindow +
+                " GROUP BY 1 ORDER BY n DESC LIMIT 50", params)
             signatures = [{"signature": r["signature"], "count": int(r["n"])}
                           for r in cur.fetchall()]
             cur.execute(
                 "SELECT COALESCE(NULLIF(payload_meta->>'host',''),host) AS host, "
                 "count(*) AS n FROM events "
-                "WHERE event_type='alert' AND tenant_id=%s "
-                "GROUP BY 1 ORDER BY n DESC LIMIT 20", (tenant_id,))
+                "WHERE event_type='alert' AND tenant_id=%s" + ewindow +
+                " GROUP BY 1 ORDER BY n DESC LIMIT 20", params)
             hosts = [{"host": r["host"], "count": int(r["n"])}
                      for r in cur.fetchall()]
             cur.execute(
-                "SELECT status, count(*) AS n FROM alert_state "
-                "WHERE tenant_id=%s GROUP BY status", (tenant_id,))
+                "SELECT COALESCE(s.status, 'open') AS status, count(*) AS n "
+                "FROM events e LEFT JOIN alert_state s "
+                "ON s.tenant_id=e.tenant_id AND s.eid=e.id "
+                "WHERE e.event_type='alert' AND e.tenant_id=%s" + ewindow +
+                " GROUP BY 1", params)
             ack = {"open": 0, "ack": 0, "closed": 0}
             for r in cur.fetchall():
                 if r["status"] in ack:
