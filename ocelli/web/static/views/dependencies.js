@@ -130,7 +130,7 @@ export function renderDependencies(state) {
       ${C.panel('Dependency graph', `${graph}${pkgs.length > graphPkgs.length ? `<div class="mnote">Showing the top ${graphPkgs.length} of ${pkgs.length} packages by risk. The table below is complete.</div>` : ''}`, '', '<span class="table-hint">Node size = findings</span>')}
       ${C.panel('Risk mix', C.bars(C.SEV.map((s) => ({ key: s, count: deps.filter((f) => f.severity === s).length })).filter((x) => x.count), (i) => C.SEVC[i.key]), '', '<a href="#/findings">Open findings</a>')}
     </div>
-    <div class="panel" style="padding:0">
+    <div class="panel panel-flush">
       <div class="panel-head"><h3>Packages and dependencies</h3><div class="panel-action comparebar">${compare}</div></div>
       <table><thead><tr><th>Package</th><th>Version</th><th>License</th><th>Worst</th><th>Findings</th><th>Critical</th><th>High</th><th>Top findings</th></tr></thead><tbody>${rows}</tbody></table>
     </div>`;

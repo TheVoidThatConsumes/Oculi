@@ -47,7 +47,7 @@ export function renderReports(state) {
       <button type="button" class="btn pri" data-act="load-report">Choose JSON file</button>
     </div>
 
-    <div class="panel" style="padding:0">
+    <div class="panel panel-flush">
       <div class="panel-head"><h3>Report library</h3><div class="panel-action"><span class="table-hint">Newest first · reports stay on this node</span></div></div>
       <table><thead><tr><th>Report</th><th>Repository</th><th>Imported</th><th>Findings</th><th>Packages</th><th>Gate</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     </div>

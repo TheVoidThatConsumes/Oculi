@@ -54,7 +54,7 @@ export function renderEvents(state) {
       <div class="pills">${pills || '<span class="dim">no event types in range</span>'}</div>
       ${activeFilters.length ? `<div class="activefilters"><span>Active:</span>${activeFilters.map((x) => `<span class="filter-tag">${C.esc(x)}</span>`).join('')}</div>` : '<div class="table-hint">Use the search box and time range above. Click a type to filter this list.</div>'}
     </div>
-    <div class="panel" style="padding:0">
+    <div class="panel panel-flush">
       <div class="panel-head"><h3>Event stream</h3><div class="panel-action"><span class="table-hint">Click any row to inspect it in place</span></div></div>
       <table><thead><tr><th>Time</th><th>Type</th><th>Collector</th><th>Host</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="count"><span class="pager"><button class="pg" data-event-pg="-1" aria-label="Previous events page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-event-pg="1" aria-label="Next events page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>

@@ -49,7 +49,7 @@ export function renderMitre(state) {
       <div class="mmatrix" tabindex="0" role="region" aria-label="ATT&CK technique matrix">${cols}</div>
       <div class="mnote">Alerts map to techniques from Sigma tags / Suricata metadata; signatures without ATT&amp;CK data use Ocelli's mapping table. Clicking a technique is an explicit pivot into hunting.</div>
     </div>
-    <div class="panel" style="padding:0" tabindex="0" role="region" aria-label="ATT&CK techniques">
+    <div class="panel panel-flush" tabindex="0" role="region" aria-label="ATT&CK techniques">
       <table><thead><tr><th>Technique</th><th>Name</th><th>Tactic</th><th>Alerts</th><th>Top signatures</th></tr></thead><tbody>${rows}</tbody></table>
     </div>`;
 }

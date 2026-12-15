@@ -20,7 +20,7 @@ function storedList(state) {
     <td>${((r.critical || 0) + (r.high || 0)) ? '<span class="badge s-CRITICAL">fail</span>' : '<span class="badge s-LOW">pass</span>'}</td>
     <td class="row-actions"><button type="button" class="btn" data-report-load="${r.id}">Open</button></td>
   </tr>`).join('');
-  return `<div class="panel" style="padding:0">
+  return `<div class="panel panel-flush">
     <div class="panel-head"><h3>Stored reports</h3><div class="panel-action"><a href="#/reports">Report library</a></div></div>
     <table><thead><tr><th>Report</th><th>Repository</th><th>Findings</th><th>Packages</th><th>Gate</th><th></th></tr></thead><tbody>${rows}</tbody></table>
   </div>`;

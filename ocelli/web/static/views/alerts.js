@@ -59,7 +59,7 @@ export function renderAlerts(state) {
         ${summary.sampled && summary.sampled < summary.total ? `<div class="mnote">Severity/signature counts sample the latest <b>${summary.sampled}</b> of <b>${summary.total}</b> alerts.</div>` : ''}
         <div class="mnote">Acknowledged: <b>${(summary.ack && summary.ack.ack) || 0}</b> · Closed: <b>${(summary.ack && summary.ack.closed) || 0}</b></div>`)}
     </div>
-    <div class="panel" style="padding:0">
+    <div class="panel panel-flush">
       <div class="panel-head"><h3>Alert queue</h3><div class="panel-action"><span class="table-hint">Click a row to acknowledge, assign, or close</span></div></div>
       <table><thead><tr><th>Time</th><th>Severity</th><th>Signature</th><th>Path</th><th>Host</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="count"><span class="pager"><button class="pg" data-alert-pg="-1" aria-label="Previous alerts page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-alert-pg="1" aria-label="Next alerts page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>

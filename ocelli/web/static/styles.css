@@ -397,11 +397,11 @@ a.kpi:hover{border-color:color-mix(in srgb,var(--primary) 55%,var(--border));box
 .panel-action a{color:var(--primary-text);}
 .panel-action a:hover{text-decoration:underline;}
 .table-hint{font-size:11.5px;color:var(--faint);font-weight:400;}
-.panel[style*="padding:0"]{padding:0!important;}
-.panel[style*="padding:0"] .panel-head{margin:0;padding:15px 16px 12px;border-bottom:1px solid var(--border-soft);}
-.panel[style*="padding:0"] .pills{padding:10px 16px;border-bottom:1px solid var(--border-soft);}
-.panel[style*="padding:0"] .count{padding:12px 16px;}
-.panel[style*="padding:0"] table{min-width:100%;}
+.panel.panel-flush{padding:0!important;}
+.panel.panel-flush .panel-head{margin:0;padding:15px 16px 12px;border-bottom:1px solid var(--border-soft);}
+.panel.panel-flush .pills{padding:10px 16px;border-bottom:1px solid var(--border-soft);}
+.panel.panel-flush .count{padding:12px 16px;}
+.panel.panel-flush table{min-width:100%;}
 
 /* ===== tables ===== */
 table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;}
