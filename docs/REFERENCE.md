@@ -6,7 +6,7 @@ for the product overview and first-run path.
 ---
 
 <p align="center">
-  <img src="docs/assets/oculi-wordmark.png" alt="OCULI" width="448">
+  <img src="docs/assets/oculi-wordmark.svg" alt="OCULI" width="448">
 </p>
 
 Oculi is a lightweight, self-hosted SIEM that follows the Gossamer philosophy in its own right: **it collects on
@@ -378,7 +378,7 @@ oculi report list --config server.json
 
 ### Run as a user service (Linux, survives logout/reboot)
 
-The bundled units assume an install at `~/.local/share/ocelli-venv` and config
+The bundled units assume an install at `~/.local/share/oculi-venv` and config
 in `~/.config/oculi`:
 
 ```bash
