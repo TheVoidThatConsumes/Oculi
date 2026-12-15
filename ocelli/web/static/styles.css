@@ -1468,3 +1468,5 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .bulkbar[hidden]{display:none;}
 .bulkbar .btn{height:26px;}
 #app tbody tr.sel{background:var(--primary-soft);}
+.bulkbar .bulkfield{display:inline-flex;align-items:center;gap:6px;font-weight:600;}
+.bulkbar .bulkfield .search{height:26px;min-width:120px;padding:0 8px;}

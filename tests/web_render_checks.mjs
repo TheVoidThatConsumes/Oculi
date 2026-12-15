@@ -254,6 +254,8 @@ assert.ok(/data-alert-select="10"[^>]* checked/.test(alertsHtml), 'selected row 
 assert.ok(alertsHtml.includes('data-alert-select="11"'), 'missing row checkbox');
 assert.ok(/data-bulkbar>/.test(alertsHtml), 'bulk bar should be visible with a selection');
 assert.ok(alertsHtml.includes('<b data-bulk-count>1</b>'), 'bulk count is wrong');
+assert.ok(alertsHtml.includes('data-bulk-assignee'), 'bulk bar lacks an assignee field');
+assert.ok(alertsHtml.includes('data-bulk-note'), 'bulk bar lacks a note field');
 const emptySel = renderAlerts({
   alerts: { ...({}),
     summary: { total: 0, severity: {}, ack: {}, signatures: [] },

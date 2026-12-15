@@ -2365,9 +2365,14 @@ function onClick(e) {
     const ids = ((s().alerts || {}).selected || []).map(Number).filter(Number.isFinite);
     if (!ids.length) return;
     const status = alertBulk.dataset.alertBulk;
+    const assignee = ((document.querySelector('[data-bulk-assignee]') || {}).value || '').trim();
+    const note = ((document.querySelector('[data-bulk-note]') || {}).value || '').trim();
+    const payload = { status };
+    if (assignee) payload.assignee = assignee;
+    if (note) payload.note = note;
     alertBulk.disabled = true;
     (async () => {
-      const res = await api.v1AlertAck(ids, { status });
+      const res = await api.v1AlertAck(ids, payload);
       if (!res || !res.ok) {
         alertBulk.disabled = false;
         C.toast((res && res.error) || 'The bulk action failed.', 'bad');

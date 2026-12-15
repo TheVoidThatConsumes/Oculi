@@ -42,6 +42,8 @@ export function renderAlerts(state) {
   const allSelected = hits.length > 0 && selCount === hits.length;
   const bulkbar = `<div class="bulkbar" data-bulkbar${selCount ? '' : ' hidden'}>
       <span><b data-bulk-count>${selCount}</b> selected</span>
+      <label class="bulkfield">Assignee<input class="search" data-bulk-assignee placeholder="analyst"></label>
+      <label class="bulkfield">Note<input class="search" data-bulk-note placeholder="triage note"></label>
       <button class="btn" type="button" data-alert-bulk="ack">Acknowledge</button>
       <button class="btn" type="button" data-alert-bulk="closed">Close</button>
       <button class="btn" type="button" data-alert-bulk-clear="1">Clear selection</button>
