@@ -781,9 +781,17 @@ def _cmd_doctor(args) -> int:
                     import subprocess as _subprocess
                     _cert = _x509.load_pem_x509_certificate(Path(ca).read_bytes())
                     _fp = _cert.fingerprint(_hashes.SHA256()).hex().upper()
+                    # Look the CA up by its own subject, not a product
+                    # nickname: a rename must not turn real trust into a
+                    # false warning.
+                    from cryptography.x509.oid import NameOID
+                    _names = _cert.subject.get_attributes_for_oid(
+                        NameOID.COMMON_NAME)
+                    _nick = str(_names[0].value) if _names else None
                 except Exception:
                     _fp = None
-                if _fp and _shutil.which("certutil"):
+                    _nick = None
+                if _fp and _nick and _shutil.which("certutil"):
                     from . import trust as _trust
                     db_dirs = _trust.nss_dirs()
                     stale = []
@@ -792,7 +800,7 @@ def _cmd_doctor(args) -> int:
                         try:
                             out = _subprocess.run(
                                 ["certutil", "-L", "-d", f"sql:{db_dir}",
-                                 "-n", "Oculi Local CA", "-a"],
+                                 "-n", _nick, "-a"],
                                 capture_output=True, text=True, timeout=5,
                             )
                         except (OSError, _subprocess.SubprocessError):
