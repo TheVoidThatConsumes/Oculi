@@ -108,6 +108,16 @@ class Storage:
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_events_host ON events(host)"
         )
+        # Aggregations group by JSON fields; without an expression index every
+        # row pays a json_extract. These two dominate the default overview.
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_src_ip "
+            "ON events(json_extract(payload, '$.data.src_ip'))"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_geo_src "
+            "ON events(json_extract(payload, '$.data.geoip.src_ip.iso'))"
+        )
         try:
             self._conn.execute("ALTER TABLE events ADD COLUMN event_id TEXT")
         except sqlite3.OperationalError:

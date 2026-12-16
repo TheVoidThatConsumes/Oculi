@@ -740,6 +740,15 @@ function render() {
   if (logoMark) logoMark.classList.toggle('web', scMode);
   const logoName = document.getElementById('logoName');
   if (logoName) logoName.textContent = scMode ? 'GOSSAMER' : 'OCULI';
+  const footState = document.getElementById('navFootState');
+  if (footState) {
+    const st = s().status || {};
+    const database = String((st.config || {}).database || '');
+    const backend = /^postgres/i.test(database) ? 'PostgreSQL'
+      : database ? 'SQLite' : '';
+    footState.textContent = backend
+      ? `${backend} · v${st.version || '…'}` : 'Connecting…';
+  }
   const logoTab = document.getElementById('logoTab');
   if (logoTab) logoTab.textContent = scMode ? 'SUPPLY CHAIN' : 'LOCAL SIEM';
   document.title = scMode ? 'GOSSAMER' : 'OCULI';
