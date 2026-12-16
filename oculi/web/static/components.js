@@ -458,3 +458,13 @@ export function jobProgress(job) {
 }
 
 export function srOnly(text) { return `<span class="sr-only">${esc(text)}</span>`; }
+
+// Visible disclosure when the server bounded an aggregation scan.
+export function sampleNote(aggs) {
+  const values = Object.values(aggs || {}).filter((a) => a && a.sampled);
+  if (!values.length) return '';
+  const size = Math.max(...values.map((a) => Number(a.sample_size) || 0));
+  const label = size
+    ? `the newest ${size.toLocaleString()} matching events` : 'a bounded window';
+  return `<div class="mnote sample-note" role="note">Breakdowns and charts are sampled from ${label}; totals and the event list stay exact.</div>`;
+}

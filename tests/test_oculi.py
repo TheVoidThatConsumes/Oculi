@@ -436,3 +436,25 @@ def test_source_health_lookback_is_anchored_to_newest_event(tmp_path: Path):
         assert len(s.source_health()) == 2
         rows = s.source_health(lookback_seconds=3600)
         assert [r["host"] for r in rows] == ["new"]
+
+
+def test_large_aggregations_are_bounded_and_flagged(tmp_path: Path):
+    with Storage(tmp_path / "sampled.db") as s:
+        s._agg_scan_cap = 3
+        for i in range(5):
+            s.insert(_ev("dns" if i < 4 else "flow",
+                         f"2026-12-15T10:0{i}:00Z", {}, host=f"h{i}"))
+        res = s.search(size=0, aggs=[
+            {"name": "types", "type": "terms", "field": "event_type"},
+            {"name": "hosts", "type": "terms", "field": "host"},
+        ])
+        agg = res["aggregations"]["types"]
+        assert agg["sampled"] is True
+        assert agg["sample_size"] == 3
+        # Newest three events: flow (i=4), dns (i=3), dns (i=2).
+        assert {b["key"]: b["count"] for b in agg["buckets"]} == {
+            "dns": 2, "flow": 1}
+        assert res["total"] == 5           # the total stays exact
+        exact = s.search(event_type="flow", size=0, aggs=[
+            {"name": "types", "type": "terms", "field": "event_type"}])
+        assert "sampled" not in exact["aggregations"]["types"]

@@ -58,6 +58,9 @@ class Storage:
     def __init__(self, path: str | Path, retention_days: int = 90,
                  vacuum_interval_days: int = 30, envelope=None):
         self.path = Path(path)
+        # Aggregations above this many matching events run on the newest
+        # window and say so; totals and the event page stay exact.
+        self._agg_scan_cap = 200_000
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.retention_days = retention_days
         self.vacuum_interval_days = max(0, int(vacuum_interval_days))
@@ -957,8 +960,15 @@ class Storage:
             raise ValueError(f"invalid field: {field!r}")
         return "json_extract(payload, '$.%s')" % field
 
-    def _aggregate(self, conn, a: dict, where, params: list,
-                   interval: int) -> dict:
+    @staticmethod
+    def _flag_sampled(result, sampled: bool, size: int):
+        if sampled and isinstance(result, dict):
+            result["sampled"] = True
+            result["sample_size"] = int(size)
+        return result
+
+    def _aggregate(self, conn, a: dict, source: str, where, params: list,
+                   interval: int, sampled: bool = False) -> dict:
         """Compute one aggregation on a connection."""
         typ, field = a.get("type"), a.get("field")
         if typ == "date_histogram":
@@ -968,7 +978,7 @@ class Storage:
                 fs = self._field_sql(split)
                 rowsb = conn.execute(
                     f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, {fs} AS k, COUNT(*) n "
-                    f"FROM events {where()} GROUP BY b, k ORDER BY b",
+                    f"FROM {source} {where()} GROUP BY b, k ORDER BY b",
                     [iv, iv] + params,
                 ).fetchall()
                 agg_map = {}
@@ -981,7 +991,7 @@ class Storage:
                      "count": e["count"], "series": e["series"]}
                     for b, e in sorted(agg_map.items())]}
             rowsb = conn.execute(
-                f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, COUNT(*) n FROM events {where()} GROUP BY b ORDER BY b",
+                f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, COUNT(*) n FROM {source} {where()} GROUP BY b ORDER BY b",
                 [iv, iv] + params,
             ).fetchall()
             return {"buckets": [
@@ -996,18 +1006,18 @@ class Storage:
             if not 1 <= lim <= 1000:
                 raise ValueError("aggregation size must be between 1 and 1000")
             rowsb = conn.execute(
-                f"SELECT {fs} AS k, COUNT(*) n FROM events {where(fs + ' IS NOT NULL')} GROUP BY k ORDER BY n DESC LIMIT ?",
+                f"SELECT {fs} AS k, COUNT(*) n FROM {source} {where(fs + ' IS NOT NULL')} GROUP BY k ORDER BY n DESC LIMIT ?",
                 params + [lim],
             ).fetchall()
             return {"buckets": [{"key": k, "count": n} for k, n in rowsb]}
         if typ == "cardinality":
             fs = self._field_sql(field)
-            v = conn.execute(f"SELECT COUNT(DISTINCT {fs}) FROM events {where()}", params).fetchone()[0]
+            v = conn.execute(f"SELECT COUNT(DISTINCT {fs}) FROM {source} {where()}", params).fetchone()[0]
             return {"value": v}
         raise ValueError(f"unsupported aggregation type: {typ!r}")
 
-    def _aggregate_all(self, aggs: list, where, params: list,
-                       interval: int) -> dict:
+    def _aggregate_all(self, aggs: list, source: str, where, params: list,
+                       interval: int, sampled: bool = False) -> dict:
         """Run independent aggregations concurrently on read-only connections.
 
         SQLite releases the GIL while executing and WAL allows concurrent
@@ -1018,8 +1028,10 @@ class Storage:
         if not self.path.is_file():
             for a in aggs:
                 try:
-                    out[a.get("name")] = self._aggregate(
-                        self._conn, a, where, params, interval)
+                    out[a.get("name")] = self._flag_sampled(
+                        self._aggregate(self._conn, a, source, where, params,
+                                        interval),
+                        sampled, self._agg_scan_cap)
                 except Exception as exc:  # noqa: BLE001
                     out[a.get("name")] = {"error": str(exc)}
             return out
@@ -1031,7 +1043,7 @@ class Storage:
                 conn.execute("PRAGMA query_only=1")
                 conn.execute("PRAGMA cache_size=-65536")
                 conn.execute("PRAGMA mmap_size=268435456")
-                return self._aggregate(conn, a, where, params, interval)
+                return self._aggregate(conn, a, source, where, params, interval)
             finally:
                 conn.close()
 
@@ -1039,7 +1051,8 @@ class Storage:
             futures = {pool.submit(work, a): a for a in aggs}
             for future, a in futures.items():
                 try:
-                    out[a.get("name")] = future.result()
+                    out[a.get("name")] = self._flag_sampled(
+                        future.result(), sampled, self._agg_scan_cap)
                 except Exception as exc:  # noqa: BLE001
                     out[a.get("name")] = {"error": str(exc)}
         return out
@@ -1187,14 +1200,27 @@ class Storage:
                 params + [int(size), int(offset)],
             ).fetchall()
             agg_list = list(aggs or [])
+            sampled = bool(agg_list) and total > self._agg_scan_cap
+            if sampled:
+                agg_source = ("(SELECT * FROM events " + where()
+                              + " ORDER BY ts DESC LIMIT ?)")
+                agg_params = params + [int(self._agg_scan_cap)]
+
+                def agg_where(extra=None):
+                    return ("WHERE " + extra) if extra else ""
+            else:
+                agg_source, agg_params, agg_where = "events", params, where
             if len(agg_list) > 1:
                 out_aggs.update(self._aggregate_all(
-                    agg_list, where, params, interval))
+                    agg_list, agg_source, agg_where, agg_params, interval,
+                    sampled))
             else:
                 for a in agg_list:
                     try:
-                        out_aggs[a.get("name")] = self._aggregate(
-                            self._conn, a, where, params, interval)
+                        out_aggs[a.get("name")] = self._flag_sampled(
+                            self._aggregate(self._conn, a, agg_source,
+                                            agg_where, agg_params, interval),
+                            sampled, self._agg_scan_cap)
                     except Exception as exc:  # noqa: BLE001
                         out_aggs[a.get("name")] = {"error": str(exc)}
             hits = []
