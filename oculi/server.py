@@ -2818,8 +2818,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     fresh_seconds: int = 900) -> bool:
         if not self.auth.enforced:
             return True
+        session = self._session()
         if allow_fresh:
-            session = self._session()
             try:
                 if session and time.time() - float(session.get("created", 0)) \
                         <= max(1, int(fresh_seconds)):
@@ -2829,9 +2829,18 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         reauth = body.get("reauth") if isinstance(body.get("reauth"), dict) else {}
         password = str(reauth.get("password", ""))
         otp = str(reauth.get("otp", "")) or None
-        if password:
-            return bool(self.auth.authenticate(self._actor(), password, otp))
-        return False
+        if not password:
+            return False
+        if session and session.get("external") and self.oidc:
+            # SSO users have no local password: prove the credential with the
+            # IdP's direct grant, exactly like the password-change flow.
+            try:
+                self.oidc.password_grant(
+                    str(session.get("username") or ""), password, otp)
+                return True
+            except OIDCError:
+                return False
+        return bool(self.auth.authenticate(self._actor(), password, otp))
 
     def _control_post(self, path: str) -> None:
         length = int(self.headers.get("Content-Length", "0") or 0)
