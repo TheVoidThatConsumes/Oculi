@@ -1298,7 +1298,7 @@ function openVpnIssueDialog() {
   const body = `<form id="vpnIssueForm" class="dialog-form" novalidate>
     <div class="form-grid">
       ${C.field({ id: 'vpnName', label: 'Profile name', value: 'tablet', required: true, maxlength: 64, autocomplete: 'off', help: 'Identifies the device. Not used as a secret.' })}
-      ${C.field({ id: 'vpnKind', label: 'Profile type', type: 'select', value: 'ikev2-psk', options: [{ value: 'ikev2-psk', label: 'IKEv2 (PSK, Apple)' }, { value: 'ikev2-psk-android', label: 'IKEv2 (PSK, Android)' }, { value: 'wireguard', label: 'WireGuard' }] })}
+      ${C.field({ id: 'vpnKind', label: 'Profile type', type: 'select', value: 'ikev2-psk', options: [{ value: 'ikev2-psk', label: 'IKEv2 (PSK, Apple)' }, { value: 'ikev2-psk-android', label: 'IKEv2 (PSK, Android)' }, { value: 'wireguard', label: 'WireGuard' }], help: 'Android sheets use vpn.android_endpoint or the LAN address; Apple and WireGuard require vpn.endpoint_name.' })}
       ${C.field({ id: 'vpnTtl', label: 'Valid for (hours)', type: 'number', value: '24', min: 1, max: 168, help: 'The one-time download expires after this window. Maximum 7 days.' })}
     </div>
     <div class="mnote">Wyrmwood issues this profile on the local control API. Oculi never receives the credential material in its configuration or logs.</div>
@@ -1325,9 +1325,13 @@ function openVpnIssueDialog() {
     btn.textContent = 'Issuing…';
     const res = await api.issueVpnProfile(name, kind, hours * 3600);
     if (!res.ok) {
-      const text = res.status === 409
-        ? 'No stable LAN name is configured for Wyrmwood. Set vpn.endpoint_name to a DNS or mDNS name, then try again.'
-        : (res.error || 'The profile could not be issued.');
+      // Show Wyrmwood's own reason: only Apple/WireGuard kinds need
+      // vpn.endpoint_name, while Android uses vpn.android_endpoint or the
+      // current LAN address.
+      const text = res.error
+        || (res.status === 409
+          ? 'Wyrmwood refused the profile; check its VPN endpoint configuration.'
+          : 'The profile could not be issued.');
       formError('vpnIssueError', text);
       btn.disabled = false;
       btn.textContent = 'Issue profile';
