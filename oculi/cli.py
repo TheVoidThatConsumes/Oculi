@@ -525,19 +525,35 @@ def _cmd_user(args) -> int:
                 for code in codes:
                     print(f"  {code}")
                 return 0
-            secret, uri, codes = auth.enable_mfa(args.username)
+            secret, uri, codes = auth.prepare_mfa(args.username)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        audit("user_mfa_enable", args.username,
-              {"recovery_codes": len(codes)})
-        print(f"MFA enabled for {args.username!r}. Add this secret to an "
+        print(f"MFA enrollment for {args.username!r}. Add this secret to an "
               "authenticator (shown once):")
         print(f"  secret: {secret}")
         print(f"  uri:    {uri}")
         print("Recovery codes (each works once; shown only now):")
         for code in codes:
             print(f"  {code}")
+        if not getattr(args, "assume_yes", False):
+            try:
+                answer = input(
+                    "Type SAVED to enable MFA after storing these "
+                    "(anything else aborts): ")
+            except EOFError:
+                answer = ""
+            if answer.strip() != "SAVED":
+                print("MFA not enabled; nothing was saved.", file=sys.stderr)
+                return 1
+        try:
+            auth.confirm_mfa(args.username, secret, codes)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        audit("user_mfa_enable", args.username,
+              {"recovery_codes": len(codes)})
+        print(f"MFA enabled for {args.username!r}.")
         return 0
 
     if args.action == "list":
@@ -1860,6 +1876,8 @@ def build_parser() -> argparse.ArgumentParser:
         if action == "mfa":
             p.add_argument("--disable", dest="disable_mfa", action="store_true",
                            help="disable MFA for the user")
+            p.add_argument("--yes", dest="assume_yes", action="store_true",
+                           help="enable without the saved-codes confirmation")
             p.add_argument("--new-recovery", action="store_true",
                            help="replace recovery codes (MFA stays enabled)")
         p.set_defaults(func=_cmd_user)

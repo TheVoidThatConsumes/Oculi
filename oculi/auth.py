@@ -481,28 +481,43 @@ class Auth:
             "external_id": u.get("external_id"),
         }
 
-    def enable_mfa(self, username: str) -> tuple[str, str, list[str]]:
-        """Enable TOTP for a user and return secret, URI and recovery codes.
+    def prepare_mfa(self, username: str) -> tuple[str, str, list[str]]:
+        """Generate enrollment values without enabling MFA.
 
-        This is the CLI contract.  HTTP/API callers should use
-        :meth:`enroll_mfa`, which returns the same one-time values as a named
-        object.  Enabling MFA invalidates every existing browser session.
+        Nothing is persisted until :meth:`confirm_mfa`, so an operator can
+        store the recovery codes first and an aborted enrollment leaves no
+        half-enabled factor behind.
         """
         username = validate_username(username)
+        u = self._users.get(username)
+        if not u:
+            raise ValueError(f"no such user: {username}")
+        if (u.get("mfa") or {}).get("enabled"):
+            raise ValueError("MFA is already enabled for that user")
+        secret = mfa.new_secret()
+        codes = mfa.new_recovery_codes()
+        return secret, mfa.provisioning_uri(username, secret), codes
+
+    def confirm_mfa(self, username: str, secret: str,
+                    codes: list[str]) -> None:
+        """Persist a prepared enrollment after the codes were stored."""
+        username = validate_username(username)
+        mfa.code_at(str(secret))  # rejects a malformed secret
+        clean = [str(c).strip() for c in (codes or []) if str(c).strip()]
+        if not clean:
+            raise ValueError("at least one recovery code is required")
         with self._lock:
             u = self._users.get(username)
             if not u:
                 raise ValueError(f"no such user: {username}")
             if (u.get("mfa") or {}).get("enabled"):
                 raise ValueError("MFA is already enabled for that user")
-            secret = mfa.new_secret()
-            codes = mfa.new_recovery_codes()
             previous = u.get("mfa")
             u["mfa"] = {
                 "enabled": True,
-                "secret": secret,
+                "secret": str(secret),
                 "last_step": -1,
-                "recovery": [mfa.hash_recovery(code) for code in codes],
+                "recovery": [mfa.hash_recovery(code) for code in clean],
             }
             try:
                 self.save_users()
@@ -513,7 +528,17 @@ class Auth:
                     u["mfa"] = previous
                 raise
             self._clear_sessions(username)
-            return secret, mfa.provisioning_uri(username, secret), codes
+
+    def enable_mfa(self, username: str) -> tuple[str, str, list[str]]:
+        """Enable TOTP for a user and return secret, URI and recovery codes.
+
+        This is the CLI/API contract.  HTTP/API callers should use
+        :meth:`enroll_mfa`, which returns the same one-time values as a named
+        object.  Enabling MFA invalidates every existing browser session.
+        """
+        secret, uri, codes = self.prepare_mfa(username)
+        self.confirm_mfa(username, secret, codes)
+        return secret, uri, codes
 
     def enroll_mfa(self, username: str) -> dict[str, Any]:
         """API-friendly MFA enrollment.

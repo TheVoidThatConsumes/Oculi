@@ -259,3 +259,21 @@ def test_expired_persisted_session_is_dropped(tmp_path: Path):
     sessions_file.write_text(json.dumps(data))
 
     assert Auth(tmp_path / "users.json", session_ttl=60).session(token) is None
+
+
+def test_mfa_is_not_enabled_until_confirmed(tmp_path: Path):
+    auth = _auth(tmp_path)
+    secret, uri, codes = auth.prepare_mfa("admin")
+    assert uri.startswith("otpauth://totp/")
+    assert secret and len(codes) >= 8
+    # Preparing alone changes nothing: an aborted enrollment leaves no factor.
+    assert auth.mfa_status("admin")["enabled"] is False
+    assert auth.authenticate("admin", "admin-password")
+
+    with pytest.raises(ValueError):
+        auth.confirm_mfa("admin", "not-a-secret", codes)
+    auth.confirm_mfa("admin", secret, codes)
+    assert auth.mfa_status("admin")["enabled"] is True
+    assert auth.authenticate_ex("admin", "admin-password")[0] == "mfa_required"
+    with pytest.raises(ValueError):
+        auth.confirm_mfa("admin", secret, codes)  # already enabled
