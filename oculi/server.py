@@ -36,6 +36,7 @@ import os
 import posixpath
 import queue
 import re
+import socket
 import sqlite3
 import ssl
 import subprocess
@@ -237,6 +238,31 @@ def _idp_prefixes(issuer: str | None = None) -> tuple[str, ...]:
         prefixes.insert(0, path)
     prefixes.extend(("/signin/realms/ocelli", "/signin/realms/oculi"))
     return tuple(dict.fromkeys(prefixes))
+
+
+def _node_inventory(sources, server_host: str, version: str,
+                    now: str | None = None) -> list[dict]:
+    """Deployed nodes visible in one status snapshot.
+
+    The server process is always a node. An agent is a node while its
+    heartbeat source is fresh; stale or non-agent sources are not counted.
+    """
+    now = now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    nodes = [{"id": f"{server_host}:server", "role": "server",
+              "host": server_host, "version": version, "last": now,
+              "active": True}]
+    seen: set[str] = set()
+    for row in sources or []:
+        if row.get("source") != "oculi-agent" or row.get("stale"):
+            continue
+        host = str(row.get("host") or "").strip()
+        if not host or host in seen:
+            continue
+        seen.add(host)
+        nodes.append({"id": f"{host}:agent", "role": "agent", "host": host,
+                      "version": None, "last": row.get("last"),
+                      "active": True})
+    return nodes
 
 
 def _safe_next_path(raw: str | None, default: str = "/") -> str:
@@ -2648,6 +2674,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             "uptime_seconds": int(time.time() - self.started_at) if self.started_at else 0,
             "counts": self.storage.counts(tenant=self._tenant_filter()),
             "sources": sources,
+            "nodes": _node_inventory(sources, socket.gethostname(),
+                                     __version__),
             "ingest": ingest,
             "risk": self.risk_engine.snapshot(8) if self.risk_engine else
                     {"entities": [], "total_alerts": 0, "scope": "process"},

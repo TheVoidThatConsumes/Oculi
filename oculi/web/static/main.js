@@ -746,8 +746,12 @@ function render() {
     const database = String((st.config || {}).database || '');
     const backend = /^postgres/i.test(database) ? 'PostgreSQL'
       : database ? 'SQLite' : '';
+    const nodeCount = (Array.isArray(st.nodes) ? st.nodes : [])
+      .filter((n) => n && n.active).length;
+    const nodes = nodeCount
+      ? `${nodeCount} node${nodeCount === 1 ? '' : 's'} · ` : '';
     footState.textContent = backend
-      ? `${backend} · v${st.version || '…'}` : 'Connecting…';
+      ? `${nodes}${backend} · v${st.version || '…'}` : 'Connecting…';
   }
   const logoTab = document.getElementById('logoTab');
   if (logoTab) logoTab.textContent = scMode ? 'SUPPLY CHAIN' : 'LOCAL SIEM';

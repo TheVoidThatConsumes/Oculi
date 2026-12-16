@@ -602,3 +602,16 @@ def test_strict_applies_can_be_scoped_to_sources():
     assert strict_applies(False, sources, "rsyslog") is False
     assert strict_applies(True, frozenset(), "rsyslog") is True
     assert strict_applies(False, frozenset(), "wyrm-ids") is False
+
+
+def test_node_inventory_counts_the_server_and_live_agents():
+    from oculi.server import _node_inventory
+
+    sources = [
+        {"source": "oculi-agent", "host": "edge-1", "last": "t1", "stale": False},
+        {"source": "oculi-agent", "host": "edge-2", "last": "t2", "stale": True},
+        {"source": "suricata", "host": "edge-1", "last": "t3", "stale": False},
+    ]
+    nodes = _node_inventory(sources, "srv", "0.3.0", now="now")
+    assert [n["id"] for n in nodes] == ["srv:server", "edge-1:agent"]
+    assert all(n["active"] for n in nodes)
