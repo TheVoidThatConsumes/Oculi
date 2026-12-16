@@ -2602,6 +2602,7 @@ async function boot() {
   window.addEventListener('oculi:change-password', openPasswordDialog);
   currentUser = await api.me();
   renderUser();
+  if (currentUser) loadVpnProfiles().catch(() => {});
   const probe = await api.tabsProbe();
   const serverDown = !probe.ok && probe.status === 0;
   const hasSiem = serverDown

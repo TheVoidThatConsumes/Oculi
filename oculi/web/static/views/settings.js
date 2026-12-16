@@ -717,6 +717,9 @@ export function loadVpnProfiles(force = false) {
     } else if (res.ok) {
       const profiles = (res.data && Array.isArray(res.data.profiles)) ? res.data.profiles : [];
       store.set({ vpn: { status: 'ok', http: res.status, profiles, error: '', at: Date.now() } });
+      // A configured edge API is enough to offer the tab; telemetry is not
+      // a prerequisite for managing VPN profiles.
+      if (store.state.wyrmAvailable !== true) store.set({ wyrmAvailable: true });
     } else {
       const status = res.status === 501 || res.status === 404 ? 'unavailable' : 'error';
       store.set({
