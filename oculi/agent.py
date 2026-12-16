@@ -225,6 +225,23 @@ class Spool:
             pass
 
 
+def stamp_event(ev, host: str, sensor_id: str | None = None):
+    """Add the fields every producer must declare for strict ingest.
+
+    A stable id makes retries idempotent; the schema version is the contract
+    version this agent speaks. Both are only filled when the collector did not
+    provide them.
+    """
+    if not isinstance(ev, dict):
+        return ev
+    if sensor_id:
+        ev.setdefault("sensor_id", sensor_id)
+    ev.setdefault("schema_version", 1)
+    if not ev.get("id"):
+        ev["id"] = f"agent:{host}:{secrets.token_hex(16)}"
+    return ev
+
+
 def _heartbeat(host: str, spool: Spool, queue_depth: int,
                streams: list[str], periodic: list[str],
                interval: int, now: float | None = None,
@@ -448,9 +465,7 @@ def run(config_path: str) -> None:
     events: queue.Queue = queue.Queue(maxsize=10000)
 
     def stamp(ev):
-        if sensor_id and isinstance(ev, dict):
-            ev.setdefault("sensor_id", sensor_id)
-        return ev
+        return stamp_event(ev, host, sensor_id)
 
     def stream_worker(name: str, factory: callable) -> None:
         while True:
@@ -548,11 +563,11 @@ def run(config_path: str) -> None:
         if now - last_heartbeat >= heartbeat_interval:
             last_heartbeat = now
             try:
-                events.put_nowait(_heartbeat(
+                events.put_nowait(stamp(_heartbeat(
                     host, spool, events.qsize(),
                     [n for n, _ in streams], [n for n, _, _ in periodic],
                     heartbeat_interval, now, sensor_id,
-                ))
+                )))
             except queue.Full:
                 pass
         for name, interval, fn in periodic:

@@ -28,7 +28,9 @@ def test_token_rejects_tamper_expiry_and_other_address(tmp_path):
     key = sheet.load_key(tmp_path / "sheet.key")
     token = sheet.mint(key, PROFILE, "tablet", ttl=60,
                        ip="REDACTED", now=1000)
-    tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+    # Change the signed body, not the last base64 char (padding bits can
+    # decode to the same signature).
+    tampered = ("A" if token[0] != "A" else "B") + token[1:]
     with pytest.raises(sheet.SheetTokenError):
         sheet.verify(key, tampered, now=1000)
     with pytest.raises(sheet.SheetTokenError) as expired:
