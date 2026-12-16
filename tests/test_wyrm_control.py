@@ -436,7 +436,7 @@ def test_proxy_reports_unconfigured_api(tmp_path: Path):
         storage.close()
 
 
-def test_sheet_delivery_is_admin_only_and_one_time(proxy):
+def test_enrollment_is_admin_only_and_one_time(proxy):
     base, admin, viewer = proxy
     status, body = _request(base, "POST", "/api/wyrm/profiles",
                             {"name": "tablet", "kind": "ikev2-psk",
@@ -444,41 +444,36 @@ def test_sheet_delivery_is_admin_only_and_one_time(proxy):
     assert status == 201, body
     pid = body["profile"]["id"]
 
-    status, _ = _request(base, "POST", f"/api/wyrm/profiles/{pid}/sheet",
+    status, _ = _request(base, "POST", f"/api/wyrm/profiles/{pid}/enroll",
                          {"name": "tablet"}, viewer)
     assert status == 401
 
-    status, body = _request(base, "POST", f"/api/wyrm/profiles/{pid}/sheet",
+    status, body = _request(base, "POST", f"/api/wyrm/profiles/{pid}/enroll",
                             {"name": "tablet", "ip": "127.0.0.1"}, admin)
     assert status == 201, body
+    code = body["code"]
+    assert "/enroll#c=" in body["url"]
     assert "<svg" in body["svg"]
-    path = urllib.parse.urlsplit(body["url"]).path
-    assert path.startswith("/sheet/")
 
-    status, page, headers = _request(base, "GET", path, raw=True)
+    # The page is public but carries no credentials.
+    status, page, headers = _request(base, "GET", "/enroll", raw=True)
     assert status == 200
-    assert b"VPN credentials for tablet" in page
-    assert b"profile-artifact-bytes" not in page   # never prefetched
-    assert headers.get("Cache-Control") == "no-store"
-    assert "Content-Security-Policy" in headers
-
-    status, artifact, headers = _request(base, "GET", path + "/artifact",
-                                         raw=True)
-    assert status == 200
-    assert artifact == b"profile-artifact-bytes"
+    assert b"Enrollment code" in page
+    assert b"profile-artifact-bytes" not in page
     assert headers.get("Cache-Control") == "no-store"
 
-    # The upstream artifact is consumed by the first successful read.
-    status, _, _ = _request(base, "GET", path + "/artifact", raw=True)
-    assert status == 410
-
-    # A link bound to another address is refused at the page.
-    status, body = _request(base, "POST", f"/api/wyrm/profiles/{pid}/sheet",
-                            {"name": "tablet", "ip": "10.9.8.7"}, admin)
-    assert status == 201, body
-    path2 = urllib.parse.urlsplit(body["url"]).path
-    status, _, _ = _request(base, "GET", path2, raw=True)
+    # A code bound to another address is refused before consumption.
+    status, bound = _request(base, "POST", f"/api/wyrm/profiles/{pid}/enroll",
+                             {"name": "tablet", "ip": "10.9.8.7"}, admin)
+    assert status == 201, bound
+    status, _ = _request(base, "POST", "/enroll/claim",
+                         {"code": bound["code"]})
     assert status == 403
 
-    status, _, _ = _request(base, "GET", "/sheet/not-a-token", raw=True)
+    status, claimed = _request(base, "POST", "/enroll/claim", {"code": code})
+    assert status == 200, claimed
+    assert claimed["content"] == "profile-artifact-bytes"
+    status, _ = _request(base, "POST", "/enroll/claim", {"code": code})
+    assert status == 410
+    status, _ = _request(base, "POST", "/enroll/claim", {"code": "ZZZZZZZZ"})
     assert status == 404

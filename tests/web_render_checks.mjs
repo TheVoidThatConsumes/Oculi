@@ -289,7 +289,7 @@ const settingsState = {
 for (const sub of ['identity', 'data', 'sensors', 'system', 'danger']) {
   assertHeadingOrder(renderSettings({ ...settingsState, settingsSub: sub }), `settings/${sub}`);
 }
-assert.ok(wyrmHtml.includes('data-vpn-sheet='),
+assert.ok(wyrmHtml.includes('data-vpn-enroll='),
   'Wyrmwood console lacks the VPN device credentials action');
 assert.ok(!renderSettings({ ...settingsState, settingsSub: 'sensors' })
   .includes('VPN profiles'), 'VPN profiles still sit under Settings');

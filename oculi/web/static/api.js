@@ -142,8 +142,8 @@ export async function revokeVpnProfile(id) {
   });
 }
 
-export async function mintVpnSheet(id, payload = {}) {
-  return apiFetch(`/api/wyrm/profiles/${encodeURIComponent(id)}/sheet`, {
+export async function mintVpnEnroll(id, payload = {}) {
+  return apiFetch(`/api/wyrm/profiles/${encodeURIComponent(id)}/enroll`, {
     method: 'POST', body: payload,
   });
 }

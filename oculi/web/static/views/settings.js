@@ -393,7 +393,7 @@ function vpnProfileRows(profiles) {
       <td class="dim">${C.esc(fmtDate(p.created_at, 'not reported'))}</td>
       <td class="dim">${C.esc(fmtDate(p.expires_at, 'not reported'))}</td>
       <td class="row-actions">
-        ${active ? `<button type="button" class="btn pri" data-vpn-sheet="${i}">Show credentials</button>` : ''}
+        ${active ? `<button type="button" class="btn pri" data-vpn-enroll="${i}">Show credentials</button>` : ''}
         ${p.revoked ? '' : `<button type="button" class="btn" data-vpn-rotate="${i}">Rotate</button><button type="button" class="btn danger" data-vpn-revoke="${i}">Revoke</button>`}
       </td>
     </tr>`;
@@ -418,7 +418,7 @@ export function vpnPanel(state) {
     ${profiles.length
       ? `<table><thead><tr><th>Profile</th><th>Type</th><th>Endpoint</th><th>Status</th><th>Issued</th><th>Expires</th><th></th></tr></thead><tbody>${vpnProfileRows(profiles)}</tbody></table>`
       : C.empty('No VPN profiles have been issued.')}
-    <div class="mnote">Profiles are issued and rotated on this LAN. Show credentials creates a short-lived one-time link for the device: Oculi does not store or log the sheet, and Wyrmwood removes the artifact after the first view. No PSKs are printed or sent through chat.</div>`,
+    <div class="mnote">Profiles are issued and rotated on this LAN. Show credentials creates a short-lived one-time enrollment code for the device: Oculi does not store or log the credentials, and Wyrmwood removes the artifact after the first view. No PSKs are printed or sent through chat.</div>`,
     '',
     `<button type="button" class="btn pri" data-vpn-issue>Issue profile</button>`);
 }
@@ -1298,7 +1298,7 @@ function openVpnIssueDialog() {
   const body = `<form id="vpnIssueForm" class="dialog-form" novalidate>
     <div class="form-grid">
       ${C.field({ id: 'vpnName', label: 'Profile name', value: 'tablet', required: true, maxlength: 64, autocomplete: 'off', help: 'Identifies the device. Not used as a secret.' })}
-      ${C.field({ id: 'vpnKind', label: 'Profile type', type: 'select', value: 'ikev2-psk', options: [{ value: 'ikev2-psk', label: 'IKEv2 (PSK, Apple)' }, { value: 'ikev2-psk-android', label: 'IKEv2 (PSK, Android)' }, { value: 'wireguard', label: 'WireGuard' }], help: 'Android sheets use vpn.android_endpoint or the LAN address; Apple and WireGuard require vpn.endpoint_name.' })}
+      ${C.field({ id: 'vpnKind', label: 'Profile type', type: 'select', value: 'ikev2-psk', options: [{ value: 'ikev2-psk', label: 'IKEv2 (PSK, Apple)' }, { value: 'ikev2-psk-android', label: 'IKEv2 (PSK, Android)' }, { value: 'wireguard', label: 'WireGuard' }], help: 'Android profiles use vpn.android_endpoint or the LAN address; Apple and WireGuard require vpn.endpoint_name.' })}
       ${C.field({ id: 'vpnTtl', label: 'Valid for (hours)', type: 'number', value: '24', min: 1, max: 168, help: 'The one-time download expires after this window. Maximum 7 days.' })}
     </div>
     <div class="mnote">Wyrmwood issues this profile on the local control API. Oculi never receives the credential material in its configuration or logs.</div>
@@ -1343,39 +1343,41 @@ function openVpnIssueDialog() {
   });
 }
 
-function openVpnSheetDialog(profile) {
+function openVpnEnrollDialog(profile) {
   const body = `<p>Open this link on <b>${C.esc(profile.name || 'the device')}</b>. The page shows the credentials once; Wyrmwood removes the artifact after the first view.</p>
-    <div id="vpnSheetQr" class="vpn-qr" hidden></div>
-    <label class="fldrow">Delivery link<input id="vpnSheetUrl" class="search mono" readonly value=""></label>
-    ${C.field({ id: 'vpnSheetIp', label: 'Bind to address (optional)', value: '', autocomplete: 'off', help: 'Only that client address may open the link. Leave empty to allow any client holding it.' })}
-    <div class="mnote" id="vpnSheetMeta">Create a link, then scan it on the device. It expires quickly.</div>
-    <div id="vpnSheetError" class="form-error" role="alert"></div>`;
+    <div id="vpnEnrollQr" class="vpn-qr" hidden></div>
+    <label class="fldrow">Enrollment link<input id="vpnEnrollUrl" class="search mono" readonly value=""></label>
+    <label class="fldrow">Enrollment code<input id="vpnEnrollCode" class="search mono" readonly value=""></label>
+    ${C.field({ id: 'vpnEnrollIp', label: 'Bind to address (optional)', value: '', autocomplete: 'off', help: 'Only that client address may open the link. Leave empty to allow any client holding it.' })}
+    <div class="mnote" id="vpnEnrollMeta">Create a link, then scan it on the device. It expires quickly.</div>
+    <div id="vpnEnrollError" class="form-error" role="alert"></div>`;
   dialogRoot().innerHTML = C.dialog({
-    id: 'vpnSheetDialog',
+    id: 'vpnEnrollDialog',
     title: 'Device credentials',
     eyebrow: 'One-time delivery',
     body,
-    actions: '<button type="button" class="btn" data-dialog-close>Close</button><a class="btn" id="vpnSheetOpen" target="_blank" rel="noopener" hidden>Open here</a><button type="button" class="btn pri" id="vpnSheetCreate">Create link</button>',
+    actions: '<button type="button" class="btn" data-dialog-close>Close</button><a class="btn" id="vpnEnrollOpen" target="_blank" rel="noopener" hidden>Open here</a><button type="button" class="btn pri" id="vpnEnrollCreate">Create link</button>',
   });
-  C.openDialog('vpnSheetDialog');
-  const create = document.getElementById('vpnSheetCreate');
+  C.openDialog('vpnEnrollDialog');
+  const create = document.getElementById('vpnEnrollCreate');
   create.addEventListener('click', async () => {
-    formError('vpnSheetError', '');
-    const ip = (document.getElementById('vpnSheetIp').value || '').trim();
+    formError('vpnEnrollError', '');
+    const ip = (document.getElementById('vpnEnrollIp').value || '').trim();
     create.disabled = true;
     create.textContent = 'Creating…';
-    const res = await api.mintVpnSheet(profile.id, {
+    const res = await api.mintVpnEnroll(profile.id, {
       name: profile.name || 'device', ip: ip || undefined,
     });
     if (!res.ok) {
-      formError('vpnSheetError', res.error || 'The delivery link could not be created.');
+      formError('vpnEnrollError', res.error || 'The delivery link could not be created.');
       create.disabled = false;
       create.textContent = 'Create link';
       return;
     }
     const data = res.data || {};
-    document.getElementById('vpnSheetUrl').value = data.url || '';
-    const qr = document.getElementById('vpnSheetQr');
+    document.getElementById('vpnEnrollUrl').value = data.url || '';
+    document.getElementById('vpnEnrollCode').value = data.code || '';
+    const qr = document.getElementById('vpnEnrollQr');
     if (data.svg) {
       const img = new Image();
       img.alt = `QR code for the ${profile.name || 'device'} delivery link`;
@@ -1383,9 +1385,9 @@ function openVpnSheetDialog(profile) {
       qr.replaceChildren(img);
       qr.hidden = false;
     }
-    document.getElementById('vpnSheetMeta').textContent =
-      `Expires ${data.expires_at}. The credentials appear only after the device presses Show.`;
-    const open = document.getElementById('vpnSheetOpen');
+    document.getElementById('vpnEnrollMeta').textContent =
+      `Expires ${data.expires_at}. The device enters the code (or scans the QR) and presses Show once.`;
+    const open = document.getElementById('vpnEnrollOpen');
     open.href = data.url || '';
     open.hidden = !data.url;
     create.textContent = 'Link created';
@@ -1561,12 +1563,12 @@ export function wireVpn() {
     b._wired = true;
     b.addEventListener('click', openVpnIssueDialog);
   });
-  document.querySelectorAll('[data-vpn-sheet]').forEach((b) => {
+  document.querySelectorAll('[data-vpn-enroll]').forEach((b) => {
     if (b._wired) return;
     b._wired = true;
     b.addEventListener('click', () => {
-      const p = vpnProfileList()[parseInt(b.dataset.vpnSheet, 10)];
-      if (p) openVpnSheetDialog(p);
+      const p = vpnProfileList()[parseInt(b.dataset.vpnEnroll, 10)];
+      if (p) openVpnEnrollDialog(p);
     });
   });
   document.querySelectorAll('[data-vpn-rotate]').forEach((b) => {

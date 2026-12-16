@@ -81,16 +81,16 @@ WEB_DIR = Path(__file__).parent / "web"   # resolved at runtime from gossamer-su
 STATIC_DIR = WEB_DIR / "static"
 DASHBOARD = WEB_DIR / "dashboard.html"
 
-# Device-side one-time sheet page. Self-contained on purpose: the device may
+# Device-side enrollment page. Self-contained on purpose: the device may
 # be a tablet with no session, and the page must never load third-party code.
-_SHEET_PAGE = """<!doctype html>
+_ENROLL_PAGE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<title>Device credentials</title>
+<title>Device enrollment</title>
 <style>
   :root{color-scheme:dark}
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
@@ -98,7 +98,11 @@ _SHEET_PAGE = """<!doctype html>
   main{width:min(680px,92vw);padding:24px}
   h1{font-size:20px;margin:0 0 4px}
   .meta{color:#94a3b8;font-size:12.5px;margin:0 0 18px}
-  button{font:inherit;padding:10px 16px;border-radius:8px;border:0;
+  label{display:block;font-size:12px;color:#94a3b8;margin:0 0 6px}
+  input{width:100%;box-sizing:border-box;font:inherit;letter-spacing:.12em;
+    text-transform:uppercase;padding:10px 12px;border-radius:8px;
+    border:1px solid #334155;background:#111827;color:#e2e8f0}
+  button{font:inherit;margin-top:12px;padding:10px 16px;border-radius:8px;border:0;
     background:#3b82f6;color:#fff;cursor:pointer}
   button:disabled{opacity:.6;cursor:default}
   pre{white-space:pre-wrap;word-break:break-word;background:#111827;
@@ -108,31 +112,41 @@ _SHEET_PAGE = """<!doctype html>
 </head>
 <body>
 <main>
-  <h1>VPN credentials for __NAME__</h1>
-  <p class="meta">One-time link · expires __EXPIRES__ · the credentials are removed from the server once shown.</p>
-  <p>The file is fetched from Wyrmwood only when you press the button. Do not reload after showing it.</p>
-  <button id="show" type="button">Show credentials</button>
+  <h1>Device credentials</h1>
+  <p class="meta">Enter the enrollment code shown on the Oculi console. A code works once and expires quickly.</p>
+  <form id="claim">
+    <label for="code">Enrollment code</label>
+    <input id="code" name="code" autocomplete="one-time-code" spellcheck="false"
+           placeholder="ABCD-EFGH" required>
+    <button type="submit">Show credentials</button>
+  </form>
   <pre id="out" hidden></pre>
   <p id="err" role="alert"></p>
 </main>
 <script nonce="__NONCE__">
-  const btn = document.getElementById('show');
+  const form = document.getElementById('claim');
+  const input = document.getElementById('code');
+  const btn = form.querySelector('button');
   const out = document.getElementById('out');
   const err = document.getElementById('err');
-  btn.addEventListener('click', async () => {
+  const fromHash = new URLSearchParams(location.hash.slice(1)).get('c');
+  if (fromHash) input.value = fromHash;
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
     btn.disabled = true;
     err.textContent = '';
     try {
-      const res = await fetch(location.pathname.replace(/\\/$/, '') + '/artifact', {
-        cache: 'no-store', credentials: 'omit', headers: { Accept: 'text/plain' } });
-      if (!res.ok) {
-        let detail = '';
-        try { detail = (await res.json()).error || ''; } catch (_) { /* not json */ }
-        throw new Error(detail || ('Request failed (HTTP ' + res.status + ')'));
-      }
-      out.textContent = await res.text();
+      const res = await fetch('/enroll/claim', {
+        method: 'POST', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: input.value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Request failed (HTTP ' + res.status + ')'));
+      out.textContent = data.content || '';
       out.hidden = false;
-      btn.hidden = true;
+      form.hidden = true;
+      history.replaceState(null, '', '/enroll');
     } catch (e) {
       err.textContent = String((e && e.message) || e);
       btn.disabled = false;
@@ -679,53 +693,17 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._html(200, target.read_bytes())
 
-    # ---- device-side one-time sheet -------------------------------------
+    # ---- device-side enrollment -----------------------------------------
 
-    def _sheet_key(self) -> bytes:
-        from . import sheet as sheet_tokens
-        return sheet_tokens.load_key(
-            Path(str(self.auth.users_file)).parent / "sheet.key")
+    def _enroll_store(self):
+        from . import enroll
+        return enroll.EnrollStore(
+            Path(str(self.auth.users_file)).parent / "enroll-codes.json")
 
-    def _sheet_token(self, token: str) -> dict | None:
-        from . import sheet as sheet_tokens
-        try:
-            key = self._sheet_key()
-        except (OSError, sheet_tokens.SheetTokenError):
-            self._json(500, {"error": "sheet delivery is unavailable"})
-            return None
-        try:
-            return sheet_tokens.verify(
-                key, token, ip=self.client_address[0])
-        except sheet_tokens.SheetTokenError as exc:
-            if exc.reason == "expired":
-                self._json(410, {"error": str(exc)})
-            elif exc.reason == "address":
-                self._json(403, {"error": str(exc)})
-            else:
-                self._json(404, {"error": "not found"})
-            return None
-
-    def _serve_sheet(self, rest: str) -> None:
-        rest = rest.strip("/")
-        if rest.endswith("/artifact"):
-            payload = self._sheet_token(rest[:-len("/artifact")])
-            if payload is not None:
-                self._serve_sheet_artifact(payload)
-            return
-        payload = self._sheet_token(rest)
-        if payload is not None:
-            self._serve_sheet_page(payload)
-
-    def _serve_sheet_page(self, payload: dict) -> None:
-        from html import escape
+    def _serve_enroll_page(self) -> None:
         import secrets
         nonce = secrets.token_urlsafe(16)
-        name = escape(str(payload.get("n") or "device"))
-        expires = time.strftime(
-            "%Y-%m-%d %H:%M:%SZ", time.gmtime(int(payload.get("e") or 0)))
-        body = (_SHEET_PAGE.replace("__NONCE__", nonce)
-                .replace("__NAME__", name)
-                .replace("__EXPIRES__", escape(expires))).encode()
+        body = _ENROLL_PAGE.replace("__NONCE__", nonce).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -743,39 +721,45 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def _serve_sheet_artifact(self, payload: dict) -> None:
+    def _claim_enroll(self) -> None:
+        from . import enroll
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length > 4096:
+            self._json(413, {"error": "request too large"}); return
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            self._json(400, {"error": "invalid JSON"}); return
+        if not isinstance(body, dict):
+            self._json(400, {"error": "JSON object required"}); return
+        code = str(body.get("code") or "")
+        try:
+            record = self._enroll_store().lookup(
+                code, ip=self.client_address[0])
+        except enroll.EnrollError as exc:
+            status = (410 if exc.reason in ("used", "expired")
+                      else 403 if exc.reason == "address" else 404)
+            self._json(status, {"error": str(exc)}); return
         client = getattr(self, "wyrm_control", None)
         if not client or not client.configured:
-            self._json(501, {"error": "Wyrmwood local control API is not configured"})
-            return
-        profile_id = str(payload.get("p"))
+            self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
+        profile_id = str(record.get("p"))
         try:
-            self._audit("wyrm_profile_sheet_view", target=profile_id,
+            self._audit("wyrm_profile_enroll_view", target=profile_id,
                         critical=True)
         except Exception:  # noqa: BLE001 - never fetch without an audit entry
-            self._json(500, {"error": "audit write failed; artifact not fetched"})
-            return
+            self._json(500, {"error": "audit write failed; credentials not fetched"}); return
         try:
             upstream = client.open_artifact(profile_id)
         except WyrmControlError as exc:
-            self._json(exc.status or 503, {"error": str(exc)})
-            return
+            self._json(exc.status or 503, {"error": str(exc)}); return
         try:
             data = upstream.read(1_000_000)
         finally:
             upstream.close()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Pragma", "no-cache")
-        self.send_header("Content-Disposition", "inline")
-        self._security_headers()
-        self.end_headers()
-        try:
-            self.wfile.write(data)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        self._enroll_store().consume(code)
+        self._json(200, {"name": record.get("n"),
+                         "content": data.decode("utf-8", "replace")})
 
     def _proxy_idp(self) -> None:
         """Serve the identity-provider login under the Oculi origin.
@@ -1168,8 +1152,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if path in ("/headless", "/headless.html"):
             self._serve_headless()
             return
-        if path.startswith("/sheet/"):
-            self._serve_sheet(path[len("/sheet/"):])
+        if path == "/enroll":
+            self._serve_enroll_page()
             return
         if path.startswith("/static/"):
             self._serve_static(path[len("/static/"):])
@@ -1726,6 +1710,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, res)
             return
 
+        if path == "/enroll/claim":
+            self._claim_enroll()
+            return
+
         if path == "/auth/login":
             self._login()
             return
@@ -1950,10 +1938,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                         critical=True)
             self._json(201, result); return
 
-        if path.startswith("/api/wyrm/profiles/") and path.endswith("/sheet"):
+        if path.startswith("/api/wyrm/profiles/") and path.endswith("/enroll"):
             if not self._ok("admin"):
                 self._json(401, {"error": "unauthorized"}); return
-            profile_id = path[len("/api/wyrm/profiles/"):-len("/sheet")]
+            profile_id = path[len("/api/wyrm/profiles/"):-len("/enroll")]
             if not re.fullmatch(r"[a-f0-9]{32}", profile_id):
                 self._json(400, {"error": "invalid profile id"}); return
             client = getattr(self, "wyrm_control", None)
@@ -1980,17 +1968,14 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     ipaddress.ip_address(bound_ip)
                 except ValueError:
                     self._json(400, {"error": "invalid ip"}); return
-            from . import sheet as sheet_tokens
             try:
-                key = sheet_tokens.load_key(
-                    Path(str(self.auth.users_file)).parent / "sheet.key")
-            except (OSError, sheet_tokens.SheetTokenError) as exc:
-                self._json(500, {"error": f"sheet signing key unavailable: {exc}"}); return
-            token = sheet_tokens.mint(key, profile_id, name, ttl=ttl,
-                                      ip=bound_ip)
+                code, expires = self._enroll_store().mint(
+                    profile_id, name, ttl=ttl, ip=bound_ip)
+            except OSError as exc:
+                self._json(500, {"error": f"enrollment delivery is unavailable: {exc}"}); return
             host = self.headers.get("Host") or "localhost"
             scheme = "https" if self.tls else "http"
-            url = f"{scheme}://{host}/sheet/{token}"
+            url = f"{scheme}://{host}/enroll#c={code}"
             svg = ""
             try:
                 import io
@@ -2002,19 +1987,19 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 buffer = io.BytesIO()
                 image.save(buffer)
                 svg = buffer.getvalue().decode("utf-8")
-            except Exception:  # noqa: BLE001 - the URL alone is enough
+            except Exception:  # noqa: BLE001 - the code alone is enough
                 svg = ""
-            self._audit("wyrm_profile_sheet_link", target=profile_id,
+            self._audit("wyrm_profile_enroll_link", target=profile_id,
                         detail={"ttl_seconds": ttl, "ip_bound": bool(bound_ip)},
                         critical=True)
             self._json(201, {
                 "url": url,
+                "code": code,
                 "svg": svg,
                 "name": name,
                 "profile_id": profile_id,
                 "expires_at": time.strftime(
-                    "%Y-%m-%dT%H:%M:%SZ",
-                    time.gmtime(time.time() + ttl)),
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(expires)),
             }); return
 
         if path == "/api/reports":

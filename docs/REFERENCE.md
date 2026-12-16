@@ -229,12 +229,12 @@ Add this to `server.json`:
 - The endpoint is always a stable LAN name. There is no IP fallback.
 - A profile download is one time. After the first successful fetch, Wyrmwood
   removes the artifact and later requests return `410`.
-- For devices, use **Show credentials**: Oculi mints a signed, short-lived
-  capability link (10 minutes by default, optionally bound to one client
-  address) and displays it as a QR code. The device opens the link on the LAN,
-  presses Show, and reads the artifact once. The link carries no PSK, the
-  artifact is fetched only on that press, and every view is audited. The
-  signing key is `sheet.key` (0600) next to `server.json`.
+- For devices, use **Show credentials**: Oculi mints a short single-use
+  enrollment code (10 minutes by default, optionally bound to one client
+  address) and displays it as a QR code. The device opens `/enroll` on the LAN,
+  enters the code, and reads the artifact once. Only the code hash is stored
+  (`enroll-codes.json`, 0600), the artifact is fetched only on redemption, and
+  every view is audited.
 - Rotation revokes the old profile and issues a replacement. It does not rotate
   the underlying server credential.
 
@@ -553,9 +553,9 @@ fetch only — nothing is downloaded automatically.
 | `POST` | `/api/wyrm/profiles/<id>/rotate` | revoke and reissue a local VPN profile |
 | `DELETE` | `/api/wyrm/profiles/<id>` | revoke a local VPN profile |
 | `GET` | `/api/wyrm/profiles/<id>/artifact` | one-time profile artifact download; admin only |
-| `POST` | `/api/wyrm/profiles/<id>/sheet` | mint a one-time device delivery link (QR); admin only |
-| `GET` | `/sheet/<token>` | device-side one-time credentials page (capability, no session) |
-| `GET` | `/sheet/<token>/artifact` | fetch the artifact for that page once; audited |
+| `POST` | `/api/wyrm/profiles/<id>/enroll` | mint a one-time device enrollment code (QR); admin only |
+| `GET` | `/enroll` | device-side enrollment page (no session) |
+| `POST` | `/enroll/claim` | redeem a code for the artifact once; audited |
 | `GET` | `/api/cases?window_seconds=` | grouped alert cases (bounded window) |
 | `POST` | `/api/cases/<id>` | case status/assignee/note (audited) |
 | `GET` | `/api/audit?limit=` | audit trail (admin only) |
