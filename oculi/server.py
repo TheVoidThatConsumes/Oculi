@@ -721,6 +721,20 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _client_ip(self) -> str:
+        """Client address, trusting X-Forwarded-For only from a loopback proxy."""
+        peer = str(self.client_address[0])
+        if _client_is_loopback(peer):
+            forwarded = self.headers.get("X-Forwarded-For", "")
+            first = forwarded.split(",")[0].strip()
+            if first:
+                try:
+                    ipaddress.ip_address(first)
+                    return first
+                except ValueError:
+                    pass
+        return peer
+
     def _claim_enroll(self) -> None:
         from . import enroll
         length = int(self.headers.get("Content-Length", "0") or 0)
@@ -735,7 +749,7 @@ class _Handler(BaseHTTPRequestHandler):
         code = str(body.get("code") or "")
         try:
             record = self._enroll_store().lookup(
-                code, ip=self.client_address[0])
+                code, ip=self._client_ip())
         except enroll.EnrollError as exc:
             status = (410 if exc.reason in ("used", "expired")
                       else 403 if exc.reason == "address" else 404)
@@ -1975,7 +1989,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(500, {"error": f"enrollment delivery is unavailable: {exc}"}); return
             host = self.headers.get("Host") or "localhost"
             scheme = "https" if self.tls else "http"
-            url = f"{scheme}://{host}/enroll#c={code}"
+            # A device reaches the delivery page through its LAN address, not
+            # the console's loopback origin.
+            base = getattr(self, "enroll_base_url", None) or f"{scheme}://{host}"
+            url = f"{base.rstrip('/')}/enroll#c={code}"
             svg = ""
             try:
                 import io
@@ -3921,6 +3938,10 @@ def run(config_path: str) -> None:
         )
         http_handler.idp_upstream = (
             str(web_cfg.get("idp_upstream") or "").strip() or None
+        )
+        http_handler.enroll_base_url = (
+            str(web_cfg.get("enroll_base_url") or "").strip().rstrip("/")
+            or None
         )
         http_server = _OculiHTTPServer((http_host, http_port), http_handler)
         if web_tls:
