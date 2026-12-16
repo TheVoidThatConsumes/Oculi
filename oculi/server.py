@@ -162,9 +162,19 @@ def _normalize_ts(ts):
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _IDP_PATH_RE = re.compile(r"^[A-Za-z0-9._~!$&'()*+,;=:@/-]+$")
-# The ocelli realm path stays accepted until the Keycloak realm is migrated.
-_IDP_PREFIXES = ("/signin/realms/oculi", "/signin/realms/ocelli",
-                 "/signin/resources")
+def _idp_prefixes(issuer: str | None = None) -> tuple[str, ...]:
+    """Paths the IdP proxy may expose, derived from the configured issuer.
+
+    The realm comes from the issuer rather than a hardcoded name, so a realm
+    rename needs no code change. The historical realm paths stay accepted:
+    a rename must never lock everyone out of the only login path.
+    """
+    prefixes = ["/signin/resources"]
+    path = urlparse(issuer or "").path.rstrip("/")
+    if path.startswith("/signin/"):
+        prefixes.insert(0, path)
+    prefixes.extend(("/signin/realms/ocelli", "/signin/realms/oculi"))
+    return tuple(dict.fromkeys(prefixes))
 
 
 def _safe_next_path(raw: str | None, default: str = "/") -> str:
@@ -188,7 +198,7 @@ def _safe_next_path(raw: str | None, default: str = "/") -> str:
     return value
 
 
-def _safe_idp_path(raw_path: str) -> str | None:
+def _safe_idp_path(raw_path: str, issuer: str | None = None) -> str | None:
     """Return a normalized Keycloak proxy path, or None when not allowed.
 
     Only the Oculi realm and its theme resources are published. Encoded
@@ -202,7 +212,7 @@ def _safe_idp_path(raw_path: str) -> str | None:
     if decoded.rstrip("/") != normalized.rstrip("/"):
         return None
     if not any(normalized == prefix or normalized.startswith(prefix + "/")
-               for prefix in _IDP_PREFIXES):
+               for prefix in _idp_prefixes(issuer)):
         return None
     return normalized
 
@@ -590,7 +600,8 @@ class _Handler(BaseHTTPRequestHandler):
         admin console stay blocked.
         """
         parsed = urlparse(self.path)
-        target_path = _safe_idp_path(parsed.path)
+        target_path = _safe_idp_path(
+            parsed.path, self.oidc.issuer if self.oidc else None)
         if target_path is None:
             self._json(404, {"error": "not found"})
             return

@@ -418,6 +418,11 @@ def test_safe_idp_path_only_publishes_the_oculi_realm():
         "/signin/realms/oculi\\..\\admin",
     ):
         assert _safe_idp_path(value) is None
+    issuer = "https://oculi.example/signin/realms/site-a"
+    assert (_safe_idp_path("/signin/realms/site-a/protocol/openid-connect/auth",
+                          issuer)
+            == "/signin/realms/site-a/protocol/openid-connect/auth")
+    assert _safe_idp_path("/signin/realms/site-b/protocol", issuer) is None
 
 
 def test_client_loopback_classification():

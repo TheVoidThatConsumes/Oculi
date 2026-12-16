@@ -114,12 +114,80 @@ class Auth:
         self.session_ttl = int(session_ttl)
         self._users: dict[str, dict[str, Any]] = {}
         self._sessions: dict[str, dict[str, Any]] = {}
+        # Sessions survive a restart. The file stores only SHA-256 digests of
+        # the bearer tokens, so a leaked file cannot be replayed as a login.
+        self._sessions_file = (
+            self.users_file.parent / "sessions.json"
+            if self.users_file else None)
+        self._persisted: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
         self._mfa_lock = threading.Lock()
         self.load_error: str | None = None
         self._users_mtime_ns: int | None = None
         self._credentials: dict[str, tuple] = {}
         self.reload_users()
+        self._load_sessions()
+
+    @staticmethod
+    def _session_key(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def _load_sessions(self) -> None:
+        if not self._sessions_file:
+            return
+        try:
+            raw = json.loads(self._sessions_file.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, dict):
+            return
+        now = time.time()
+        for key, record in raw.items():
+            if not isinstance(record, dict):
+                continue
+            if (self.session_ttl > 0
+                    and now - float(record.get("created", 0)) > self.session_ttl):
+                continue
+            self._persisted[key] = record
+
+    def _save_sessions(self) -> None:
+        if not self._sessions_file:
+            return
+        with self._lock:
+            now = time.time()
+            data = {
+                key: record for key, record in self._persisted.items()
+                if self.session_ttl <= 0
+                or now - float(record.get("created", 0)) <= self.session_ttl
+            }
+            self._persisted = data
+            tmp = self._sessions_file.with_name(
+                self._sessions_file.name + ".tmp")
+            try:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                try:
+                    os.fchmod(fd, 0o600)
+                    with os.fdopen(fd, "w") as fh:
+                        json.dump(data, fh, sort_keys=True)
+                except Exception:
+                    os.close(fd)
+                    raise
+                os.replace(tmp, self._sessions_file)
+            except OSError:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+
+    def _remember_session(self, token: str,
+                          record: dict[str, Any]) -> None:
+        self._sessions[token] = record
+        self._persisted[self._session_key(token)] = record
+        self._save_sessions()
+
+    def _drop_session(self, token: str) -> None:
+        self._sessions.pop(token, None)
+        self._persisted.pop(self._session_key(token), None)
 
     def reload_if_changed(self) -> None:
         """Reload users.json after a CLI password/user/token change.
@@ -145,13 +213,17 @@ class Auth:
         # A password/role/MFA change must not leave older browser sessions for
         # that user authenticated against the previous credentials.  Internal
         # MFA step updates also touch users.json but do not change identity.
+        dropped = False
         for token, session in list(self._sessions.items()):
             # External sessions are governed by the IdP subject, not by a
             # same-named local account. Their mapping is checked on login.
             if session.get("external"):
                 continue
             if session.get("username") in changed:
-                self._sessions.pop(token, None)
+                self._drop_session(token)
+                dropped = True
+        if dropped:
+            self._save_sessions()
 
     def reload_users(self) -> None:
         """Load users, recording a configuration error instead of silently
@@ -283,13 +355,13 @@ class Auth:
                     u["mfa"] = record
                     self.save_users()
         token = secrets.token_urlsafe(32)
-        self._sessions[token] = {
+        self._remember_session(token, {
             "username": username,
             "role": u.get("role", "viewer"),
             "tenant": u.get("tenant", "default"),
             "created": time.time(),
             "mfa": bool(record.get("enabled")),
-        }
+        })
         return "ok", token
 
     def external_login(self, username: str, role: str = "viewer",
@@ -322,7 +394,7 @@ class Auth:
         if role not in ROLES:
             role = "viewer"
         token = secrets.token_urlsafe(32)
-        self._sessions[token] = {
+        self._remember_session(token, {
             "username": username,
             "role": role,
             "tenant": str(tenant or "default")[:64],
@@ -331,7 +403,7 @@ class Auth:
             "external": True,
             "subject": str(subject)[:200] if subject else None,
             "sid": str(sid)[:200] if sid else None,
-        }
+        })
         return token
 
     def logout_external(self, *, subject: str | None = None,
@@ -345,8 +417,10 @@ class Auth:
                 continue
             if ((subject and session.get("subject") == subject)
                     or (sid and session.get("sid") == sid)):
-                self._sessions.pop(token, None)
+                self._drop_session(token)
                 removed += 1
+        if removed:
+            self._save_sessions()
         return removed
 
     def upsert_scim_user(self, username: str, role: str = "viewer",
@@ -511,17 +585,27 @@ class Auth:
         }
 
     def logout(self, token: str) -> None:
-        self._sessions.pop(token, None)
+        if token and self._session_key(token) in self._persisted:
+            self._drop_session(token)
+            self._save_sessions()
+        else:
+            self._sessions.pop(token, None)
 
     def session(self, token: str | None) -> dict[str, Any] | None:
         if not token:
             return None
         self.reload_if_changed()
         s = self._sessions.get(token)
+        if not s:
+            # A session persisted by an earlier process is loaded lazily.
+            record = self._persisted.get(self._session_key(token))
+            if record is not None:
+                self._sessions[token] = s = record
         if s:
             if (self.session_ttl > 0
                     and time.time() - float(s.get("created", 0)) > self.session_ttl):
-                self._sessions.pop(token, None)
+                self._drop_session(token)
+                self._save_sessions()
                 return None
             return s
         # Persistent API tokens (agent ships, long-lived integrations).
@@ -610,8 +694,10 @@ class Auth:
         removed = 0
         for token, session in list(self._sessions.items()):
             if session.get("username") == username:
-                self._sessions.pop(token, None)
+                self._drop_session(token)
                 removed += 1
+        if removed:
+            self._save_sessions()
         return removed
 
     def set_disabled(self, username: str, disabled: bool = True) -> None:

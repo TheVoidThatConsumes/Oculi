@@ -229,3 +229,33 @@ def test_add_user_requires_force_to_replace_an_account(tmp_path: Path):
     assert auth.authenticate("admin", "admin-password")
     auth.add_user("admin", "another-password", role="admin", replace=True)
     assert auth.authenticate("admin", "another-password")
+
+
+def test_sessions_survive_a_restart_without_storing_tokens(tmp_path: Path):
+    auth = _auth(tmp_path)
+    token = auth.authenticate("admin", "admin-password")
+    assert token
+
+    sessions_file = tmp_path / "sessions.json"
+    assert sessions_file.is_file()
+    assert stat.S_IMODE(sessions_file.stat().st_mode) == 0o600
+    assert token not in sessions_file.read_text()
+
+    restarted = Auth(tmp_path / "users.json")
+    assert restarted.session(token)["username"] == "admin"
+    restarted.logout(token)
+    assert Auth(tmp_path / "users.json").session(token) is None
+
+
+def test_expired_persisted_session_is_dropped(tmp_path: Path):
+    auth = Auth(tmp_path / "users.json", session_ttl=60)
+    auth.add_user("admin", "admin-password", role="admin")
+    auth.save_users()
+    token = auth.authenticate("admin", "admin-password")
+    sessions_file = tmp_path / "sessions.json"
+    data = json.loads(sessions_file.read_text())
+    for record in data.values():
+        record["created"] = 0
+    sessions_file.write_text(json.dumps(data))
+
+    assert Auth(tmp_path / "users.json", session_ttl=60).session(token) is None

@@ -2608,6 +2608,12 @@ async function boot() {
     const submit = loginForm.querySelector('button[type="submit"]');
     if (submit) submit.hidden = true;
   }
+  if (loginForm && authCfg && authCfg.local === false && directOidc) {
+    const hint = document.createElement('div');
+    hint.className = 'login-hint';
+    hint.textContent = 'Use your SSO account credentials.';
+    loginForm.insertBefore(hint, document.getElementById('loginErr'));
+  }
   if (otpToggle && otpField) {
     otpToggle.addEventListener('click', () => {
       const show = otpField.hidden;

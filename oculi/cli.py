@@ -733,6 +733,28 @@ def _cmd_doctor(args) -> int:
             elif require_auth:
                 print("auth: FAILED — auth is required but no users_file is configured")
                 failed = True
+            oidc_cfg = auth_cfg.get("oidc") or {}
+            if oidc_cfg.get("enabled"):
+                from .oidc import OIDCClient
+                try:
+                    client = OIDCClient(oidc_cfg)
+                    # A diagnostic must not hang for the full request timeout.
+                    client.timeout = min(float(client.timeout), 5.0)
+                    client.discovery()
+                    print(f"oidc: ok ({client.issuer})")
+                except Exception as exc:  # noqa: BLE001
+                    print(f"oidc: FAILED — {exc}")
+                    failed = True
+                credential_file = ((oidc_cfg.get("admin") or {}).get(
+                    "client_secret_credential_file")
+                    or oidc_cfg.get("client_secret_credential_file"))
+                if credential_file and not str(credential_file).startswith("$"):
+                    cp = Path(credential_file).expanduser()
+                    if cp.is_file() and os.access(cp, os.R_OK):
+                        print(f"oidc credential: ok ({cp})")
+                    else:
+                        print(f"oidc credential: FAILED — {cp} is missing")
+                        failed = True
 
             ca = tls.get("ca")
             if ca and tls.get("ca_sha256"):
