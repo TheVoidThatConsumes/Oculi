@@ -160,8 +160,10 @@ async function load(background = false) {
 async function loadRoute(background = false) {
   if (!s().status) {
     // The shell footer needs the status on every route, not just Overview.
-    api.status().then((status) => { if (status) store.set({ status }); })
-      .catch(() => {});
+    api.status().then((res) => {
+      if (res && res.ok && res.data) store.set({ status: res.data, statusError: null });
+      else store.set({ statusError: res && res.status === 401 ? 'auth' : 'down' });
+    }).catch(() => store.set({ statusError: 'down' }));
   }
   if (s().view === 'wyrmwood') {
     store.set({ wyrm: s().wyrm && !s().wyrm.error ? s().wyrm : undefined });
@@ -757,12 +759,15 @@ function render() {
       ? `${nodeCount} node${nodeCount === 1 ? '' : 's'} · ` : '';
     const known = Boolean(backend);
     // A green dot means the status is actually known, not that a request is
-    // pending: an unknown state stays neutral instead of hanging on green.
+    // pending: an unknown state stays neutral, a failure turns red.
+    const failed = !known && s().statusError;
     if (footState.parentElement) {
-      footState.parentElement.dataset.state = known ? 'ok' : 'unknown';
+      footState.parentElement.dataset.state = known ? 'ok' : failed ? 'bad' : 'unknown';
     }
     footState.textContent = known
-      ? `${nodes}${backend} · v${st.version || '…'}` : 'Connecting…';
+      ? `${nodes}${backend} · v${st.version || '…'}`
+      : failed ? (s().statusError === 'auth' ? 'Sign in required' : 'Server unreachable')
+        : 'Connecting…';
   }
   const logoTab = document.getElementById('logoTab');
   if (logoTab) logoTab.textContent = scMode ? 'SUPPLY CHAIN' : 'LOCAL SIEM';

@@ -284,6 +284,7 @@ body[data-product="sc"] .panel-action a{color:var(--sc-accent);}
 .nav-foot-state{display:flex;align-items:center;gap:7px;color:var(--sidebar-text);font-weight:500;}
 .nav-foot-state .d{width:6px;height:6px;border-radius:50%;background:var(--success);box-shadow:0 0 0 3px color-mix(in srgb,var(--success) 15%,transparent);}
 .nav-foot-state[data-state="unknown"] .d{background:var(--sidebar-muted);box-shadow:none;}
+.nav-foot-state[data-state="bad"] .d{background:var(--danger);box-shadow:none;}
 .nav-foot-note{font-size:10px;color:var(--sidebar-muted);}
 .workspace{flex:1;min-width:0;display:flex;flex-direction:column;}
 .shell{width:100%;max-width:1640px;margin:0 auto;padding:24px 28px 52px;}
