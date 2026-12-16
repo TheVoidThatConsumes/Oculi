@@ -43,7 +43,6 @@ export function renderEvents(state) {
 
   return `
     ${pageHead()}
-    ${C.sampleNote(data.aggregations)}
     ${e.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
     ${overTime.length ? C.panel('Event volume', C.histStacked(overTime)) : ''}
     ${e.error ? C.callout('bad', 'Search failed', C.esc(e.error)) : ''}
