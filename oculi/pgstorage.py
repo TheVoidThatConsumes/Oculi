@@ -1370,7 +1370,8 @@ class PostgresStorage(Storage):
 
     # ---- health / audit / rejects / meta -----------------------------------
     def source_health(self, limit: int = 200, stale_after: int = 900,
-                      tenant: str | None = None) -> list[dict]:
+                      tenant: str | None = None,
+                      lookback_seconds: int | None = None) -> list[dict]:
         key = (self._tenant(tenant), max(1, min(int(limit), 1000)))
         now_ts = time.time()
         with self._cache_lock:
@@ -1384,6 +1385,12 @@ class PostgresStorage(Storage):
                 # (source, host, ts) index, while keeping counts from the
                 # rollup.  A NULL sensor_id here was making a live Wi-Fi
                 # sensor look anonymous in the health panel.
+                rollup_window, rollup_params = "", []
+                if lookback_seconds:
+                    rollup_window = (
+                        " WHERE day >= COALESCE((SELECT max(day) FROM dashboard_daily),"
+                        " 'epoch'::date) - make_interval(secs => %s)")
+                    rollup_params.append(int(lookback_seconds))
                 cur.execute(
                     "SELECT d.source, d.host, "
                     "COALESCE(e.sensor_id,'') AS sensor_id, "
@@ -1391,7 +1398,7 @@ class PostgresStorage(Storage):
                     "FROM ("
                     "  SELECT source, host, sum(hits) AS n, "
                     "         COALESCE(max(last_ts), max(day)::timestamptz) AS last "
-                    "  FROM dashboard_daily GROUP BY source,host "
+                    "  FROM dashboard_daily" + rollup_window + " GROUP BY source,host "
                     "  ORDER BY last DESC LIMIT %s"
                     ") d "
                     "LEFT JOIN LATERAL ("
@@ -1401,15 +1408,21 @@ class PostgresStorage(Storage):
                     "  ORDER BY e.ts DESC LIMIT 1"
                     ") e ON true "
                     "ORDER BY d.last DESC",
-                    (max(1, min(int(limit), 1000)),))
+                    (*rollup_params, max(1, min(int(limit), 1000))))
             else:
+                raw_window, raw_params = "", []
+                if lookback_seconds:
+                    raw_window = (
+                        " WHERE ts >= COALESCE((SELECT max(ts) FROM events),"
+                        " '-infinity') - make_interval(secs => %s)")
+                    raw_params.append(int(lookback_seconds))
                 cur.execute(
                     "SELECT source, host, "
                     "COALESCE(payload_meta->>'sensor_id','') AS sensor_id, "
                     "count(*) AS n, max(ts) AS last "
-                    "FROM events GROUP BY source,host,sensor_id "
+                    "FROM events" + raw_window + " GROUP BY source,host,sensor_id "
                     "ORDER BY last DESC LIMIT %s",
-                    (max(1, min(int(limit), 1000)),))
+                    (*raw_params, max(1, min(int(limit), 1000))))
             rows = cur.fetchall()
         now = datetime.datetime.now(datetime.timezone.utc)
         out = []

@@ -2663,7 +2663,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         try:
             sources = self.storage.source_health(
                 stale_after=self.health_stale_after,
-                tenant=self._tenant_filter())
+                tenant=self._tenant_filter(),
+                # The shell asks for status on every route; six hours is
+                # ample for liveness and bounds the scan.
+                lookback_seconds=6 * 3600)
         except Exception:
             # A slow source-health query must not fail the entire status
             # response used by the shell and the alerts/case headers.

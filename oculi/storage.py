@@ -118,6 +118,12 @@ class Storage:
             "CREATE INDEX IF NOT EXISTS idx_events_geo_src "
             "ON events(json_extract(payload, '$.data.geoip.src_ip.iso'))"
         )
+        # Source health groups by source/host/sensor over the newest rows;
+        # a covering index keeps that from scanning the whole table.
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_health "
+            "ON events(source, host, json_extract(payload, '$.sensor_id'), ts)"
+        )
         try:
             self._conn.execute("ALTER TABLE events ADD COLUMN event_id TEXT")
         except sqlite3.OperationalError:
@@ -1208,7 +1214,8 @@ class Storage:
             return None
 
     def source_health(self, limit: int = 200, stale_after: int = 900,
-                      tenant: str | None = None) -> list[dict]:
+                      tenant: str | None = None,
+                      lookback_seconds: int | None = None) -> list[dict]:
         """Last-seen and volume per (source, host), ordered by recency.
 
         ``stale`` is informational: low-volume collectors (FIM/inventory) can
@@ -1216,6 +1223,25 @@ class Storage:
         """
         limit = max(1, min(int(limit), 1000))
         where, params = ("", []) if not tenant else ("WHERE tenant=?", [tenant])
+        if lookback_seconds:
+            # Anchor to the newest row, not wall-clock time, so an offline
+            # export or a test fixture is judged on its own timeline.
+            with self._lock:
+                latest = self._conn.execute(
+                    "SELECT MAX(ts) FROM events").fetchone()[0]
+            cutoff = None
+            if latest:
+                try:
+                    dt = datetime.fromisoformat(
+                        str(latest).replace("Z", "+00:00"))
+                    cutoff = (dt - timedelta(seconds=max(1, int(lookback_seconds)))
+                              ).astimezone(timezone.utc).strftime(
+                                  "%Y-%m-%dT%H:%M:%SZ")
+                except ValueError:
+                    cutoff = None
+            if cutoff:
+                where += (" AND " if where else "WHERE ") + "ts >= ?"
+                params.append(cutoff)
         with self._lock:
             rows = self._conn.execute(
                 "SELECT source, host, "

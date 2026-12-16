@@ -427,3 +427,12 @@ def test_alert_summary_counts_open_and_respects_window(tmp_path: Path):
         windowed = s.alert_summary(since="2026-12-15T00:00:00Z")
         assert windowed["total"] == 3
         assert windowed["ack"] == {"open": 1, "ack": 1, "closed": 1}
+
+
+def test_source_health_lookback_is_anchored_to_newest_event(tmp_path: Path):
+    with Storage(tmp_path / "health.db") as s:
+        s.insert(_ev("suricata", "2026-12-01T10:00:00Z", {}, host="old"))
+        s.insert(_ev("suricata", "2026-12-15T10:00:00Z", {}, host="new"))
+        assert len(s.source_health()) == 2
+        rows = s.source_health(lookback_seconds=3600)
+        assert [r["host"] for r in rows] == ["new"]
