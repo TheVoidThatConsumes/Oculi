@@ -113,6 +113,10 @@ assert.ok(!siemHtml.includes('Wireless &amp; edge'), 'overview still embeds Wyrm
 
 const wyrmHtml = renderWyrmwood({
   range: 'today',
+  vpn: { status: 'ok', profiles: [{
+    id: 'a'.repeat(32), name: 'tablet', kind: 'ikev2-psk',
+    created_at: '2026-12-15T10:00:00Z', expires_at: '2027-12-15T10:00:00Z',
+    consumed_at: null, revoked: false }] },
   wyrm: {
     alerts: { total: 0, hits: [], aggregations: {} },
     status: { sources: [] }, health: null, devices: null,
@@ -279,16 +283,14 @@ const settingsState = {
   identity: { status: 'ok', users: [{ username: 'admin', role: 'admin', enabled: true, mfa: true }] },
   protection: { status: 'available', data: { snapshots: [{
     id: 'abc123', time: '2026-12-15T10:00:00Z', hostname: 'h', size: 1, paths: ['/x'] }] } },
-  vpn: { status: 'ok', profiles: [{
-    id: 'a'.repeat(32), name: 'tablet', kind: 'ikev2-psk',
-    created_at: '2026-12-15T10:00:00Z', expires_at: '2027-12-15T10:00:00Z',
-    consumed_at: null, revoked: false }] },
 };
 for (const sub of ['identity', 'data', 'sensors', 'system', 'danger']) {
   assertHeadingOrder(renderSettings({ ...settingsState, settingsSub: sub }), `settings/${sub}`);
 }
-assert.ok(renderSettings({ ...settingsState, settingsSub: 'sensors' })
-  .includes('data-vpn-sheet='), 'VPN profiles lack the device credentials action');
+assert.ok(wyrmHtml.includes('data-vpn-sheet='),
+  'Wyrmwood console lacks the VPN device credentials action');
+assert.ok(!renderSettings({ ...settingsState, settingsSub: 'sensors' })
+  .includes('VPN profiles'), 'VPN profiles still sit under Settings');
 const protectionHtml = renderProtection(settingsState);
 assertHeadingOrder(protectionHtml, 'protection');
 assert.ok(protectionHtml.includes('<th scope="col"><span class="sr-only">Actions</span></th>'),

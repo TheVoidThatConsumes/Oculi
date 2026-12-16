@@ -400,7 +400,7 @@ function vpnProfileRows(profiles) {
   }).join('');
 }
 
-function vpnPanel(state) {
+export function vpnPanel(state) {
   const vpn = state.vpn || {};
   const profiles = vpn.profiles || [];
   if (vpn.status === 'loading' || vpn.status === 'idle') {
@@ -458,7 +458,7 @@ function sensorsPage(state) {
       <table><thead><tr><th>Source</th><th>Host</th><th>Events</th><th>Last seen</th></tr></thead><tbody>${srcRows}</tbody></table>
       <div class="mnote">A green dot means the source delivered an event in the last five minutes. Stale sources are not counted as healthy.</div>
     </div>
-    ${vpnPanel(state)}`;
+  `;
 }
 
 /* ===== System ===== */
@@ -696,7 +696,7 @@ function loadContent(force = false) {
   return contentPromise;
 }
 
-function loadVpnProfiles(force = false) {
+export function loadVpnProfiles(force = false) {
   const current = store.state.vpn || {};
   if (vpnPromise) return vpnPromise;
   if (!force && current.status === 'ok' && Date.now() - (current.at || 0) < 30000) {
@@ -740,7 +740,6 @@ export async function loadSettings(force = false) {
     await loadStatusData(force);
   }
   if (hasCaps(store.state) && sub === 'data') await loadContent(force);
-  if (hasCaps(store.state) && sub === 'sensors') await loadVpnProfiles(force);
 }
 
 /* ===== interaction ===== */
@@ -1546,6 +1545,10 @@ export function wireSettings() {
       });
     });
   });
+  wireVpn();
+}
+
+export function wireVpn() {
   document.querySelectorAll('[data-vpn-issue]').forEach((b) => {
     if (b._wired) return;
     b._wired = true;

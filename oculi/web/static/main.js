@@ -7,7 +7,7 @@ import { renderSupply } from './views/supply.js';
 import { renderCases } from './views/cases.js';
 import { renderHunting } from './views/hunting.js';
 import { renderMitre } from './views/mitre.js';
-import { renderSettings, loadSettings, wireSettings } from './views/settings.js';
+import { renderSettings, loadSettings, wireSettings, loadVpnProfiles, wireVpn } from './views/settings.js';
 import { renderProtection, loadProtection, wireProtection, stopProtectionPolling } from './views/protection.js';
 import { renderSetup, loadSetup, wireSetup } from './views/setup.js';
 import { renderHeadless, loadHeadless, wireHeadless } from './views/headless.js';
@@ -160,6 +160,7 @@ async function load(background = false) {
 async function loadRoute(background = false) {
   if (s().view === 'wyrmwood') {
     store.set({ wyrm: s().wyrm && !s().wyrm.error ? s().wyrm : undefined });
+    loadVpnProfiles().catch(() => {});
     const wyrm = await loadWyrmwood(true);
     store.set({ wyrm: wyrm || { error: 'Wyrmwood is not connected' } });
     return;
@@ -826,6 +827,7 @@ function render() {
     if (s().settingsSub === 'protection') wireProtection();
     else wireSettings();
   }
+  if (s().view === 'wyrmwood') wireVpn();
   if (!(s().view === 'settings' && s().settingsSub === 'protection')) stopProtectionPolling();
 }
 
