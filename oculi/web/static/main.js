@@ -2525,6 +2525,15 @@ window.GossamerWeb = {
   show: (v) => router.go(v === 'sc' ? 'findings' : 'overview'),
 };
 
+function safeUi(label, fn) {
+  try {
+    fn();
+  } catch (err) {
+    // Cosmetic wiring failing must not take the console down with it.
+    console.error(`[ui] ${label} failed`, err);
+  }
+}
+
 function showLogin(msg) {
   const box = document.getElementById('login');
   if (!box) return;
@@ -2579,7 +2588,7 @@ async function boot() {
       ['saml', '/auth/saml/start'],
     ];
     const err = document.getElementById('loginErr');
-    providers.forEach(([key, href]) => {
+    safeUi('sso links', () => providers.forEach(([key, href]) => {
       const p = authCfg[key];
       if (!p || !p.enabled) return;
       // Direct Grant keeps the operator on the Oculi form. Only show the
@@ -2593,29 +2602,29 @@ async function boot() {
       const ssoBox = document.getElementById('loginSso');
       if (ssoBox) ssoBox.appendChild(sso);
       else loginForm.insertBefore(sso, err);
-    });
+    }));
   }
   const otpToggle = document.getElementById('otpToggle');
   const otpField = document.getElementById('otpField');
   const otpInput = document.getElementById('loginOtp');
   const directOidc = !!(authCfg && authCfg.oidc && authCfg.oidc.password_login);
   const passwordAvailable = !!(authCfg && (authCfg.local !== false || directOidc));
-  if (loginForm && authCfg && !passwordAvailable) {
+  if (loginForm && authCfg && !passwordAvailable) safeUi('login form trim', () => {
     ['loginUser', 'loginPass', 'loginOtp'].forEach((id) => {
       const el = document.getElementById(id); if (el) el.parentElement.hidden = true;
     });
     if (otpToggle) otpToggle.parentElement.hidden = true;
     const submit = loginForm.querySelector('button[type="submit"]');
     if (submit) submit.hidden = true;
-  }
-  if (loginForm && authCfg && authCfg.local === false && directOidc) {
+  });
+  if (loginForm && authCfg && authCfg.local === false && directOidc) safeUi('sso hint', () => {
     const hint = document.createElement('div');
     hint.className = 'login-hint';
     hint.textContent = 'Use your SSO account credentials.';
     const err = document.getElementById('loginErr');
     if (err && err.parentElement) err.parentElement.insertBefore(hint, err);
     else loginForm.appendChild(hint);
-  }
+  });
   if (otpToggle && otpField) {
     otpToggle.addEventListener('click', () => {
       const show = otpField.hidden;
