@@ -38,6 +38,30 @@ def _public_profile(profile) -> dict:
     return {key: profile.get(key) for key in _METADATA_FIELDS}
 
 
+_PEER_LIMIT = 32
+_PEER_NAME = 64
+
+
+def _public_peers(value) -> list[str]:
+    """Bound and sanitize connected peer identities from the control API.
+
+    Absent or empty means unknown; callers must never infer an identity from
+    sa_count. Non-string entries are ignored rather than stringified.
+    """
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        if len(out) >= _PEER_LIMIT:
+            break
+        if not isinstance(item, str):
+            continue
+        name = item.strip()[:_PEER_NAME]
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
 class WyrmControlError(Exception):
     def __init__(self, message: str, status: int = 0):
         super().__init__(message)
@@ -214,7 +238,10 @@ class WyrmControl:
             raise WyrmControlError("Wyrmwood returned invalid VPN verification", 502)
         fields = ("state", "live_state", "provider", "peer_count",
                   "connected_peer_count", "sa_count", "checked_at", "error")
-        return {key: payload.get(key) for key in fields}
+        result = {key: payload.get(key) for key in fields}
+        result["connected_peers"] = _public_peers(
+            payload.get("connected_peers"))
+        return result
 
     def health(self) -> dict:
         return self._json("GET", "/health")

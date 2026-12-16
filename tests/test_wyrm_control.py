@@ -127,6 +127,7 @@ class _Upstream(BaseHTTPRequestHandler):
                 "state": "up", "live_state": "up", "provider": "strongswan",
                 "peer_count": 2, "connected_peer_count": 1, "sa_count": 1,
                 "checked_at": "2026-12-07T18:00:00Z",
+                "connected_peers": ["tablet", "tablet", "  " + "x" * 80, 5],
             })
             return
         if self.path.endswith("/rotate"):
@@ -365,6 +366,8 @@ def test_proxy_issues_lists_downloads_rotates_and_revokes(proxy):
     assert body["verified"] is True
     assert body["live_state"] == "up"
     assert body["sa_count"] == 1
+    # Bounded, deduped, stripped, capped; non-strings are ignored.
+    assert body["connected_peers"] == ["tablet", "x" * 64]
 
     status, body = _request(base, "GET", "/api/wyrm/profiles", token=viewer)
     assert status == 200
