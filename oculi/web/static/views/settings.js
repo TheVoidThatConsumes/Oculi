@@ -393,7 +393,7 @@ function vpnProfileRows(profiles) {
       <td class="dim">${C.esc(fmtDate(p.created_at, 'not reported'))}</td>
       <td class="dim">${C.esc(fmtDate(p.expires_at, 'not reported'))}</td>
       <td class="row-actions">
-        ${active ? `<button type="button" class="btn pri" data-vpn-sheet="${i}">Show credentials</button><button type="button" class="btn" data-vpn-download="${i}">Save file</button>` : ''}
+        ${active ? `<button type="button" class="btn pri" data-vpn-sheet="${i}">Show credentials</button>` : ''}
         ${p.revoked ? '' : `<button type="button" class="btn" data-vpn-rotate="${i}">Rotate</button><button type="button" class="btn danger" data-vpn-revoke="${i}">Revoke</button>`}
       </td>
     </tr>`;
@@ -418,7 +418,7 @@ export function vpnPanel(state) {
     ${profiles.length
       ? `<table><thead><tr><th>Profile</th><th>Type</th><th>Endpoint</th><th>Status</th><th>Issued</th><th>Expires</th><th></th></tr></thead><tbody>${vpnProfileRows(profiles)}</tbody></table>`
       : C.empty('No VPN profiles have been issued.')}
-    <div class="mnote">Profiles are issued and rotated on this LAN. A download is one time: Oculi streams the artifact, does not store or log it, and Wyrmwood removes it after the first successful fetch. No PSKs are printed or sent through chat.</div>`,
+    <div class="mnote">Profiles are issued and rotated on this LAN. Show credentials creates a short-lived one-time link for the device: Oculi does not store or log the sheet, and Wyrmwood removes the artifact after the first view. No PSKs are printed or sent through chat.</div>`,
     '',
     `<button type="button" class="btn pri" data-vpn-issue>Issue profile</button>`);
 }
@@ -1338,7 +1338,7 @@ function openVpnIssueDialog() {
       return;
     }
     C.closeDialog('vpnIssueDialog');
-    C.toast(`Issued ${name}. Download it once and install it on the device.`, 'ok', 9000);
+    C.toast(`Issued ${name}. Use Show credentials to deliver it to the device.`, 'ok', 9000);
     await loadVpnProfiles(true);
   });
 }
@@ -1567,14 +1567,6 @@ export function wireVpn() {
     b.addEventListener('click', () => {
       const p = vpnProfileList()[parseInt(b.dataset.vpnSheet, 10)];
       if (p) openVpnSheetDialog(p);
-    });
-  });
-  document.querySelectorAll('[data-vpn-download]').forEach((b) => {
-    if (b._wired) return;
-    b._wired = true;
-    b.addEventListener('click', () => {
-      const p = vpnProfileList()[parseInt(b.dataset.vpnDownload, 10)];
-      if (p) downloadVpnProfile(p);
     });
   });
   document.querySelectorAll('[data-vpn-rotate]').forEach((b) => {
