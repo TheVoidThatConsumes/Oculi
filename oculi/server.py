@@ -3076,13 +3076,22 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(400, {"error": "a user id and a 12+ character password are required"}); return
             try:
                 self.keycloak_admin.reset_password(user_id, password)
-                self.auth.logout_external(subject=user_id)
             except KeycloakAdminError as exc:
                 status = 400 if exc.status in (400, 409) else 502
                 self._json(status, {"error": "Keycloak rejected the password reset",
                                     "detail": str(exc)[:200]}); return
-            self._audit("identity_sso_password_reset", target=user_id, critical=True)
-            self._json(200, {"ok": True}); return
+            provider_revoked = True
+            try:
+                self.keycloak_admin.logout_user(user_id)
+            except KeycloakAdminError:
+                provider_revoked = False
+            revoked = self.auth.logout_external(subject=user_id)
+            self._audit("identity_sso_password_reset", target=user_id,
+                        critical=True,
+                        detail={"sessions_revoked": revoked,
+                                "provider_sessions_revoked": provider_revoked})
+            self._json(200, {"ok": True, "sessions_revoked": revoked,
+                             "provider_sessions_revoked": provider_revoked}); return
         if path == "/api/v1/admin/protection/live-restore/preflight":
             try:
                 result = control.live_restore_preflight(

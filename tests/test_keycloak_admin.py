@@ -27,3 +27,14 @@ def test_non_admin_or_disabled_target_is_not_blocked():
     disabled = {"id": "2", "email": "admin@example.com", "enabled": False}
     assert last_admin_blocked(viewer, ADMINS, 0, [viewer]) is False
     assert last_admin_blocked(disabled, ADMINS, 0, [disabled]) is False
+
+
+def test_logout_user_posts_to_the_session_endpoint(monkeypatch):
+    from oculi.keycloak_admin import KeycloakAdmin
+
+    calls = []
+    admin = KeycloakAdmin.__new__(KeycloakAdmin)
+    monkeypatch.setattr(admin, "_request",
+                        lambda method, path: calls.append((method, path)))
+    admin.logout_user("abc-123")
+    assert calls == [("POST", "/users/abc-123/logout")]
