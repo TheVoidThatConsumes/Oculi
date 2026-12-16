@@ -2612,7 +2612,9 @@ async function boot() {
     const hint = document.createElement('div');
     hint.className = 'login-hint';
     hint.textContent = 'Use your SSO account credentials.';
-    loginForm.insertBefore(hint, document.getElementById('loginErr'));
+    const err = document.getElementById('loginErr');
+    if (err && err.parentElement) err.parentElement.insertBefore(hint, err);
+    else loginForm.appendChild(hint);
   }
   if (otpToggle && otpField) {
     otpToggle.addEventListener('click', () => {
