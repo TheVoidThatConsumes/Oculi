@@ -506,7 +506,7 @@ export function renderSiem(state, res, geo) {
     <div class="grid">
       ${C.panel('Events over time', C.histStacked(hist), '', '<a href="#/events">View events</a>')}
       ${C.panel('Event types', C.donut(types), '', '<a href="#/events">Filter events</a>')}
-      ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `<div class="mnote">${filtered ? 'Source-IP grouping is paused while a type/search filter is active; collector counts stay indexed and immediate.' : `Each bar has an explicit hunt action. Opening an event never leaves the list.${sampledSources ? ' Source IPs are sampled from the most recent 10,000 events.' : ''}`}</div>`, '', '<a href="#/hunting">Hunt a field</a>')}
+      ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `${filtered ? '<div class="mnote">Source-IP grouping is paused while a type/search filter is active.</div>' : sampledSources ? '<div class="mnote">Source IPs are sampled from the most recent 10,000 events.</div>' : ''}`, '', '<a href="#/hunting">Hunt a field</a>')}
     </div>
     <section class="panel map-panel">
       <div class="panel-head"><h2>Attack origins: world map</h2><div class="panel-controls"><div class="panel-action">${hasGeo ? `<span class="table-hint">${sampledCountries ? 'sampled recent' : 'source and destination'} countries</span>` : '<span class="table-hint">no public geolocation in this window</span>'}</div></div></div>
