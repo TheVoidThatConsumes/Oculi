@@ -80,6 +80,26 @@ def provisioning_uri(username: str, secret: str, issuer: str = "Oculi") -> str:
     )
 
 
+def provisioning_qr(uri: str) -> str | None:
+    """Render an otpauth URI as a terminal QR, or None if qrcode is absent.
+
+    Uses explicit black/white backgrounds so the code stays scannable on both
+    light and dark terminals. Never write the URI itself to a log.
+    """
+    try:
+        import qrcode
+    except ImportError:
+        return None
+    qr = qrcode.QRCode(border=1,
+                      error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr.add_data(uri)
+    qr.make(fit=True)
+    dark, light = "\x1b[40m  \x1b[0m", "\x1b[47m  \x1b[0m"
+    return "\n".join(
+        "".join(dark if cell else light for cell in row)
+        for row in qr.get_matrix())
+
+
 def _normalize_recovery(code: str) -> str:
     return "".join(ch for ch in str(code).upper() if ch.isalnum())
 

@@ -23,6 +23,8 @@ dependencies = [
     "cryptography>=41.0",
     # Sigma detection rules are YAML (graceful: sigma disabled if absent)
     "PyYAML>=6.0",
+    # Terminal QR for MFA enrollment (pure Python, BSD).
+    "qrcode>=8.0",
 ]
 # Oculi is one installable tool with two roles (server/agent). A normal install
 # includes a vendored snapshot of the Gossamer Web assets under oculi/web, so

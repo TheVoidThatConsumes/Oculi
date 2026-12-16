@@ -533,6 +533,11 @@ def _cmd_user(args) -> int:
               "authenticator (shown once):")
         print(f"  secret: {secret}")
         print(f"  uri:    {uri}")
+        if sys.stdout.isatty():
+            from .mfa import provisioning_qr
+            qr = provisioning_qr(uri)
+            if qr:
+                print(qr)
         print("Recovery codes (each works once; shown only now):")
         for code in codes:
             print(f"  {code}")

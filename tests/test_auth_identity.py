@@ -277,3 +277,18 @@ def test_mfa_is_not_enabled_until_confirmed(tmp_path: Path):
     assert auth.authenticate_ex("admin", "admin-password")[0] == "mfa_required"
     with pytest.raises(ValueError):
         auth.confirm_mfa("admin", secret, codes)  # already enabled
+
+
+def test_provisioning_qr_matches_the_encoded_matrix():
+    qrcode = pytest.importorskip("qrcode")
+    uri = mfa.provisioning_uri("admin", mfa.new_secret())
+    expected = qrcode.QRCode(
+        border=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    expected.add_data(uri)
+    expected.make(fit=True)
+    matrix = expected.get_matrix()
+    rendered = mfa.provisioning_qr(uri).splitlines()
+    assert len(rendered) == len(matrix)
+    for line, row in zip(rendered, matrix):
+        assert line.count("\x1b[40m") == sum(1 for cell in row if cell)
+        assert line.count("\x1b[47m") == sum(1 for cell in row if not cell)
