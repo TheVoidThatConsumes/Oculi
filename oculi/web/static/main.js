@@ -158,6 +158,11 @@ async function load(background = false) {
 }
 
 async function loadRoute(background = false) {
+  if (!s().status) {
+    // The shell footer needs the status on every route, not just Overview.
+    api.status().then((status) => { if (status) store.set({ status }); })
+      .catch(() => {});
+  }
   if (s().view === 'wyrmwood') {
     store.set({ wyrm: s().wyrm && !s().wyrm.error ? s().wyrm : undefined });
     loadVpnProfiles().catch(() => {});
@@ -750,7 +755,13 @@ function render() {
       .filter((n) => n && n.active).length;
     const nodes = nodeCount
       ? `${nodeCount} node${nodeCount === 1 ? '' : 's'} · ` : '';
-    footState.textContent = backend
+    const known = Boolean(backend);
+    // A green dot means the status is actually known, not that a request is
+    // pending: an unknown state stays neutral instead of hanging on green.
+    if (footState.parentElement) {
+      footState.parentElement.dataset.state = known ? 'ok' : 'unknown';
+    }
+    footState.textContent = known
       ? `${nodes}${backend} · v${st.version || '…'}` : 'Connecting…';
   }
   const logoTab = document.getElementById('logoTab');
