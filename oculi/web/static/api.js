@@ -142,6 +142,12 @@ export async function revokeVpnProfile(id) {
   });
 }
 
+export async function mintVpnSheet(id, payload = {}) {
+  return apiFetch(`/api/wyrm/profiles/${encodeURIComponent(id)}/sheet`, {
+    method: 'POST', body: payload,
+  });
+}
+
 export async function fetchVpnProfileArtifact(id) {
   return req(`/api/wyrm/profiles/${encodeURIComponent(id)}/artifact`, {
     timeout: 60000,

@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -433,3 +434,51 @@ def test_proxy_reports_unconfigured_api(tmp_path: Path):
         server.server_close()
         thread.join(timeout=3)
         storage.close()
+
+
+def test_sheet_delivery_is_admin_only_and_one_time(proxy):
+    base, admin, viewer = proxy
+    status, body = _request(base, "POST", "/api/wyrm/profiles",
+                            {"name": "tablet", "kind": "ikev2-psk",
+                             "ttl_seconds": 3600}, admin)
+    assert status == 201, body
+    pid = body["profile"]["id"]
+
+    status, _ = _request(base, "POST", f"/api/wyrm/profiles/{pid}/sheet",
+                         {"name": "tablet"}, viewer)
+    assert status == 401
+
+    status, body = _request(base, "POST", f"/api/wyrm/profiles/{pid}/sheet",
+                            {"name": "tablet", "ip": "127.0.0.1"}, admin)
+    assert status == 201, body
+    assert "<svg" in body["svg"]
+    path = urllib.parse.urlsplit(body["url"]).path
+    assert path.startswith("/sheet/")
+
+    status, page, headers = _request(base, "GET", path, raw=True)
+    assert status == 200
+    assert b"VPN credentials for tablet" in page
+    assert b"profile-artifact-bytes" not in page   # never prefetched
+    assert headers.get("Cache-Control") == "no-store"
+    assert "Content-Security-Policy" in headers
+
+    status, artifact, headers = _request(base, "GET", path + "/artifact",
+                                         raw=True)
+    assert status == 200
+    assert artifact == b"profile-artifact-bytes"
+    assert headers.get("Cache-Control") == "no-store"
+
+    # The upstream artifact is consumed by the first successful read.
+    status, _, _ = _request(base, "GET", path + "/artifact", raw=True)
+    assert status == 410
+
+    # A link bound to another address is refused at the page.
+    status, body = _request(base, "POST", f"/api/wyrm/profiles/{pid}/sheet",
+                            {"name": "tablet", "ip": "10.9.8.7"}, admin)
+    assert status == 201, body
+    path2 = urllib.parse.urlsplit(body["url"]).path
+    status, _, _ = _request(base, "GET", path2, raw=True)
+    assert status == 403
+
+    status, _, _ = _request(base, "GET", "/sheet/not-a-token", raw=True)
+    assert status == 404

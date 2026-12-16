@@ -1473,3 +1473,5 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 #app tbody tr.sel{background:var(--primary-soft);}
 .bulkbar .bulkfield{display:inline-flex;align-items:center;gap:6px;font-weight:600;}
 .bulkbar .bulkfield .search{height:26px;min-width:120px;padding:0 8px;}
+.vpn-qr{display:flex;justify-content:center;margin:4px 0 12px;}
+.vpn-qr svg{width:220px;height:220px;background:#fff;padding:8px;border-radius:8px;}

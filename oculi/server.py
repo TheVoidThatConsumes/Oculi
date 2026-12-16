@@ -80,6 +80,68 @@ WEB_DIR = Path(__file__).parent / "web"   # resolved at runtime from gossamer-su
 STATIC_DIR = WEB_DIR / "static"
 DASHBOARD = WEB_DIR / "dashboard.html"
 
+# Device-side one-time sheet page. Self-contained on purpose: the device may
+# be a tablet with no session, and the page must never load third-party code.
+_SHEET_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Device credentials</title>
+<style>
+  :root{color-scheme:dark}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+    background:#0b1220;color:#e2e8f0;font:15px/1.5 system-ui,sans-serif}
+  main{width:min(680px,92vw);padding:24px}
+  h1{font-size:20px;margin:0 0 4px}
+  .meta{color:#94a3b8;font-size:12.5px;margin:0 0 18px}
+  button{font:inherit;padding:10px 16px;border-radius:8px;border:0;
+    background:#3b82f6;color:#fff;cursor:pointer}
+  button:disabled{opacity:.6;cursor:default}
+  pre{white-space:pre-wrap;word-break:break-word;background:#111827;
+    border:1px solid #334155;border-radius:8px;padding:14px;font-size:12.5px}
+  #err{color:#fca5a5}
+</style>
+</head>
+<body>
+<main>
+  <h1>VPN credentials for __NAME__</h1>
+  <p class="meta">One-time link · expires __EXPIRES__ · the credentials are removed from the server once shown.</p>
+  <p>The file is fetched from Wyrmwood only when you press the button. Do not reload after showing it.</p>
+  <button id="show" type="button">Show credentials</button>
+  <pre id="out" hidden></pre>
+  <p id="err" role="alert"></p>
+</main>
+<script nonce="__NONCE__">
+  const btn = document.getElementById('show');
+  const out = document.getElementById('out');
+  const err = document.getElementById('err');
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    err.textContent = '';
+    try {
+      const res = await fetch(location.pathname.replace(/\\/$/, '') + '/artifact', {
+        cache: 'no-store', credentials: 'omit', headers: { Accept: 'text/plain' } });
+      if (!res.ok) {
+        let detail = '';
+        try { detail = (await res.json()).error || ''; } catch (_) { /* not json */ }
+        throw new Error(detail || ('Request failed (HTTP ' + res.status + ')'));
+      }
+      out.textContent = await res.text();
+      out.hidden = false;
+      btn.hidden = true;
+    } catch (e) {
+      err.textContent = String((e && e.message) || e);
+      btn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
+"""
+
 
 class _OculiHTTPServer(ThreadingHTTPServer):
     """Threaded server that treats client disconnects as normal."""
@@ -591,6 +653,104 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._html(200, target.read_bytes())
 
+    # ---- device-side one-time sheet -------------------------------------
+
+    def _sheet_key(self) -> bytes:
+        from . import sheet as sheet_tokens
+        return sheet_tokens.load_key(
+            Path(str(self.auth.users_file)).parent / "sheet.key")
+
+    def _sheet_token(self, token: str) -> dict | None:
+        from . import sheet as sheet_tokens
+        try:
+            key = self._sheet_key()
+        except (OSError, sheet_tokens.SheetTokenError):
+            self._json(500, {"error": "sheet delivery is unavailable"})
+            return None
+        try:
+            return sheet_tokens.verify(
+                key, token, ip=self.client_address[0])
+        except sheet_tokens.SheetTokenError as exc:
+            if exc.reason == "expired":
+                self._json(410, {"error": str(exc)})
+            elif exc.reason == "address":
+                self._json(403, {"error": str(exc)})
+            else:
+                self._json(404, {"error": "not found"})
+            return None
+
+    def _serve_sheet(self, rest: str) -> None:
+        rest = rest.strip("/")
+        if rest.endswith("/artifact"):
+            payload = self._sheet_token(rest[:-len("/artifact")])
+            if payload is not None:
+                self._serve_sheet_artifact(payload)
+            return
+        payload = self._sheet_token(rest)
+        if payload is not None:
+            self._serve_sheet_page(payload)
+
+    def _serve_sheet_page(self, payload: dict) -> None:
+        from html import escape
+        import secrets
+        nonce = secrets.token_urlsafe(16)
+        name = escape(str(payload.get("n") or "device"))
+        expires = time.strftime(
+            "%Y-%m-%d %H:%M:%SZ", time.gmtime(int(payload.get("e") or 0)))
+        body = (_SHEET_PAGE.replace("__NONCE__", nonce)
+                .replace("__NAME__", name)
+                .replace("__EXPIRES__", escape(expires))).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Pragma", "no-cache")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; "
+            f"script-src 'nonce-{nonce}'; connect-src 'self'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self._security_headers()
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _serve_sheet_artifact(self, payload: dict) -> None:
+        client = getattr(self, "wyrm_control", None)
+        if not client or not client.configured:
+            self._json(501, {"error": "Wyrmwood local control API is not configured"})
+            return
+        profile_id = str(payload.get("p"))
+        try:
+            self._audit("wyrm_profile_sheet_view", target=profile_id,
+                        critical=True)
+        except Exception:  # noqa: BLE001 - never fetch without an audit entry
+            self._json(500, {"error": "audit write failed; artifact not fetched"})
+            return
+        try:
+            upstream = client.open_artifact(profile_id)
+        except WyrmControlError as exc:
+            self._json(exc.status or 503, {"error": str(exc)})
+            return
+        try:
+            data = upstream.read(1_000_000)
+        finally:
+            upstream.close()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Content-Disposition", "inline")
+        self._security_headers()
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _proxy_idp(self) -> None:
         """Serve the identity-provider login under the Oculi origin.
 
@@ -981,6 +1141,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
         if path in ("/headless", "/headless.html"):
             self._serve_headless()
+            return
+        if path.startswith("/sheet/"):
+            self._serve_sheet(path[len("/sheet/"):])
             return
         if path.startswith("/static/"):
             self._serve_static(path[len("/static/"):])
@@ -1760,6 +1923,73 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                         detail={"new_id": (result.get("profile") or {}).get("id")},
                         critical=True)
             self._json(201, result); return
+
+        if path.startswith("/api/wyrm/profiles/") and path.endswith("/sheet"):
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            profile_id = path[len("/api/wyrm/profiles/"):-len("/sheet")]
+            if not re.fullmatch(r"[a-f0-9]{32}", profile_id):
+                self._json(400, {"error": "invalid profile id"}); return
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            if not isinstance(body, dict):
+                self._json(400, {"error": "invalid JSON"}); return
+            name = str(body.get("name") or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9_. -]{1,64}", name):
+                self._json(400, {"error": "invalid device name"}); return
+            try:
+                ttl = int(body.get("ttl_seconds", 600))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "invalid ttl_seconds"}); return
+            ttl = max(60, min(ttl, 3600))
+            bound_ip = str(body.get("ip") or "").strip() or None
+            if bound_ip:
+                try:
+                    ipaddress.ip_address(bound_ip)
+                except ValueError:
+                    self._json(400, {"error": "invalid ip"}); return
+            from . import sheet as sheet_tokens
+            try:
+                key = sheet_tokens.load_key(
+                    Path(str(self.auth.users_file)).parent / "sheet.key")
+            except (OSError, sheet_tokens.SheetTokenError) as exc:
+                self._json(500, {"error": f"sheet signing key unavailable: {exc}"}); return
+            token = sheet_tokens.mint(key, profile_id, name, ttl=ttl,
+                                      ip=bound_ip)
+            host = self.headers.get("Host") or "localhost"
+            scheme = "https" if self.tls else "http"
+            url = f"{scheme}://{host}/sheet/{token}"
+            svg = ""
+            try:
+                import io
+                import qrcode
+                import qrcode.image.svg
+                image = qrcode.make(
+                    url, image_factory=qrcode.image.svg.SvgPathImage,
+                    box_size=8, border=2)
+                buffer = io.BytesIO()
+                image.save(buffer)
+                svg = buffer.getvalue().decode("utf-8")
+            except Exception:  # noqa: BLE001 - the URL alone is enough
+                svg = ""
+            self._audit("wyrm_profile_sheet_link", target=profile_id,
+                        detail={"ttl_seconds": ttl, "ip_bound": bool(bound_ip)},
+                        critical=True)
+            self._json(201, {
+                "url": url,
+                "svg": svg,
+                "name": name,
+                "profile_id": profile_id,
+                "expires_at": time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ",
+                    time.gmtime(time.time() + ttl)),
+            }); return
 
         if path == "/api/reports":
             if not self._ok("save_search"):

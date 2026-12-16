@@ -809,7 +809,7 @@ def test_cli_user_changes_are_audited_without_secrets(tmp_path: Path):
     assert _cmd_user(SimpleNamespace(action="token", **base)) == 0
     assert _cmd_user(SimpleNamespace(action="revoke-token",
                                      **{**base, "all_tokens": True})) == 0
-    assert _cmd_user(SimpleNamespace(action="mfa", **base)) == 0
+    assert _cmd_user(SimpleNamespace(action="mfa", assume_yes=True, **base)) == 0
     assert _cmd_user(SimpleNamespace(
         action="mfa", **{**base, "disable_mfa": True})) == 0
     assert _cmd_user(SimpleNamespace(

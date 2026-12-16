@@ -393,7 +393,7 @@ function vpnProfileRows(profiles) {
       <td class="dim">${C.esc(fmtDate(p.created_at, 'not reported'))}</td>
       <td class="dim">${C.esc(fmtDate(p.expires_at, 'not reported'))}</td>
       <td class="row-actions">
-        ${active ? `<button type="button" class="btn" data-vpn-download="${i}">Download</button>` : ''}
+        ${active ? `<button type="button" class="btn pri" data-vpn-sheet="${i}">Show credentials</button><button type="button" class="btn" data-vpn-download="${i}">Save file</button>` : ''}
         ${p.revoked ? '' : `<button type="button" class="btn" data-vpn-rotate="${i}">Rotate</button><button type="button" class="btn danger" data-vpn-revoke="${i}">Revoke</button>`}
       </td>
     </tr>`;
@@ -1337,6 +1337,55 @@ function openVpnIssueDialog() {
   });
 }
 
+function openVpnSheetDialog(profile) {
+  const body = `<p>Open this link on <b>${C.esc(profile.name || 'the device')}</b>. The page shows the credentials once; Wyrmwood removes the artifact after the first view.</p>
+    <div id="vpnSheetQr" class="vpn-qr" hidden></div>
+    <label class="fldrow">Delivery link<input id="vpnSheetUrl" class="search mono" readonly value=""></label>
+    ${C.field({ id: 'vpnSheetIp', label: 'Bind to address (optional)', value: '', autocomplete: 'off', help: 'Only that client address may open the link. Leave empty to allow any client holding it.' })}
+    <div class="mnote" id="vpnSheetMeta">Create a link, then scan it on the device. It expires quickly.</div>
+    <div id="vpnSheetError" class="form-error" role="alert"></div>`;
+  dialogRoot().innerHTML = C.dialog({
+    id: 'vpnSheetDialog',
+    title: 'Device credentials',
+    eyebrow: 'One-time delivery',
+    body,
+    actions: '<button type="button" class="btn" data-dialog-close>Close</button><a class="btn" id="vpnSheetOpen" target="_blank" rel="noopener" hidden>Open here</a><button type="button" class="btn pri" id="vpnSheetCreate">Create link</button>',
+  });
+  C.openDialog('vpnSheetDialog');
+  const create = document.getElementById('vpnSheetCreate');
+  create.addEventListener('click', async () => {
+    formError('vpnSheetError', '');
+    const ip = (document.getElementById('vpnSheetIp').value || '').trim();
+    create.disabled = true;
+    create.textContent = 'Creating…';
+    const res = await api.mintVpnSheet(profile.id, {
+      name: profile.name || 'device', ip: ip || undefined,
+    });
+    if (!res.ok) {
+      formError('vpnSheetError', res.error || 'The delivery link could not be created.');
+      create.disabled = false;
+      create.textContent = 'Create link';
+      return;
+    }
+    const data = res.data || {};
+    document.getElementById('vpnSheetUrl').value = data.url || '';
+    const qr = document.getElementById('vpnSheetQr');
+    if (data.svg) {
+      const img = new Image();
+      img.alt = `QR code for the ${profile.name || 'device'} delivery link`;
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg);
+      qr.replaceChildren(img);
+      qr.hidden = false;
+    }
+    document.getElementById('vpnSheetMeta').textContent =
+      `Expires ${data.expires_at}. The credentials appear only after the device presses Show.`;
+    const open = document.getElementById('vpnSheetOpen');
+    open.href = data.url || '';
+    open.hidden = !data.url;
+    create.textContent = 'Link created';
+  });
+}
+
 function openVpnRotateDialog(profile) {
   const name = profile.name || 'this profile';
   const body = `<p>Rotate <b>${C.esc(name)}</b>?</p>
@@ -1501,6 +1550,14 @@ export function wireSettings() {
     if (b._wired) return;
     b._wired = true;
     b.addEventListener('click', openVpnIssueDialog);
+  });
+  document.querySelectorAll('[data-vpn-sheet]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', () => {
+      const p = vpnProfileList()[parseInt(b.dataset.vpnSheet, 10)];
+      if (p) openVpnSheetDialog(p);
+    });
   });
   document.querySelectorAll('[data-vpn-download]').forEach((b) => {
     if (b._wired) return;
