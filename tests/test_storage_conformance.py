@@ -1,0 +1,144 @@
+"""The same storage contract, exercised against SQLite and PostgreSQL.
+
+Both backends implement one product, so every behavior asserted here must
+hold in both. The PostgreSQL half reuses the module-scoped ``pg`` fixture from
+conftest and is skipped automatically when Docker is unavailable.
+"""
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+import pytest
+
+from oculi.storage import Storage
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def storage(request, tmp_path: Path):
+    tenant = "conf-" + uuid.uuid4().hex[:10]
+    if request.param == "sqlite":
+        s = Storage(tmp_path / "events.db")
+        try:
+            yield s, tenant
+        finally:
+            s.close()
+        return
+    pytest.importorskip("psycopg")
+    admin_dsn, app_dsn = request.getfixturevalue("pg")
+    from oculi.envelope import EnvelopeCipher, FileKeyStore, LocalKeyProvider
+    from oculi.pgstorage import PostgresStorage
+    cipher = EnvelopeCipher(
+        LocalKeyProvider(tmp_path / "kek.bin"),
+        FileKeyStore(tmp_path / "keys.json"))
+    s = PostgresStorage(app_dsn, envelope=cipher, tenant=tenant)
+    try:
+        yield s, tenant
+    finally:
+        s.close()
+
+
+def _event(kind: str, ts: str, tenant: str, host: str = "sensor-1",
+           source: str = "test", **data) -> dict:
+    return {
+        "id": str(uuid.uuid4()), "event_type": kind, "source": source,
+        "host": host, "timestamp": ts, "tenant": tenant, "data": data,
+    }
+
+
+def test_insert_is_idempotent_for_stable_ids(storage):
+    s, tenant = storage
+    ev = _event("dns", "2026-12-15T10:00:00Z", tenant,
+                dns={"query": "a.example.com"})
+    assert s.insert(ev) > 0
+    assert s.insert(ev) == 0
+    assert s.search(event_type="dns", tenant=tenant)["total"] == 1
+
+
+def test_search_filters_match_both_backends(storage):
+    s, tenant = storage
+    s.insert(_event("dns", "2026-12-15T10:00:00Z", tenant,
+                    dns={"query": "one.example.com"}))
+    s.insert(_event("dns", "2026-12-15T10:01:00Z", tenant, host="sensor-2",
+                    source="zeek", dns={"query": "two.example.com"}))
+    s.insert(_event("flow", "2026-12-15T10:02:00Z", tenant,
+                    src_ip="192.0.2.10", dest_port=443))
+    s.insert(_event("flow", "2026-12-15T11:00:00Z", tenant,
+                    src_ip="192.0.2.11", dest_port=22))
+
+    def total(**kw):
+        return s.search(tenant=tenant, **kw)["total"]
+
+    assert total() == 4
+    assert total(event_type="dns") == 2
+    assert total(event_type="flow") == 2
+    assert total(source="zeek") == 1
+    assert total(host="sensor-2") == 1
+    assert total(since="2026-12-15T10:30:00Z") == 1
+    assert total(until="2026-12-15T10:00:30Z") == 1
+    assert total(q="two.example.com") == 1
+    assert total(event_types=["dns", "flow"]) == 4
+
+
+def test_pagination_and_sort_order(storage):
+    s, tenant = storage
+    for minute in range(3):
+        s.insert(_event("dns", f"2026-12-15T10:0{minute}:00Z", tenant))
+    page = s.search(event_type="dns", tenant=tenant, size=1, offset=1,
+                    sort="ts", order="desc")
+    assert page["total"] == 3
+    assert len(page["hits"]) == 1
+    assert page["hits"][0]["timestamp"] == "2026-12-15T10:01:00Z"
+
+
+def test_aggregations_have_the_same_shape(storage):
+    s, tenant = storage
+    s.insert(_event("dns", "2026-12-15T10:00:00Z", tenant, src_ip="192.0.2.1"))
+    s.insert(_event("dns", "2026-12-15T10:01:00Z", tenant, src_ip="192.0.2.1"))
+    s.insert(_event("flow", "2026-12-15T10:02:00Z", tenant, src_ip="192.0.2.2"))
+    res = s.search(tenant=tenant, aggs=[
+        {"name": "types", "type": "terms", "field": "event_type"},
+        {"name": "srcs", "type": "cardinality", "field": "data.src_ip"},
+    ])
+    buckets = {b["key"]: b["count"] for b in res["aggregations"]["types"]["buckets"]}
+    assert buckets.get("dns") == 2
+    assert buckets.get("flow") == 1
+    assert res["aggregations"]["srcs"]["value"] == 2
+
+
+def test_alert_state_and_summary(storage):
+    s, tenant = storage
+    a = s.insert(_event("alert", "2026-12-15T10:00:00Z", tenant,
+                        alert={"signature": "a"}))
+    b = s.insert(_event("alert", "2026-12-15T10:01:00Z", tenant,
+                        alert={"signature": "b"}))
+    c = s.insert(_event("alert", "2026-12-15T10:02:00Z", tenant,
+                        alert={"signature": "c"}))
+    s.set_alert_states([b], status="ack", tenant=tenant)
+    s.set_alert_states([c], status="closed", tenant=tenant)
+
+    summary = s.alert_summary(tenant=tenant)
+    assert summary["total"] == 3
+    # Untracked alerts count as open.
+    assert summary["ack"] == {"open": 1, "ack": 1, "closed": 1}
+    windowed = s.alert_summary(tenant=tenant, since="2026-12-15T10:01:00Z")
+    assert windowed["total"] == 2
+    assert windowed["ack"] == {"open": 0, "ack": 1, "closed": 1}
+
+    assert s.search(event_type="alert", ack_status="ack",
+                    tenant=tenant)["total"] == 1
+    assert s.search(event_type="alert", ack_status="open",
+                    tenant=tenant)["total"] == 1
+    with pytest.raises(ValueError):
+        s.search(ack_status="bogus")
+
+
+def test_audit_chain_verifies(storage):
+    s, tenant = storage
+    s.audit("tester", "first", "target-1", tenant=tenant)
+    s.audit("tester", "second", "target-2", tenant=tenant)
+    result = s.verify_audit_chain()
+    assert result["ok"] is True
+    assert result["checked"] >= 2
+    assert any(row["action"] == "first"
+               for row in s.list_audit(tenant=tenant))
