@@ -12,6 +12,7 @@ import re
 import sqlite3
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -956,6 +957,93 @@ class Storage:
             raise ValueError(f"invalid field: {field!r}")
         return "json_extract(payload, '$.%s')" % field
 
+    def _aggregate(self, conn, a: dict, where, params: list,
+                   interval: int) -> dict:
+        """Compute one aggregation on a connection."""
+        typ, field = a.get("type"), a.get("field")
+        if typ == "date_histogram":
+            iv = int(a.get("interval", interval) or interval)
+            split = a.get("split")
+            if split:
+                fs = self._field_sql(split)
+                rowsb = conn.execute(
+                    f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, {fs} AS k, COUNT(*) n "
+                    f"FROM events {where()} GROUP BY b, k ORDER BY b",
+                    [iv, iv] + params,
+                ).fetchall()
+                agg_map = {}
+                for b, k, n in rowsb:
+                    e = agg_map.setdefault(b, {"key": b, "count": 0, "series": {}})
+                    e["count"] += n
+                    e["series"][k if k is not None else "\u2014"] = n
+                return {"buckets": [
+                    {"key": datetime.fromtimestamp(b, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                     "count": e["count"], "series": e["series"]}
+                    for b, e in sorted(agg_map.items())]}
+            rowsb = conn.execute(
+                f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, COUNT(*) n FROM events {where()} GROUP BY b ORDER BY b",
+                [iv, iv] + params,
+            ).fetchall()
+            return {"buckets": [
+                {"key": datetime.fromtimestamp(b, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "count": n}
+                for b, n in rowsb]}
+        if typ == "terms":
+            fs = self._field_sql(field)
+            try:
+                lim = int(a.get("size", 10))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("aggregation size must be an integer") from exc
+            if not 1 <= lim <= 1000:
+                raise ValueError("aggregation size must be between 1 and 1000")
+            rowsb = conn.execute(
+                f"SELECT {fs} AS k, COUNT(*) n FROM events {where(fs + ' IS NOT NULL')} GROUP BY k ORDER BY n DESC LIMIT ?",
+                params + [lim],
+            ).fetchall()
+            return {"buckets": [{"key": k, "count": n} for k, n in rowsb]}
+        if typ == "cardinality":
+            fs = self._field_sql(field)
+            v = conn.execute(f"SELECT COUNT(DISTINCT {fs}) FROM events {where()}", params).fetchone()[0]
+            return {"value": v}
+        raise ValueError(f"unsupported aggregation type: {typ!r}")
+
+    def _aggregate_all(self, aggs: list, where, params: list,
+                       interval: int) -> dict:
+        """Run independent aggregations concurrently on read-only connections.
+
+        SQLite releases the GIL while executing and WAL allows concurrent
+        readers, so the scans overlap. Each worker reports its own error,
+        exactly like the serial loop, and an in-memory database stays serial.
+        """
+        out: dict = {}
+        if not self.path.is_file():
+            for a in aggs:
+                try:
+                    out[a.get("name")] = self._aggregate(
+                        self._conn, a, where, params, interval)
+                except Exception as exc:  # noqa: BLE001
+                    out[a.get("name")] = {"error": str(exc)}
+            return out
+
+        def work(a):
+            conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True,
+                                   timeout=5)
+            try:
+                conn.execute("PRAGMA query_only=1")
+                conn.execute("PRAGMA cache_size=-65536")
+                conn.execute("PRAGMA mmap_size=268435456")
+                return self._aggregate(conn, a, where, params, interval)
+            finally:
+                conn.close()
+
+        with ThreadPoolExecutor(max_workers=min(4, len(aggs))) as pool:
+            futures = {pool.submit(work, a): a for a in aggs}
+            for future, a in futures.items():
+                try:
+                    out[a.get("name")] = future.result()
+                except Exception as exc:  # noqa: BLE001
+                    out[a.get("name")] = {"error": str(exc)}
+        return out
+
     def search(self, *, q=None, event_type=None, event_types=None, source=None, host=None,
                since=None, until=None, size=50, offset=0, sort="ts",
                order="desc", aggs=None, interval=60, filters=None,
@@ -1098,55 +1186,17 @@ class Storage:
                 f"SELECT id, payload FROM events {where()} ORDER BY {sort_col} {order_sql} LIMIT ? OFFSET ?",
                 params + [int(size), int(offset)],
             ).fetchall()
-            for a in (aggs or []):
-                name, typ, field = a.get("name"), a.get("type"), a.get("field")
-                try:
-                    if typ == "date_histogram":
-                        iv = int(a.get("interval", interval) or interval)
-                        split = a.get("split")
-                        if split:
-                            fs = self._field_sql(split)
-                            rowsb = self._conn.execute(
-                                f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, {fs} AS k, COUNT(*) n "
-                                f"FROM events {where()} GROUP BY b, k ORDER BY b",
-                                [iv, iv] + params,
-                            ).fetchall()
-                            agg_map = {}
-                            for b, k, n in rowsb:
-                                e = agg_map.setdefault(b, {"key": b, "count": 0, "series": {}})
-                                e["count"] += n
-                                e["series"][k if k is not None else "—"] = n
-                            out_aggs[name] = {"buckets": [
-                                {"key": datetime.fromtimestamp(b, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                 "count": e["count"], "series": e["series"]}
-                                for b, e in sorted(agg_map.items())]}
-                        else:
-                            rowsb = self._conn.execute(
-                                f"SELECT (CAST(strftime('%s', ts) AS INTEGER)/?)*? AS b, COUNT(*) n FROM events {where()} GROUP BY b ORDER BY b",
-                                [iv, iv] + params,
-                            ).fetchall()
-                            out_aggs[name] = {"buckets": [
-                                {"key": datetime.fromtimestamp(b, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "count": n}
-                                for b, n in rowsb]}
-                    elif typ == "terms":
-                        fs = self._field_sql(field)
-                        try:
-                            lim = int(a.get("size", 10))
-                        except (TypeError, ValueError) as exc:
-                            raise ValueError("aggregation size must be an integer") from exc
-                        if not 1 <= lim <= 1000:
-                            raise ValueError("aggregation size must be between 1 and 1000")
-                        rowsb = self._conn.execute(
-                            f"SELECT {fs} AS k, COUNT(*) n FROM events {where(fs + ' IS NOT NULL')} GROUP BY k ORDER BY n DESC LIMIT ?",
-                            params + [lim],
-                        ).fetchall()
-                        out_aggs[name] = {"buckets": [{"key": k, "count": n} for k, n in rowsb]}
-                    elif typ == "cardinality":
-                        fs = self._field_sql(field)
-                        v = self._conn.execute(f"SELECT COUNT(DISTINCT {fs}) FROM events {where()}", params).fetchone()[0]
-                        out_aggs[name] = {"value": v}
-                except Exception as exc:  # noqa: BLE001
-                    out_aggs[name] = {"error": str(exc)}
+            agg_list = list(aggs or [])
+            if len(agg_list) > 1:
+                out_aggs.update(self._aggregate_all(
+                    agg_list, where, params, interval))
+            else:
+                for a in agg_list:
+                    try:
+                        out_aggs[a.get("name")] = self._aggregate(
+                            self._conn, a, where, params, interval)
+                    except Exception as exc:  # noqa: BLE001
+                        out_aggs[a.get("name")] = {"error": str(exc)}
             hits = []
             for r in rows:
                 try:
