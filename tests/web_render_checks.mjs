@@ -266,7 +266,9 @@ const emptySel = renderAlerts({
     data: { total: 0, hits: [] } },
 });
 assert.ok(/data-bulkbar hidden>/.test(emptySel), 'bulk bar should hide without a selection');
-assert.ok(emptySel.includes('colspan="7"'), 'empty queue should span the new column');
+assert.ok(emptySel.includes('colspan="5"'), 'empty queue should span the new columns');
+assert.ok(alertsHtml.includes('alert-sub'), 'alert entities are not shown under the signature');
+assert.ok(alertsHtml.includes('192.0.2'.replace('192.0.2', '10.0.0.1')), 'missing path in the sub-line');
 
 
 // Heading order: no page may jump from h1 to h3 or deeper.

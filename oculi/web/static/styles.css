@@ -1477,3 +1477,9 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .bulkbar .bulkfield .search{height:26px;min-width:120px;padding:0 8px;}
 .vpn-qr{display:flex;justify-content:center;margin:4px 0 12px;}
 .vpn-qr svg{width:220px;height:220px;background:#fff;padding:8px;border-radius:8px;}
+
+/* Alert queue: one-line signature with an entity sub-line. */
+.alert-cell{min-width:0;}
+.alert-sig{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
+.alert-sub{margin-top:2px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.alert-when{white-space:nowrap;}

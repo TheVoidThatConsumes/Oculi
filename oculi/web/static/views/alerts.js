@@ -1,5 +1,6 @@
 // views/alerts.js — severity triage over Suricata/Sigma alerts
 import * as C from '../components.js';
+import { timeAgo } from '../lib/format.js';
 
 const SEVS = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const SEV_NUM = { CRITICAL: 1, HIGH: 2, MEDIUM: 3, LOW: 4, INFO: 5 };
@@ -58,11 +59,13 @@ export function renderAlerts(state) {
     const s = (al.metadata && al.metadata.signature_severity && al.metadata.signature_severity[0] || '').toString().toUpperCase();
     const label = al.severity_label || (s === 'INFORMATIONAL' ? 'INFO' : s === 'MAJOR' ? 'HIGH' : s === 'MINOR' ? 'MEDIUM' : (SEVS.includes(s) ? s : (al.severity === 1 ? 'CRITICAL' : al.severity === 2 ? 'HIGH' : al.severity === 3 ? 'MEDIUM' : al.severity === 4 ? 'LOW' : 'INFO')));
     const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
+    const ago = ev.timestamp ? timeAgo(ev.timestamp) : '';
+    const path = [d.src_ip, d.dest_ip].filter(Boolean).join(' → ');
     const status = ev.ack_status || 'open';
     const cls = [(i === 0 && a.fresh && page === 0) ? 'alert-new' : '', selected.has(String(ev._eid)) ? 'sel' : ''].filter(Boolean).join(' ');
     const checked = ev._eid != null && selected.has(String(ev._eid));
-    return `<tr${cls ? ` class="${cls}"` : ''} data-aidx="${i}" tabindex="0" title="Open alert triage"><td class="pick"><input type="checkbox" data-alert-select="${C.esc(String(ev._eid))}" aria-label="Select ${C.esc(al.signature || 'alert')} at ${C.esc(ts)}"${checked ? ' checked' : ''}></td><td class="dim">${C.esc(ts)}</td><td>${C.severityBadge(label)}</td><td class="ti">${C.esc(al.signature || 'alert')}</td><td class="dim">${C.esc(d.src_ip || '')}${d.dest_ip ? ' → ' + C.esc(d.dest_ip) : ''}</td><td class="dim">${C.esc(ev.host || '')}</td><td><span class="cst st-${C.esc(status)}">${C.esc(status)}</span></td></tr>`;
-  }).join('') || '<tr><td colspan="7" class="empty">no alerts</td></tr>';
+    return `<tr${cls ? ` class="${cls}"` : ''} data-aidx="${i}" tabindex="0" title="Open alert triage"><td class="pick"><input type="checkbox" data-alert-select="${C.esc(String(ev._eid))}" aria-label="Select ${C.esc(al.signature || 'alert')} at ${C.esc(ts)}"${checked ? ' checked' : ''}></td><td>${C.severityBadge(label)}</td><td class="ti alert-cell"><div class="alert-sig" title="${C.esc(al.signature || 'alert')}">${C.esc(al.signature || 'alert')}</div><div class="alert-sub dim">${[path, ev.host].filter(Boolean).map(C.esc).join(' · ') || 'no host or path'}</div></td><td class="dim alert-when" title="${C.esc(ts)}">${C.esc(ago || ts)}</td><td><span class="cst st-${C.esc(status)}">${C.esc(status)}</span></td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="empty">no alerts</td></tr>';
 
   return `
     ${pageHead()}
@@ -72,7 +75,7 @@ export function renderAlerts(state) {
       <div class="panel-head"><h2>Alert queue</h2><div class="panel-action"><span class="table-hint">Select rows for bulk actions, or open a row to triage</span></div></div>
       <div class="pills queuefilters">${statusPills}</div>
       ${bulkbar}
-      <table><thead><tr><th class="pick"><input type="checkbox" data-alert-selectall="1" aria-label="Select all alerts on this page"${allSelected ? ' checked' : ''}></th><th>Time</th><th>Severity</th><th>Signature</th><th>Path</th><th>Host</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
+      <table><thead><tr><th class="pick"><input type="checkbox" data-alert-selectall="1" aria-label="Select all alerts on this page"${allSelected ? ' checked' : ''}></th><th>Severity</th><th>Alert</th><th>When</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="count"><span class="pager"><button class="pg" data-alert-pg="-1" aria-label="Previous alerts page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-alert-pg="1" aria-label="Next alerts page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
     </div>
     <div class="kpis">${C.stat('Alerts', summary.total || 0, { accent: true, href: '#/alerts' })}${kpis}</div>
