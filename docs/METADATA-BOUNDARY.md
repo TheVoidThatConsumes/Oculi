@@ -128,3 +128,10 @@ PostgreSQL is supported through the same script: it rewrites `payload_meta`
 per tenant (`--tenant` or every tenant visible to the connecting role). The
 sealed `payload_enc` is deliberately left untouched, so this reduces the clear
 projection but is not full erasure for anyone holding the tenant key.
+
+A 2026-12-16 drill on a throwaway PostgreSQL instance (25 events older than
+the window plus one recent event) redacted the 25 old rows: `src_ip`,
+`dst_ip` and `dns_query` were masked in `payload_meta`, the recent event was
+untouched, one `privacy_redact` audit entry was written, and the sealed
+payload still decrypted to the original values. Reduced exposure, not
+erasure, confirmed end to end.
