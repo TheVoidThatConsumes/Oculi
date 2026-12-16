@@ -2710,8 +2710,16 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         If Web is loaded with no tool requiring it, the UI shows blank +
         helpful install text (handled in the frontend).
         """
-        return [{"id": "oculi", "label": "Oculi", "view": "siem",
+        tabs = [{"id": "oculi", "label": "Oculi", "view": "siem",
                  "kind": "siem", "data": "/events"}]
+        # Edge features are advertised from configuration, not from whether
+        # telemetry happens to exist: VPN profile management must stay
+        # reachable while the sensor is quiet or offline.
+        client = getattr(self, "wyrm_control", None)
+        if client is not None and client.configured:
+            tabs.append({"id": "wyrmwood", "label": "Wyrmwood",
+                         "view": "wyrmwood", "kind": "edge"})
+        return tabs
 
     def _control_get(self, path: str) -> None:
         if path == "/api/v1/cases":

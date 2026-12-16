@@ -308,7 +308,10 @@ async function loadWyrmwood(force = false) {
       wyrmAt = Date.now();
       const sources = ((status || {}).sources || []).filter(
         (src) => String(src.source || '').startsWith('wyrm'));
-      const available = sources.length > 0
+      // Once configuration advertises the tab, a quiet sensor must not
+      // hide it again.
+      const available = s().wyrmAvailable === true
+        || sources.length > 0
         || Number((alerts || {}).total || 0) > 0
         || !!wyrmCache.health;
       if (s().wyrmAvailable !== available) store.set({ wyrmAvailable: available });
@@ -2603,6 +2606,9 @@ async function boot() {
   const serverDown = !probe.ok && probe.status === 0;
   const hasSiem = serverDown
     || probe.tabs.some((t) => t && (t.view === 'siem' || t.id === 'oculi'));
+  if (probe.tabs.some((t) => t && (t.view === 'wyrmwood' || t.id === 'wyrmwood'))) {
+    store.state.wyrmAvailable = true;
+  }
   // Do not notify subscribers yet: a render before applyHash() would
   // syncHash() the still-default SIEM state over a deep link.
   store.state.siemAvailable = hasSiem;
