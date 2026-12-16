@@ -160,7 +160,7 @@ async function load(background = false) {
 async function loadRoute(background = false) {
   if (!s().status) {
     // The shell footer needs the status on every route, not just Overview.
-    api.status().then((res) => {
+    api.apiFetch('/api/status').then((res) => {
       if (res && res.ok && res.data) store.set({ status: res.data, statusError: null });
       else store.set({ statusError: res && res.status === 401 ? 'auth' : 'down' });
     }).catch(() => store.set({ statusError: 'down' }));
@@ -762,7 +762,8 @@ function render() {
     // pending: an unknown state stays neutral, a failure turns red.
     const failed = !known && s().statusError;
     if (footState.parentElement) {
-      footState.parentElement.dataset.state = known ? 'ok' : failed ? 'bad' : 'unknown';
+      footState.parentElement.dataset.state = known ? 'ok'
+        : s().statusError === 'down' ? 'bad' : 'unknown';
     }
     footState.textContent = known
       ? `${nodes}${backend} · v${st.version || '…'}`

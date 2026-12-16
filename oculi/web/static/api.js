@@ -60,7 +60,7 @@ function apiMessage(data, status) {
   return `Request failed (HTTP ${status}).`;
 }
 
-async function apiFetch(path, opts = {}) {
+export async function apiFetch(path, opts = {}) {
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), opts.timeout || V1_TIMEOUT_MS) : null;
   const headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
