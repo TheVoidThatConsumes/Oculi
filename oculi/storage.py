@@ -82,6 +82,11 @@ class Storage:
         # Readers can briefly overlap a writer; wait instead of failing an
         # ingest/search with "database is locked".
         self._conn.execute("PRAGMA busy_timeout=5000")
+        # Aggregations rescan the same pages. A bounded page cache and memory
+        # map take a five-aggregation search from ~8s to ~6.5s over 1.4M
+        # events without assuming a large host.
+        self._conn.execute("PRAGMA cache_size=-65536")
+        self._conn.execute("PRAGMA mmap_size=268435456")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS events (
