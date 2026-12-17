@@ -2,11 +2,11 @@
   <img src="docs/assets/ocelli-wordmark.png" alt="OCELLI" width="448">
 </p>
 
-<h3 align="center">Local-first security operations, without a mandatory cloud.</h3>
+<h3 align="center">Local-first security operations management without a mandatory cloud.</h3>
 
 <p align="center">
-Ocelli collects telemetry at the endpoint, stores it on infrastructure you control,
-and gives a security team one place to detect, investigate, and close incidents.
+Ocelli is a Single-node SIEM that collects telemetry at the endpoint, stores it on infrastructure you control,
+and gives you (or a security team) an operations base to detect, triage and resolve anomalies.
 </p>
 
 ## Why Ocelli
@@ -21,9 +21,7 @@ and gives a security team one place to detect, investigate, and close incidents.
 - **Stay offline when required.** Air-gapped installation, local certificate
   authority, offline GeoIP, and no automatic outbound calls.
 
-Ocelli is a single-node SIEM today. It is designed for edge sensors and security
-teams that want control of their telemetry. Distributed ingestion and storage
-are a planned architecture, not a claim in this release.
+
 
 ## Quick start
 
@@ -34,7 +32,7 @@ pip install ocelli
 ocelli up
 ```
 
-`ocelli up` initializes the server and agent, starts both, and prints the Web
+`ocelli up` initializes and starts the server and agent, then prints the Web
 URL and the first administrator password once. Open the URL, sign in, and
 complete the Setup checklist in the UI.
 
