@@ -737,8 +737,11 @@ function firstRunChecklist(state) {
 }
 
 function completionScreen(state, data) {
-  const drafts = draftSectionPresent(state, 'tls')
-    || draftSectionPresent(state, 'data');
+  // The draft API always returns a document; only `configured` means one
+  // was actually saved.
+  const drafts = Boolean(draftRaw(state).configured)
+    && (draftSectionPresent(state, 'tls')
+      || draftSectionPresent(state, 'data'));
   return `<div class="setup-complete">
     <div class="setup-checkmark" aria-hidden="true">✓</div>
     <div class="eyebrow">Setup</div>

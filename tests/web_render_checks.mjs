@@ -361,4 +361,19 @@ for (const [name, html] of Object.entries(allViews)) {
   }
 }
 
+
+// The draft endpoint always returns a document: only a configured one may
+// offer apply/discard on the completion screen.
+const setupBase = { siemAvailable: true, setupStep: 4, setup: { status: 'ok', data: { complete: true } } };
+const defaultDraft = renderSetup({ ...setupBase, setupDraft: { status: 'ok',
+  data: { version: 1, configured: false, tls: {}, data: {} } } });
+assert.ok(!defaultDraft.includes('data-setup-draft-apply'),
+  'a default draft document must not offer apply');
+const savedDraft = renderSetup({ ...setupBase, setupDraft: { status: 'ok',
+  data: { version: 1, configured: true, tls: { enabled: false }, data: { retention_days: 14 } } } });
+assert.ok(savedDraft.includes('data-setup-draft-apply'),
+  'a configured draft should offer apply');
+assert.ok(savedDraft.includes('data-setup-draft-discard'),
+  'a configured draft should offer discard');
+
 console.log('web render safety checks passed');
