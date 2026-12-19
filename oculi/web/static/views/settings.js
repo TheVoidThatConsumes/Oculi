@@ -386,7 +386,7 @@ function vpnProfileRows(profiles, peers = []) {
       p.rotated_from ? `rotated from ${String(p.rotated_from).slice(0, 12)}…` : '',
     ].filter(Boolean).join(' · ');
     return `<tr>
-      <td class="ti">${C.esc(p.name || 'unnamed')}${peers.includes(p.name) ? ' <span class="cst st-ack">connected</span>' : ''}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}${rotation ? ` · ${C.esc(rotation)}` : ''}</div></td>
+      <td class="ti">${C.esc(p.name || 'unnamed')}${active && peers.includes(p.name) ? ' <span class="cst st-ack">connected</span>' : ''}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}${rotation ? ` · ${C.esc(rotation)}` : ''}</div></td>
       <td>${C.esc(kind)}</td>
       <td class="mono dim">${C.esc(p.endpoint || 'not reported')}</td>
       <td>${C.statusPill(state, label)}</td>
@@ -433,7 +433,11 @@ export function vpnPanel(state) {
   </div>`;
   const peerRows = peers.length
     ? peers.map((name) => {
-      const profile = profiles.find((p) => p.name === name) || null;
+      // Names can repeat across rotations: prefer the profile that is
+      // actually usable, never a revoked or already delivered one.
+      const profile = profiles.find((p) => p.name === name
+        && !p.revoked && !p.consumed_at)
+        || profiles.find((p) => p.name === name) || null;
       return `<tr><td class="ti">${C.esc(name)}</td><td>${profile
         ? `${C.esc(profile.kind || 'profile')} · expires ${C.esc(fmtDate(profile.expires_at, 'not reported'))}`
         : '<span class="dim">no matching profile</span>'}</td><td><span class="cst st-ack">connected</span></td><td class="row-actions">${profile
