@@ -1483,3 +1483,4 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .alert-sig{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
 .alert-sub{margin-top:2px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .alert-when{white-space:nowrap;}
+.nowrap{white-space:nowrap;}

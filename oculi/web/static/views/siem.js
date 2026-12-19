@@ -1,6 +1,6 @@
 // views/siem.js — renders from SERVER aggregations (/api/search), not client grouping
 import * as C from '../components.js';
-import { summarizeEvent } from '../lib/format.js';
+import { summarizeEvent, timeAgo } from '../lib/format.js';
 import { vpnPanel } from './settings.js';
 const B = (a) => (a && a.buckets) || [];
 const V = (a) => (a && a.value) || 0;
@@ -479,9 +479,13 @@ export function renderSiem(state, res, geo) {
   const arrow = (k) => sortKey === k ? (state.sort.dir < 0 ? '▾' : '▴') : '';
   const sorted = (k) => sortKey === k ? ' class="sorted"' : '';
   const rows = hits.map((ev, i) => {
-    const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
+    const exact = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
+    const ts = ev.timestamp ? timeAgo(ev.timestamp) : '';
     const sm = summarizeEvent(ev, { mask: true });
-    return `<tr data-idx="${i}" tabindex="0" title="Open event details"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
+    // The collector repeats the event type for most sources; show it once.
+    const collector = ev.source && ev.source !== ev.event_type
+      ? C.esc(ev.source) : '<span class="dim">·</span>';
+    return `<tr data-idx="${i}" tabindex="0" title="Open event details"><td class="dim nowrap" title="${C.esc(exact)}">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${collector}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
   }).join('') || `<tr><td colspan="5" class="empty">no events</td></tr>`;
 
   const pills = types.map((t) => `<span class="pill${state.eventType === t.key ? ' on' : ''}" data-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');

@@ -1006,11 +1006,6 @@ function wireFlowMap() {
       const title = row.getAttribute('title') || '';
       paths.push(`<path class="flow-edge ${kind}" d="${d}" style="stroke-width:${width}" marker-end="url(#flowArrow-${kind})" data-src-key="${esc(row.dataset.flowSrcKey || '')}" data-dst-key="${esc(row.dataset.flowDstKey || '')}"/>`);
       paths.push(`<path class="flow-edge-hit" d="${d}" data-src-key="${esc(row.dataset.flowSrcKey || '')}" data-dst-key="${esc(row.dataset.flowDstKey || '')}"><title>${esc(title)}</title></path>`);
-      if (rows.length <= 8) {
-        const mx = (x1 + x2) / 2;
-        const my = (y1 + y2) / 2 - 7;
-        paths.push(`<text class="flow-edge-count ${kind}" x="${mx.toFixed(1)}" y="${my.toFixed(1)}">${esc(row.dataset.flowCount || '')}</text>`);
-      }
     });
     svg.setAttribute('viewBox', `0 0 ${br.width.toFixed(1)} ${br.height.toFixed(1)}`);
     svg.innerHTML = `<defs>${defs}</defs>${paths.join('')}`;
