@@ -1497,7 +1497,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .vpn-table{table-layout:fixed;}
 .vpn-table tbody td{border-bottom:1px solid var(--border);}
 .vpn-table tbody tr:last-child td{border-bottom:0;}
-.vpn-table th:last-child,.vpn-table td:last-child{width:130px;text-align:right;}
+.vpn-table th:last-child,.vpn-table td:last-child{width:176px;text-align:right;}
 .vpn-table .row-actions{justify-content:flex-end;flex-wrap:nowrap;}
 .vpn-table.peers th:nth-child(1),.vpn-table.peers td:nth-child(1){width:20%;}
 .vpn-table.peers th:nth-child(2),.vpn-table.peers td:nth-child(2){width:48%;}
@@ -1508,4 +1508,5 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .vpn-table.profiles th:nth-child(4),.vpn-table.profiles td:nth-child(4){width:12%;}
 .vpn-table.profiles th:nth-child(5),.vpn-table.profiles td:nth-child(5){width:14%;}
 .vpn-table.profiles th:nth-child(6),.vpn-table.profiles td:nth-child(6){width:14%;}
-.vpn-table td{overflow:hidden;}
+.vpn-table td{overflow:visible;}
+.vpn-table .ti{overflow:hidden;text-overflow:ellipsis;}
