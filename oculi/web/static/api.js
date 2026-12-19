@@ -154,6 +154,16 @@ export async function fetchVpnProfileArtifact(id) {
   });
 }
 
+export async function wyrmActionCapabilities() {
+  return apiFetch('/api/wyrm/actions/capabilities');
+}
+
+export async function startDeviceAction(kind, payload = {}) {
+  return apiFetch(`/api/wyrm/actions/${encodeURIComponent(kind)}`, {
+    method: 'POST', body: payload,
+  });
+}
+
 export async function verifyWyrmVpn() {
   return apiFetch('/api/v1/wyrm/vpn/verify', {
     method: 'POST', body: {}, timeout: 60000,

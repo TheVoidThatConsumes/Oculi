@@ -62,6 +62,29 @@ def _public_peers(value) -> list[str]:
     return out
 
 
+_ACTION_STEPS = 16
+
+
+def _public_action(action: dict) -> dict:
+    """Project an enforcer result onto the agreed metadata fields."""
+    steps = []
+    for step in (action.get("steps") or [])[:_ACTION_STEPS]:
+        if not isinstance(step, dict):
+            continue
+        steps.append({"step": str(step.get("step") or "")[:64],
+                      "ok": bool(step.get("ok")),
+                      "detail": str(step.get("detail") or "")[:200]})
+    return {
+        "action_id": str(action.get("action_id") or "")[:64],
+        "target": str(action.get("target") or "")[:128],
+        "state": str(action.get("state") or "")[:32],
+        "applied_at": action.get("applied_at"),
+        "expires_at": action.get("expires_at"),
+        "undo": bool(action.get("undo")),
+        "steps": steps,
+    }
+
+
 class WyrmControlError(Exception):
     def __init__(self, message: str, status: int = 0):
         super().__init__(message)
@@ -230,6 +253,36 @@ class WyrmControl:
     def open_artifact(self, profile_id: str):
         profile_id = self._profile_id(profile_id)
         return self._request("GET", f"/vpn/profiles/{profile_id}/artifact")
+
+    _ACTIONS = ("block", "unblock", "deauth", "quarantine")
+
+    def action_capabilities(self) -> list[str]:
+        payload = self._json("GET", "/actions/capabilities")
+        rows = payload.get("capabilities") if isinstance(payload, dict) else payload
+        if not isinstance(rows, list):
+            return []
+        return [str(x) for x in rows if str(x) in self._ACTIONS]
+
+    def start_action(self, kind: str, payload: dict) -> dict:
+        if kind not in self._ACTIONS:
+            raise WyrmControlError("invalid action", 400)
+        body = {key: payload.get(key) for key in
+                ("target", "action_id", "mac", "bssid", "vlan", "ttl_s",
+                 "reason", "ticket") if payload.get(key) is not None}
+        result = self._json("POST", f"/actions/{kind}", body)
+        if not isinstance(result, dict):
+            raise WyrmControlError("Wyrmwood returned an invalid action result",
+                                   502)
+        return _public_action(result)
+
+    def action_status(self, action_id: str) -> dict:
+        value = str(action_id or "")
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", value):
+            raise WyrmControlError("invalid action id", 400)
+        result = self._json("GET", f"/actions/{value}")
+        if not isinstance(result, dict):
+            raise WyrmControlError("Wyrmwood returned an invalid action", 502)
+        return _public_action(result)
 
     def verify_vpn(self) -> dict:
         """Ask the local Wyrmwood control API to prove VPN liveness."""

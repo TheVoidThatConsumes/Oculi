@@ -1400,7 +1400,8 @@ function openDeviceDetail(dataset) {
       <a class="btn" href="#/hunting?q=${encodeURIComponent(target)}" data-close-modal>Hunt</a>` : ''}
       ${mac ? '<button class="btn" type="button" data-copy-device>Copy MAC</button>' : ''}
     </div>
-    <div class="detail-grid">${facts.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v || '—')}</b></div>`).join('')}</div>`;
+    <div class="detail-grid">${facts.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v || '—')}</b></div>`).join('')}</div>
+    <div id="deviceActions" class="detail-section"></div>`;
   const copy = body.querySelector('[data-copy-device]');
   if (copy) copy.addEventListener('click', async () => {
     try {
@@ -1412,6 +1413,47 @@ function openDeviceDetail(dataset) {
   });
   body.querySelectorAll('[data-close-modal]').forEach((a) => a.addEventListener('click', () => { modal.hidden = true; }));
   modal.hidden = false;
+  (async () => {
+    const box = document.getElementById('deviceActions');
+    if (!box) return;
+    const res = await api.wyrmActionCapabilities();
+    const caps = (res.ok && res.data && Array.isArray(res.data.capabilities))
+      ? res.data.capabilities : [];
+    if (!caps.length) {
+      box.innerHTML = `<h4>Enforce</h4><div class="mnote">${esc((res.data && res.data.error) || 'Device enforcement is not available in this Wyrmwood build.')}</div>`;
+      return;
+    }
+    const target = ip || mac;
+    const labels = { block: 'Block', unblock: 'Unblock', deauth: 'Kick Wi-Fi', quarantine: 'Quarantine' };
+    box.innerHTML = `<h4>Enforce</h4>
+      <div class="detail-actions">${caps.map((kind) => `<button class="btn${kind === 'block' ? ' danger' : ''}" type="button" data-device-action="${esc(kind)}"${target ? '' : ' disabled'}>${esc(labels[kind] || kind)}</button>`).join('')}</div>
+      <div class="mnote">Actions run on the network-edge enforcer with a TTL, are audited and can be undone. Oculi itself never blocks or kicks anything.</div>`;
+    box.querySelectorAll('[data-device-action]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const kind = button.dataset.deviceAction;
+        const confirmed = await confirmDialog({
+          title: `${labels[kind] || kind} ${target}?`,
+          eyebrow: 'Enforcement',
+          body: `<p>The enforcer will act on <b>${esc(target)}</b> for 15 minutes and record the result.</p>`,
+          confirmLabel: labels[kind] || kind,
+          danger: kind === 'block',
+        });
+        if (!confirmed) return;
+        button.disabled = true;
+        const result = await api.startDeviceAction(kind, {
+          target, mac, ttl_s: 900, reason: 'admin action from device view',
+        });
+        button.disabled = false;
+        if (!result.ok) { C.toast(result.error || 'The action failed.', 'bad', 9000); return; }
+        const data = result.data || {};
+        const steps = (data.steps || [])
+          .map((x) => `${x.step}: ${x.ok ? 'ok' : 'failed'}${x.detail ? ' (' + x.detail + ')' : ''}`)
+          .join('; ');
+        const partial = (data.steps || []).some((x) => !x.ok);
+        C.toast(`Action ${data.action_id || ''} ${data.state || 'submitted'}${steps ? ' · ' + steps : ''}${data.expires_at ? ' · expires ' + data.expires_at : ''}.`, partial ? 'warn' : 'ok', 12000);
+      });
+    });
+  })();
 }
 
 function exportDeviceCsv() {

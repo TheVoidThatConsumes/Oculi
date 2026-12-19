@@ -61,6 +61,15 @@ class _Upstream(BaseHTTPRequestHandler):
         if path == "/api/v1/vpn/profiles":
             self._reply(200, {"profiles": list(self.profiles.values())})
             return
+        if path == "/api/v1/actions/capabilities":
+            self._reply(200, {"capabilities": ["block", "deauth", "bogus"]})
+            return
+        if path.startswith("/api/v1/actions/"):
+            self._reply(200, {"action_id": path.rsplit("/", 1)[-1],
+                              "target": "REDACTED", "state": "applied",
+                              "steps": [{"step": "nft", "ok": True}],
+                              "undo": True})
+            return
         if path == "/api/v1/health":
             self._reply(200, {"status": "ok"})
             return
@@ -93,6 +102,17 @@ class _Upstream(BaseHTTPRequestHandler):
         self._reply(404, {"error": "not found"})
 
     def do_POST(self):  # noqa: N802
+        if self.path.startswith("/api/v1/actions/"):
+            if not self._auth():
+                return
+            body = self._body()
+            self._reply(200, {
+                "action_id": "act-1", "target": body.get("target"),
+                "state": "applied", "undo": True,
+                "steps": [{"step": "nft", "ok": True},
+                          {"step": "deauth", "ok": False,
+                           "detail": "hostapd unavailable"}]})
+            return
         if not self._auth():
             return
         body = self._body()
@@ -477,3 +497,31 @@ def test_enrollment_is_admin_only_and_one_time(proxy):
     assert status == 410
     status, _ = _request(base, "POST", "/enroll/claim", {"code": "ZZZZZZZZ"})
     assert status == 404
+
+
+def test_action_proxy_negotiates_capabilities_and_keeps_step_truth(proxy):
+    base, admin, viewer = proxy
+    status, _ = _request(base, "GET", "/api/wyrm/actions/capabilities",
+                         token=viewer)
+    assert status == 401
+
+    status, body = _request(base, "GET", "/api/wyrm/actions/capabilities",
+                            token=admin)
+    assert status == 200
+    assert body["capabilities"] == ["block", "deauth"]  # unknown verb dropped
+
+    status, body = _request(base, "POST", "/api/wyrm/actions/block",
+                            {"target": "REDACTED", "ttl_s": 900}, admin)
+    assert status == 200
+    assert body["action_id"] == "act-1"
+    assert body["target"] == "REDACTED"
+    # A partial failure is reported per step, never collapsed to success.
+    assert body["steps"][1] == {"step": "deauth", "ok": False,
+                               "detail": "hostapd unavailable"}
+
+    status, _ = _request(base, "POST", "/api/wyrm/actions/rm-rf", {}, admin)
+    assert status == 400
+
+    status, body = _request(base, "GET", "/api/wyrm/actions/act-1",
+                            token=admin)
+    assert status == 200 and body["action_id"] == "act-1"

@@ -1509,6 +1509,32 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                              "coverage": coverage})
         elif path == "/api/status":
             self._json(200, self._status())
+        elif path == "/api/wyrm/actions/capabilities":
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                self._json(200, {"capabilities": [], "configured": False,
+                                 "error": "Wyrmwood local control API is not configured"}); return
+            try:
+                caps = client.action_capabilities()
+            except WyrmControlError as exc:
+                self._json(501 if exc.status in (0, 404, 405, 501) else (exc.status or 503),
+                           {"capabilities": [], "configured": True,
+                            "error": str(exc)}); return
+            self._json(200, {"capabilities": caps, "configured": True}); return
+        elif path.startswith("/api/wyrm/actions/") and path != "/api/wyrm/actions/":
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
+            action_id = path[len("/api/wyrm/actions/"):].strip("/")
+            try:
+                result = client.action_status(action_id)
+            except WyrmControlError as exc:
+                self._json(exc.status or 503, {"error": str(exc)}); return
+            self._json(200, result); return
         elif path == "/api/wyrm/profiles":
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -2031,6 +2057,30 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 "expires_at": time.strftime(
                     "%Y-%m-%dT%H:%M:%SZ", time.gmtime(expires)),
             }); return
+
+        if path.startswith("/api/wyrm/actions/"):
+            if not self._ok("admin"):
+                self._json(401, {"error": "unauthorized"}); return
+            kind = path[len("/api/wyrm/actions/"):].strip("/")
+            client = getattr(self, "wyrm_control", None)
+            if not client or not client.configured:
+                self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid JSON"}); return
+            if not isinstance(body, dict):
+                self._json(400, {"error": "JSON object required"}); return
+            try:
+                result = client.start_action(kind, body)
+            except WyrmControlError as exc:
+                self._json(exc.status or 503, {"error": str(exc)}); return
+            self._audit("wyrm_action", target=str(result.get("action_id") or kind),
+                        critical=True,
+                        detail={"kind": kind, "device": result.get("target"),
+                                "state": result.get("state")})
+            self._json(200, result); return
 
         if path == "/api/reports":
             if not self._ok("save_search"):
