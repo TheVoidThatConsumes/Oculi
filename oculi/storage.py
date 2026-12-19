@@ -43,6 +43,12 @@ _SOURCE_STALE_AFTER = {
 }
 
 
+def _day_aligned(value) -> bool:
+    """True when a bound falls on a UTC day boundary (or is absent)."""
+    return not value or bool(re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T00:00:00Z", str(value)))
+
+
 def valid_field(field: str) -> bool:
     return bool(_FIELD_RE.fullmatch(str(field or "")))
 
@@ -133,6 +139,36 @@ class Storage:
             "CREATE INDEX IF NOT EXISTS idx_events_health "
             "ON events(source, host, json_extract(payload, '$.sensor_id'), ts)"
         )
+        # Exact daily counts by dimension. Kept in step with inserts and
+        # retention so wide-range aggregations do not need to sample.
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS daily_stats (
+                day        TEXT NOT NULL,
+                source     TEXT NOT NULL,
+                host       TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                tenant     TEXT NOT NULL DEFAULT 'default',
+                n          INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, source, host, event_type, tenant)
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_daily_stats_tenant "
+            "ON daily_stats(tenant, day)"
+        )
+        # One atomic statement: an interrupted backfill rolls back instead of
+        # leaving a partial rollup that looks complete.
+        if (self._conn.execute("SELECT 1 FROM events LIMIT 1").fetchone()
+                and not self._conn.execute(
+                    "SELECT 1 FROM daily_stats LIMIT 1").fetchone()):
+            self._conn.execute(
+                "INSERT INTO daily_stats(day, source, host, event_type, tenant, n) "
+                "SELECT substr(ts,1,10), source, host, event_type, tenant, COUNT(*) "
+                "FROM events GROUP BY 1,2,3,4,5"
+            )
+            self._conn.commit()
         try:
             self._conn.execute("ALTER TABLE events ADD COLUMN event_id TEXT")
         except sqlite3.OperationalError:
@@ -591,7 +627,22 @@ class Storage:
                 json.dumps(event),
             ),
         )
-        return cur.lastrowid if cur.rowcount else 0
+        if not cur.rowcount:
+            return 0
+        self._conn.execute(
+            "INSERT INTO daily_stats(day, source, host, event_type, tenant, n) "
+            "VALUES (?, ?, ?, ?, ?, 1) "
+            "ON CONFLICT(day, source, host, event_type, tenant) "
+            "DO UPDATE SET n = n + 1",
+            (
+                str(event.get("timestamp", ""))[:10],
+                str(event.get("source", "unknown")),
+                str(event.get("host", "unknown")),
+                str(event.get("event_type", "unknown")),
+                str(event.get("tenant") or "default")[:64],
+            ),
+        )
+        return cur.lastrowid
 
     def insert(self, event: dict[str, Any]) -> int:
         """Store a normalized event, notify SSE subscribers, return row id.
@@ -791,6 +842,8 @@ class Storage:
         """Delete archived hot-tier events; caller must persist the archive."""
         with self._lock:
             cur = self._conn.execute("DELETE FROM events WHERE ts < ?", (before,))
+            self._conn.execute(
+                "DELETE FROM daily_stats WHERE day < ?", (str(before)[:10],))
             self._conn.commit()
             try:
                 self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -861,6 +914,8 @@ class Storage:
         )
         with self._lock:
             cur = self._conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
+            self._conn.execute(
+                "DELETE FROM daily_stats WHERE day < ?", (cutoff[:10],))
             # Attachments are larger than event rows; keep them under the same
             # retention window so evidence storage cannot grow forever.
             self._conn.execute(
@@ -1200,6 +1255,35 @@ class Storage:
                 params + [int(size), int(offset)],
             ).fetchall()
             agg_list = list(aggs or [])
+            rollup_aggs: dict = {}
+            if (agg_list and q is None and not filters and not ack_status
+                    and event_type is None and not event_types
+                    and not source and not host
+                    and _day_aligned(since) and _day_aligned(until)
+                    and all(a.get("type") == "terms"
+                            and a.get("field") in ("source", "host", "event_type")
+                            for a in agg_list)):
+                tenant_sql, tenant_params = self._tenant_clause(tenant)
+                rwhere, rparams = [], list(tenant_params)
+                if tenant_sql:
+                    rwhere.append(tenant_sql)
+                if since:
+                    rwhere.append("day >= ?"); rparams.append(str(since)[:10])
+                if until:
+                    rwhere.append("day <= ?"); rparams.append(str(until)[:10])
+                clause = ("WHERE " + " AND ".join(rwhere)) if rwhere else ""
+                for a in agg_list:
+                    try:
+                        lim = min(1000, max(1, int(a.get("size", 10))))
+                    except (TypeError, ValueError):
+                        lim = 10
+                    field = a["field"]
+                    rowsr = self._conn.execute(
+                        f"SELECT {field} AS k, SUM(n) AS c FROM daily_stats "
+                        f"{clause} GROUP BY k ORDER BY c DESC LIMIT ?",
+                        rparams + [lim]).fetchall()
+                    rollup_aggs[str(a.get("name"))] = {"buckets": [
+                        {"key": k, "count": int(c)} for k, c in rowsr]}
             sampled = bool(agg_list) and total > self._agg_scan_cap
             if sampled:
                 agg_source = ("(SELECT * FROM events " + where()
@@ -1210,12 +1294,18 @@ class Storage:
                     return ("WHERE " + extra) if extra else ""
             else:
                 agg_source, agg_params, agg_where = "events", params, where
-            if len(agg_list) > 1:
+            for name, value in rollup_aggs.items():
+                out_aggs[name] = value
+            # Aggregations the rollup already answered exactly are not
+            # recomputed from the raw events.
+            remaining = [a for a in agg_list
+                         if a.get("name") not in rollup_aggs]
+            if len(remaining) > 1:
                 out_aggs.update(self._aggregate_all(
-                    agg_list, agg_source, agg_where, agg_params, interval,
+                    remaining, agg_source, agg_where, agg_params, interval,
                     sampled))
             else:
-                for a in agg_list:
+                for a in remaining:
                     try:
                         out_aggs[a.get("name")] = self._flag_sampled(
                             self._aggregate(self._conn, a, agg_source,

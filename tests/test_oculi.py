@@ -442,19 +442,49 @@ def test_large_aggregations_are_bounded_and_flagged(tmp_path: Path):
     with Storage(tmp_path / "sampled.db") as s:
         s._agg_scan_cap = 3
         for i in range(5):
-            s.insert(_ev("dns" if i < 4 else "flow",
-                         f"2026-12-15T10:0{i}:00Z", {}, host=f"h{i}"))
+            s.insert(_ev("dns", f"2026-12-15T10:0{i}:00Z",
+                         {"src_ip": f"10.0.0.{i}"}))
         res = s.search(size=0, aggs=[
-            {"name": "types", "type": "terms", "field": "event_type"},
-            {"name": "hosts", "type": "terms", "field": "host"},
+            {"name": "srcs", "type": "terms", "field": "data.src_ip"},
+            {"name": "dsts", "type": "terms", "field": "data.dest_ip"},
         ])
-        agg = res["aggregations"]["types"]
+        agg = res["aggregations"]["srcs"]
         assert agg["sampled"] is True
         assert agg["sample_size"] == 3
-        # Newest three events: flow (i=4), dns (i=3), dns (i=2).
-        assert {b["key"]: b["count"] for b in agg["buckets"]} == {
-            "dns": 2, "flow": 1}
+        assert sum(b["count"] for b in agg["buckets"]) == 3
         assert res["total"] == 5           # the total stays exact
-        exact = s.search(event_type="flow", size=0, aggs=[
+        # Rollup-backed fields stay exact and unsampled under the same cap.
+        rolled = s.search(size=0, aggs=[
             {"name": "types", "type": "terms", "field": "event_type"}])
-        assert "sampled" not in exact["aggregations"]["types"]
+        assert "sampled" not in rolled["aggregations"]["types"]
+        assert {b["key"]: b["count"]
+                for b in rolled["aggregations"]["types"]["buckets"]} == {"dns": 5}
+        s.insert(_ev("flow", "2026-12-15T11:00:00Z", {"src_ip": "10.1.0.1"}))
+        small = s.search(event_type="flow", size=0, aggs=[
+            {"name": "srcs", "type": "terms", "field": "data.src_ip"}])
+        assert "sampled" not in small["aggregations"]["srcs"]
+
+
+def test_day_aligned_terms_use_the_exact_rollup(tmp_path: Path):
+    with Storage(tmp_path / "rollup.db") as s:
+        for i in range(6):
+            s.insert(_ev("dns" if i % 2 else "flow",
+                         f"2026-12-15T10:0{i}:00Z", {}, host=f"h{i % 2}"))
+        s.insert(_ev("dns", "2026-12-14T10:00:00Z", {}, host="old"))
+        # A duplicate id must not inflate the rollup.
+        dup = _ev("dns", "2026-12-15T11:00:00Z", {})
+        dup["id"] = "fixed-id"
+        assert s.insert(dup)
+        assert s.insert(dup) == 0
+
+        res = s.search(since="2026-12-15T00:00:00Z", size=0, aggs=[
+            {"name": "types", "type": "terms", "field": "event_type"}])
+        buckets = {b["key"]: b["count"] for b in res["aggregations"]["types"]["buckets"]}
+        assert buckets == {"dns": 4, "flow": 3}
+
+        # A mid-day window is not day aligned: it falls back to the raw scan.
+        res2 = s.search(since="2026-12-15T10:03:00Z", size=0, aggs=[
+            {"name": "types", "type": "terms", "field": "event_type"}])
+        buckets2 = {b["key"]: b["count"] for b in res2["aggregations"]["types"]["buckets"]}
+        # Includes the dns event at 11:00, which is outside the window.
+        assert buckets2 == {"dns": 3, "flow": 1}
