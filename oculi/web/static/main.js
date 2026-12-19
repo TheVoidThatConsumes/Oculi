@@ -1377,6 +1377,59 @@ function openNetworkNode(n) {
   modal.hidden = false;
 }
 
+function openDeviceDetail(dataset) {
+  const modal = document.getElementById('flyout');
+  if (!modal) return;
+  const mac = dataset.deviceMac || '';
+  const ip = dataset.deviceIp || '';
+  const host = dataset.deviceHost || '';
+  document.getElementById('flyKicker').textContent = 'Observed device';
+  document.getElementById('flyTitle').textContent = host || ip || mac || 'Device';
+  const target = ip || mac;
+  const facts = [
+    ['MAC', mac], ['IP', ip], ['Hostname', host],
+    ['Kind', dataset.deviceKind], ['Vendor', dataset.deviceVendor],
+    ['SSID', dataset.deviceSsid], ['Interface', dataset.deviceIface],
+    ['State', dataset.deviceState], ['Last seen', dataset.deviceLast],
+  ];
+  const body = document.getElementById('flyBody');
+  body.innerHTML = `<div class="detail-meta">Merged from Oculi collectors</div>
+    <div class="detail-actions">
+      ${target ? `<a class="btn" href="#/events?q=${encodeURIComponent(target)}" data-close-modal>Filter events</a>
+      <a class="btn" href="#/alerts?q=${encodeURIComponent(target)}" data-close-modal>Open alerts</a>
+      <a class="btn" href="#/hunting?q=${encodeURIComponent(target)}" data-close-modal>Hunt</a>` : ''}
+      ${mac ? '<button class="btn" type="button" data-copy-device>Copy MAC</button>' : ''}
+    </div>
+    <div class="detail-grid">${facts.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v || '—')}</b></div>`).join('')}</div>`;
+  const copy = body.querySelector('[data-copy-device]');
+  if (copy) copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(mac);
+      C.toast('MAC copied.', 'ok');
+    } catch (_) {
+      C.toast('Clipboard access was denied.', 'warn');
+    }
+  });
+  body.querySelectorAll('[data-close-modal]').forEach((a) => a.addEventListener('click', () => { modal.hidden = true; }));
+  modal.hidden = false;
+}
+
+function exportDeviceCsv() {
+  const rows = [...document.querySelectorAll('#app tbody tr[data-device]')];
+  if (!rows.length) { C.toast('No devices to export.', 'warn'); return; }
+  const fields = ['mac', 'ip', 'host', 'kind', 'vendor', 'ssid', 'iface', 'state', 'last'];
+  const key = (f) => 'device' + f[0].toUpperCase() + f.slice(1);
+  const cell = (value) => '"' + String(value || '').replace(/"/g, '""') + '"';
+  const lines = [fields.join(',')]
+    .concat(rows.map((r) => fields.map((f) => cell(r.dataset[key(f)])).join(',')));
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'devices.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 function openNetworkPair(p) {
   const modal = document.getElementById('flyout');
   if (!modal) return;
@@ -2453,6 +2506,10 @@ function onClick(e) {
     })();
     return;
   }
+  const deviceRow = e.target.closest('#app tbody tr[data-device]');
+  if (deviceRow) { openDeviceDetail(deviceRow.dataset); return; }
+  const deviceExport = e.target.closest('[data-device-export]');
+  if (deviceExport) { exportDeviceCsv(); return; }
   const arow = e.target.closest('#app tbody tr[data-aidx]');
   if (arow) {
     const i = parseInt(arow.dataset.aidx, 10);
@@ -2924,7 +2981,7 @@ async function boot() {
           if (sortTh) { e.preventDefault(); sortTh.click(); return; }
           const interactive = target && target.closest && target.closest('input,button,a,select,textarea,[role="button"]');
           if (interactive) return;
-          const row = target && target.closest && target.closest('tr[data-eidx],tr[data-aidx],tr[data-cidx],tr[data-idx],tr[data-hidx],tr[data-finding-id],tr[data-v1cid]');
+          const row = target && target.closest && target.closest('tr[data-eidx],tr[data-aidx],tr[data-cidx],tr[data-idx],tr[data-hidx],tr[data-finding-id],tr[data-v1cid],tr[data-device]');
           if (row) { e.preventDefault(); row.click(); }
         }
       }

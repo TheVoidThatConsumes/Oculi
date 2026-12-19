@@ -109,10 +109,11 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
     # values. Keep this inventory narrow and reviewed. The VPN dialogs add
     # five reviewed sinks for issue, rotate, replacement, revoke and the
     # one-time sheet link (whose QR is an image, never markup). The
-    # first-class case detail adds one sink in main.js; every interpolated
-    # case, alert, observable, and activity value passes through esc().
+    # first-class case detail and the device detail add two sinks in
+    # main.js; every interpolated case, alert, observable, activity and
+    # device value passes through esc().
     assert counts == {
-        "main.js": 14,
+        "main.js": 15,
         "views/protection.js": 6,
         "views/settings.js": 12,
     }
