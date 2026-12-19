@@ -369,7 +369,7 @@ function vpnProfileState(profile) {
   return ['yes', 'active'];
 }
 
-function vpnProfileRows(profiles) {
+function vpnProfileRows(profiles, peers = []) {
   return profiles.map((p, i) => {
     const [state, label] = vpnProfileState(p);
     const active = state === 'yes' && label === 'active';
@@ -386,7 +386,7 @@ function vpnProfileRows(profiles) {
       p.rotated_from ? `rotated from ${String(p.rotated_from).slice(0, 12)}…` : '',
     ].filter(Boolean).join(' · ');
     return `<tr>
-      <td class="ti">${C.esc(p.name || 'unnamed')}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}${rotation ? ` · ${C.esc(rotation)}` : ''}</div></td>
+      <td class="ti">${C.esc(p.name || 'unnamed')}${peers.includes(p.name) ? ' <span class="cst st-ack">connected</span>' : ''}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}${rotation ? ` · ${C.esc(rotation)}` : ''}</div></td>
       <td>${C.esc(kind)}</td>
       <td class="mono dim">${C.esc(p.endpoint || 'not reported')}</td>
       <td>${C.statusPill(state, label)}</td>
@@ -414,11 +414,25 @@ export function vpnPanel(state) {
     return C.panel('VPN profiles', C.callout('bad', 'VPN profiles unavailable',
       C.esc(vpn.error || 'The profile request failed.'), refreshAction()));
   }
+  const health = (state.wyrm || {}).health || {};
+  const live = (((health.data || {}).health || {}).vpn) || {};
+  const peers = Array.isArray(live.connected_peers) ? live.connected_peers : [];
+  const liveState = String(live.live_state || live.state || 'unknown');
+  const saCount = live.sa_count;
+  const liveLine = `<div class="vpn-live"><span class="cst ${liveState === 'up' ? 'st-ack' : 'st-open'}">${C.esc(liveState)}</span>
+    ${saCount != null ? `<b>${C.esc(String(saCount))}</b> established SA${Number(saCount) === 1 ? '' : 's'}` : ''}
+    <span class="dim">${peers.length
+      ? '· ' + peers.map(C.esc).join(', ')
+      : '· peer identity not reported by this Wyrmwood build'}</span>
+    <span class="dim">${health.timestamp ? `· heartbeat ${C.esc(timeAgo(health.timestamp))}` : '· no heartbeat'}</span>
+  </div>`;
   return C.panel('VPN profiles', `
+    ${liveLine}
     ${profiles.length
-      ? `<table><thead><tr><th>Profile</th><th>Type</th><th>Endpoint</th><th>Status</th><th>Issued</th><th>Expires</th><th></th></tr></thead><tbody>${vpnProfileRows(profiles)}</tbody></table>`
+      ? `<table><thead><tr><th>Profile</th><th>Type</th><th>Endpoint</th><th>Status</th><th>Issued</th><th>Expires</th><th></th></tr></thead><tbody>${vpnProfileRows(profiles, peers)}</tbody></table>`
       : C.empty('No VPN profiles have been issued.')}
-    <div class="mnote">Profiles are issued and rotated on this LAN. Show credentials creates a short-lived one-time enrollment code for the device: Oculi does not store or log the credentials, and Wyrmwood removes the artifact after the first view. No PSKs are printed or sent through chat.</div>`,
+    <div class="mnote">Profiles are issued and rotated on this LAN. Show credentials creates a short-lived one-time enrollment code for the device: Oculi does not store or log the credentials, and Wyrmwood removes the artifact after the first view. No PSKs are printed or sent through chat.</div>
+    <div class="mnote">Oculi observes and hands you evidence; it does not block, quarantine or kick devices. Enforcement stays on the router, AP or firewall. Revoking a profile here is an explicit administrator action, not an automatic response.</div>`,
     '',
     `<button type="button" class="btn pri" data-vpn-issue>Issue profile</button>`);
 }
