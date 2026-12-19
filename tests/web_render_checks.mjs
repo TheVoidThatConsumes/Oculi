@@ -113,13 +113,21 @@ assert.ok(!siemHtml.includes('Wireless &amp; edge'), 'overview still embeds Wyrm
 
 const wyrmHtml = renderWyrmwood({
   range: 'today',
+  deviceLabels: { 'aa:bb:cc:dd:ee:01': { label: 'router', allow: true } },
   vpn: { status: 'ok', profiles: [{
     id: 'a'.repeat(32), name: 'tablet', kind: 'ikev2-psk',
     created_at: '2026-12-15T10:00:00Z', expires_at: '2027-12-15T10:00:00Z',
     consumed_at: null, revoked: false }] },
   wyrm: {
     alerts: { total: 0, hits: [], aggregations: {} },
-    status: { sources: [] }, health: null, devices: null,
+    status: { sources: [] }, health: null,
+    devices: {
+      hits: [{ event_type: 'inventory', source: 'wyrm-devices', host: 'h',
+        timestamp: '2026-12-19T10:00:00Z',
+        data: { device: { mac: 'aa:bb:cc:dd:ee:01', kind: 'ap', vendor: 'x',
+          stable: true, ssid: 'net', last_seen: '2026-12-19T10:00:00Z' } } }],
+      aggregations: { unique: { value: 1 } },
+    },
   },
 });
 assert.ok(wyrmHtml.includes('Edge operations'));
@@ -293,6 +301,8 @@ assert.ok(wyrmHtml.includes('data-vpn-enroll='),
   'Wyrmwood console lacks the VPN device credentials action');
 assert.ok(wyrmHtml.includes('Connected peers'),
   'VPN panel lacks the connected peers table');
+assert.ok(wyrmHtml.includes('router'), 'device label missing from the inventory');
+assert.ok(wyrmHtml.includes('unknown'), 'unlabelled devices are not marked');
 assert.ok(!renderSettings({ ...settingsState, settingsSub: 'sensors' })
   .includes('VPN profiles'), 'VPN profiles still sit under Settings');
 const protectionHtml = renderProtection(settingsState);

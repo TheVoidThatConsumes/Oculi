@@ -1510,3 +1510,4 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .vpn-table.profiles th:nth-child(6),.vpn-table.profiles td:nth-child(6){width:14%;}
 .vpn-table td{overflow:visible;}
 .vpn-table .ti{overflow:hidden;text-overflow:ellipsis;}
+.cst.plain{background:var(--surface-3);color:var(--muted);}

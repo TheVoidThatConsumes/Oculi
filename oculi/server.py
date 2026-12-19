@@ -2787,6 +2787,13 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         return tabs
 
     def _control_get(self, path: str) -> None:
+        if path == "/api/v1/devices/labels":
+            if not self._ok("read"):
+                self._json(401, {"error": "unauthorized"}); return
+            from .devicelabels import DeviceLabels
+            store = DeviceLabels(
+                Path(str(self.auth.users_file)).parent / "device-labels.json")
+            self._json(200, {"labels": store.load()}); return
         if path == "/api/v1/cases":
             if not self._ok("read"):
                 self._json(401, {"error": "unauthorized"}); return
@@ -3065,6 +3072,23 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if not self._ok("admin"):
             self._json(401, {"error": "unauthorized"}); return
+        if path.startswith("/api/v1/devices/labels/"):
+            if not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            mac = path[len("/api/v1/devices/labels/"):].strip("/")
+            from .devicelabels import DeviceLabels
+            store = DeviceLabels(
+                Path(str(self.auth.users_file)).parent / "device-labels.json")
+            try:
+                record = store.set(
+                    mac, label=body.get("label"), allow=body.get("allow"),
+                    actor=self._actor())
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            self._audit("device_label_set", target=mac[:100],
+                        detail={"allow": record.get("allow"),
+                                "label": record.get("label")})
+            self._json(200, {"mac": mac.lower(), "label": record}); return
         if path == "/api/v1/system/setup/draft":
             try:
                 self._json(200, {"draft": setupdraft.save(body)})
@@ -3340,6 +3364,20 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             body = {}
         if not isinstance(body, dict):
             body = {}
+        if path.startswith("/api/v1/devices/labels/"):
+            if self.auth.enforced and not self._ok("save_search"):
+                self._json(401, {"error": "unauthorized"}); return
+            mac = path[len("/api/v1/devices/labels/"):].strip("/")
+            from .devicelabels import DeviceLabels
+            store = DeviceLabels(
+                Path(str(self.auth.users_file)).parent / "device-labels.json")
+            try:
+                removed = store.remove(mac)
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)}); return
+            if removed:
+                self._audit("device_label_remove", target=mac[:100])
+            self._json(200, {"removed": removed}); return
         if path == "/api/v1/system/setup/draft":
             if self.auth.enforced and not self._ok("admin"):
                 self._json(401, {"error": "unauthorized"}); return

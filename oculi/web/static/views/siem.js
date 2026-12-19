@@ -334,14 +334,16 @@ function edgeSection(state) {
       <td>${C.esc(sig.key)}</td><td class="dim">${C.esc(alert.category || '—')}</td>
       <td class="num">${C.esc(String(sig.count))}</td></tr>`;
   }).join('') : '<tr><td colspan="4" class="empty">No wireless signatures in this window.</td></tr>';
+  const deviceLabels = state.deviceLabels || {};
   const deviceRows = devices.map((ev) => {
     const d = (ev.data || {}).device || {};
+    const lab = deviceLabels[String(d.mac || '').toLowerCase()] || null;
     const attrs = [
       ['mac', d.mac], ['ip', d.ip], ['host', d.hostname], ['kind', d.kind],
       ['vendor', d.vendor], ['ssid', d.ssid || (d.ssids || []).join(', ')],
       ['state', d.state], ['iface', d.interface], ['last', d.last_seen],
     ].map(([key, value]) => `data-device-${key}="${C.esc(String(value || ''))}"`).join(' ');
-    return `<tr class="device-row" tabindex="0" data-device="1" ${attrs} title="Open device details"><td><span class="mono">${C.esc(d.mac || '')}</span></td><td class="mono dim">${C.esc(d.ip || '—')}</td><td>${C.esc(d.hostname || '—')}</td><td>${C.esc(d.kind || '')}</td><td>${C.esc(d.vendor || '—')}</td><td>${C.esc(d.ssid || (d.ssids || []).join(', ') || '—')}</td><td class="dim">${C.esc(wyrmAge(d.last_seen))}</td><td class="num">${C.esc(String(((d.counters || {}).frames) || 0))}</td></tr>`;
+    return `<tr class="device-row" tabindex="0" data-device="1" ${attrs} title="Open device details"><td><span class="mono">${C.esc(d.mac || '')}</span> ${lab ? `<span class="cst ${lab.allow ? 'st-ack' : 'st-open'}">${C.esc(lab.label || (lab.allow ? 'known' : 'tagged'))}</span>` : '<span class="cst plain">unknown</span>'}</td><td class="mono dim">${C.esc(d.ip || '—')}</td><td>${C.esc(d.hostname || '—')}</td><td>${C.esc(d.kind || '')}</td><td>${C.esc(d.vendor || '—')}</td><td>${C.esc(d.ssid || (d.ssids || []).join(', ') || '—')}</td><td class="dim">${C.esc(wyrmAge(d.last_seen))}</td><td class="num">${C.esc(String(((d.counters || {}).frames) || 0))}</td></tr>`;
   }).join('') || `<tr><td colspan="8" class="empty">${devicesLoading ? 'Loading device inventory…' : 'No device inventory yet.'}</td></tr>`;
   const peerRows = groups.filter((g) => g.kind === 'VPN' || g.kind === 'HONEY').slice(0, 10).map((g) => `<tr><td>${C.esc(g.kind)}</td><td class="mono">${C.esc(g.entity)}</td><td>${C.esc(g.signature)}</td><td class="dim">${C.esc(wyrmAge(g.last))}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No VPN or honeypot peers in this window.</td></tr>';
   const healthRows = sensors.length ? sensors.map((sensor) => `<tr>

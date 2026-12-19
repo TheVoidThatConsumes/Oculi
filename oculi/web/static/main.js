@@ -168,6 +168,9 @@ async function loadRoute(background = false) {
   if (s().view === 'wyrmwood') {
     store.set({ wyrm: s().wyrm && !s().wyrm.error ? s().wyrm : undefined });
     loadVpnProfiles().catch(() => {});
+    api.deviceLabels().then((res) => {
+      if (res.ok && res.data) store.set({ deviceLabels: res.data.labels || {} });
+    }).catch(() => {});
     const wyrm = await loadWyrmwood(true);
     store.set({ wyrm: wyrm || { error: 'Wyrmwood is not connected' } });
     return;
@@ -1404,6 +1407,7 @@ function openDeviceDetail(dataset) {
   document.getElementById('flyKicker').textContent = 'Observed device';
   document.getElementById('flyTitle').textContent = host || ip || mac || 'Device';
   const target = ip || mac;
+  const currentLabel = ((s().deviceLabels || {})[mac.toLowerCase()]) || null;
   const facts = [
     ['MAC', mac], ['IP', ip], ['Hostname', host],
     ['Kind', dataset.deviceKind], ['Vendor', dataset.deviceVendor],
@@ -1419,7 +1423,16 @@ function openDeviceDetail(dataset) {
       ${mac ? '<button class="btn" type="button" data-copy-device>Copy MAC</button>' : ''}
     </div>
     <div class="detail-grid">${facts.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v || '—')}</b></div>`).join('')}</div>
-    <div id="deviceActions" class="detail-section"></div>`;
+    <div id="deviceActions" class="detail-section"></div>
+    <div class="detail-section"><h4>Device label</h4>
+      <form id="deviceLabelForm" class="caseform">
+        <div class="cfrow">
+          <label>Label<input id="deviceLabelText" class="search" maxlength="64" value="${esc((currentLabel && currentLabel.label) || '')}" placeholder="e.g. living-room TV"></label>
+          <label class="fldrow"><input type="checkbox" id="deviceAllow"${currentLabel && currentLabel.allow ? ' checked' : ''}> Allowlisted</label>
+        </div>
+        <div class="cfactions"><button class="btn pri" type="submit">Save label</button><button class="btn" type="button" id="deviceLabelClear">Clear</button><span id="deviceLabelMsg" class="loginerr"></span></div>
+      </form>
+    </div>`;
   const copy = body.querySelector('[data-copy-device]');
   if (copy) copy.addEventListener('click', async () => {
     try {
@@ -1431,6 +1444,30 @@ function openDeviceDetail(dataset) {
   });
   body.querySelectorAll('[data-close-modal]').forEach((a) => a.addEventListener('click', () => { modal.hidden = true; }));
   modal.hidden = false;
+  const labelForm = document.getElementById('deviceLabelForm');
+  if (labelForm && mac) {
+    labelForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const label = (document.getElementById('deviceLabelText').value || '').trim();
+      const allow = document.getElementById('deviceAllow').checked;
+      const res = await api.setDeviceLabel(mac, { label, allow });
+      const msg = document.getElementById('deviceLabelMsg');
+      if (!res.ok) { if (msg) msg.textContent = res.error || 'Could not save.'; return; }
+      const next = { ...(s().deviceLabels || {}) };
+      const key = mac.toLowerCase();
+      if (res.data && res.data.label) next[key] = res.data.label; else delete next[key];
+      store.set({ deviceLabels: next });
+      C.toast('Device label saved.', 'ok');
+    });
+    document.getElementById('deviceLabelClear').addEventListener('click', async () => {
+      const res = await api.removeDeviceLabel(mac);
+      if (!res.ok) return;
+      const next = { ...(s().deviceLabels || {}) };
+      delete next[mac.toLowerCase()];
+      store.set({ deviceLabels: next });
+      C.toast('Device label cleared.', 'ok');
+    });
+  }
   (async () => {
     const box = document.getElementById('deviceActions');
     if (!box) return;

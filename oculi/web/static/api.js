@@ -154,6 +154,22 @@ export async function fetchVpnProfileArtifact(id) {
   });
 }
 
+export async function deviceLabels() {
+  return apiFetch('/api/v1/devices/labels');
+}
+
+export async function setDeviceLabel(mac, payload) {
+  return apiFetch(`/api/v1/devices/labels/${encodeURIComponent(mac)}`, {
+    method: 'POST', body: payload,
+  });
+}
+
+export async function removeDeviceLabel(mac) {
+  return apiFetch(`/api/v1/devices/labels/${encodeURIComponent(mac)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function wyrmActionCapabilities() {
   return apiFetch('/api/wyrm/actions/capabilities');
 }
