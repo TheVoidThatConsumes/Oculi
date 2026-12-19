@@ -171,6 +171,14 @@ export async function setupDraft() {
   return apiFetch('/api/v1/system/setup/draft');
 }
 
+export async function applySetupDraft() {
+  return apiFetch('/api/v1/system/setup/draft/apply', { method: 'POST', body: {} });
+}
+
+export async function discardSetupDraft() {
+  return apiFetch('/api/v1/system/setup/draft', { method: 'DELETE' });
+}
+
 export async function saveSetupDraft(draft) {
   return apiFetch('/api/v1/system/setup/draft', { method: 'PUT', body: draft || {} });
 }

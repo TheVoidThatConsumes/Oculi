@@ -3008,6 +3008,22 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             except (OSError, ValueError) as exc:
                 self._json(400, {"error": str(exc)})
             return
+        if path == "/api/v1/system/setup/draft/apply":
+            config_path = getattr(self, "config_path", None)
+            if not config_path:
+                self._json(501, {"error": "server config path is unknown"})
+                return
+            try:
+                report = setupdraft.apply_to_config(
+                    setupdraft.load(), config_path)
+            except (OSError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            self._audit("setup_draft_apply", target="config", critical=True,
+                        detail={"applied": report["applied"],
+                                "skipped": report["skipped"]})
+            self._json(200, report)
+            return
         live_cutover = path == "/api/v1/admin/protection/live-restore"
         sensitive = (path == "/api/v1/admin/identity/users"
                      or path == "/api/v1/admin/protection/restore"
@@ -3939,6 +3955,7 @@ def run(config_path: str) -> None:
         http_handler.idp_upstream = (
             str(web_cfg.get("idp_upstream") or "").strip() or None
         )
+        http_handler.config_path = config_path
         http_handler.enroll_base_url = (
             str(web_cfg.get("enroll_base_url") or "").strip().rstrip("/")
             or None

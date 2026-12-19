@@ -247,3 +247,35 @@ def test_corrupt_draft_is_reported_but_can_be_replaced(tmp_path: Path):
     saved = setupdraft.save({"hostname": "fresh.example"}, path)
     assert saved["hostname"] == "fresh.example"
     assert setupdraft.load(path)["hostname"] == "fresh.example"
+
+
+def test_apply_merges_safe_fields_and_skips_the_listener(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+
+    from oculi import setupdraft
+
+    monkeypatch.setattr(setupdraft, "DRAFT_FILE", tmp_path / "draft.json")
+    setupdraft.save({"retention_days": 21})
+    cfg = tmp_path / "server.json"
+    cfg.write_text(json.dumps({
+        "listen": "127.0.0.1:6969",
+        "http_listen": "127.0.0.1:7777",
+        "storage": {"path": str(tmp_path / "events.db")},
+    }))
+    draft = {"configured": True,
+             "tls": {"hostname": "oculi.lan", "listen_host": "0.0.0.0",
+                     "port": 443},
+             "data": {"retention_days": 21, "storage_backend": "sqlite"}}
+
+    report = setupdraft.apply_to_config(draft, cfg)
+    merged = json.loads(cfg.read_text())
+    assert merged["storage"]["retention_days"] == 21
+    assert merged["storage"]["backend"] == "sqlite"
+    assert merged["web"]["canonical_host"] == "oculi.lan"
+    # A non-loopback listener and a privileged port are never applied.
+    assert merged["http_listen"] == "127.0.0.1:7777"
+    assert any("listener" in item for item in report["skipped"])
+    assert report["restart_required"] is True
+    assert Path(report["backup"]).stat().st_mode & 0o777 == 0o600
+    assert setupdraft.load()["configured"] is False

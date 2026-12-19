@@ -745,7 +745,8 @@ function completionScreen(state, data) {
     <h2>Setup complete</h2>
     <p>An administrator is recorded by the control plane. Optional stages can be finished from Settings at any time.</p>
     ${drafts ? C.callout('warn', 'Saved drafts are not applied',
-      'The Network/TLS and Data & protection drafts are stored on the server but have not changed the live configuration. Apply them from the installer or Settings › Protection, then refresh this page.') : ''}
+      'The Network/TLS and Data & protection drafts are stored on the server but have not changed the live configuration. Applying writes the safe subset to the server config and needs a restart; the rest stays with the installer.',
+      '<button type="button" class="btn pri" data-setup-draft-apply>Apply drafts</button><button type="button" class="btn" data-setup-draft-discard>Discard drafts</button>') : ''}
     <div class="setup-complete-actions">
       <a class="btn pri" href="${state.siemAvailable ? '#/overview' : '#/sc-overview'}">${state.siemAvailable ? 'Open SIEM' : 'Open Supply Chain'}</a>
       <a class="btn" href="#/settings">Open Settings</a>
@@ -924,6 +925,32 @@ function toggleOffsiteDraftFields(value) {
 }
 
 export function wireSetup() {
+  document.querySelectorAll('[data-setup-draft-apply]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      const res = await api.applySetupDraft();
+      b.disabled = false;
+      if (!res.ok) { C.toast(res.error || 'The drafts could not be applied.', 'bad', 9000); return; }
+      const data = res.data || {};
+      C.toast(`Applied ${ (data.applied || []).length } setting(s). Restart Oculi to use them.`, 'ok', 9000);
+      if ((data.skipped || []).length) C.toast('Skipped: ' + data.skipped.join('; '), 'warn', 12000);
+      loadSetup(true);
+    });
+  });
+  document.querySelectorAll('[data-setup-draft-discard]').forEach((b) => {
+    if (b._wired) return;
+    b._wired = true;
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      const res = await api.discardSetupDraft();
+      b.disabled = false;
+      if (!res.ok) { C.toast(res.error || 'The drafts could not be discarded.', 'bad'); return; }
+      C.toast('Saved drafts discarded.', 'ok');
+      loadSetup(true);
+    });
+  });
   document.querySelectorAll('[data-setup-refresh]').forEach((b) => {
     if (b._wired) return;
     b._wired = true;

@@ -557,3 +557,109 @@ def clear(path: str | Path | None = None) -> bool:
         return True
     except FileNotFoundError:
         return False
+
+
+APPLY_LISTENER_MIN_PORT = 1024
+
+
+def apply_to_config(draft: dict[str, Any],
+                    config_path: str | Path) -> dict[str, Any]:
+    """Merge the safe intent of a saved draft into the live config.
+
+    Network/TLS values that could lock the operator out (non-loopback
+    listener, privileged port, certificate paths) stay with the installer and
+    are reported as skipped. The merged config is validated before it
+    replaces the live file, a private backup is kept, and the draft is
+    cleared on success.
+    """
+    import ipaddress
+    from . import config as config_mod
+
+    if not isinstance(draft, dict) or not draft.get("configured"):
+        raise ValueError("no saved setup draft to apply")
+    tls = draft.get("tls") if isinstance(draft.get("tls"), dict) else {}
+    data = draft.get("data") if isinstance(draft.get("data"), dict) else {}
+
+    path = Path(config_path).expanduser()
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"cannot read server config: {exc}") from exc
+    if not isinstance(cfg, dict):
+        raise ValueError("server config must be a JSON object")
+
+    applied: list[str] = []
+    skipped: list[str] = []
+
+    days = data.get("retention_days")
+    if days is not None:
+        try:
+            days = int(days)
+        except (TypeError, ValueError):
+            days = 0
+        if MIN_RETENTION_DAYS <= days <= MAX_RETENTION_DAYS:
+            cfg.setdefault("storage", {})["retention_days"] = days
+            applied.append(f"storage.retention_days={days}")
+        else:
+            skipped.append("retention_days is out of range")
+
+    backend = str(data.get("storage_backend") or "").strip().lower()
+    if backend:
+        if backend in ("sqlite", "postgres"):
+            cfg.setdefault("storage", {})["backend"] = backend
+            applied.append(f"storage.backend={backend}")
+        else:
+            skipped.append(f"storage backend {backend!r} is not applied here")
+
+    hostname = str(tls.get("hostname") or "").strip()
+    if hostname:
+        cfg.setdefault("web", {})["canonical_host"] = hostname
+        applied.append(f"web.canonical_host={hostname}")
+
+    host = str(tls.get("listen_host") or "").strip()
+    try:
+        port = int(tls.get("port") or 0)
+    except (TypeError, ValueError):
+        port = 0
+    if host or port:
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback if host else False
+        except ValueError:
+            loopback = host == "localhost"
+        if loopback and port >= APPLY_LISTENER_MIN_PORT:
+            cfg["http_listen"] = f"{host}:{port}"
+            applied.append(f"http_listen={host}:{port}")
+        else:
+            skipped.append(
+                "listener not changed: a loopback host and port >= 1024 "
+                "are required")
+    if str(tls.get("cert_path") or "").strip():
+        skipped.append("certificate path belongs to `oculi tls`")
+
+    if not applied:
+        return {"applied": [], "skipped": skipped,
+                "restart_required": False, "backup": None}
+
+    probe = path.with_name(path.name + ".apply-probe")
+    probe.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    try:
+        config_mod.load(probe)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"the merged config is invalid: {exc}") from exc
+    finally:
+        probe.unlink(missing_ok=True)
+
+    stamp = time.strftime("%Y%m%dT%H%M%SZ")
+    backup = path.with_name(f"{path.name}.backup-{stamp}")
+    backup.write_bytes(path.read_bytes())
+    backup.chmod(0o600)
+
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh, indent=2)
+        fh.write("\n")
+    os.replace(tmp, path)
+    clear()
+    return {"applied": applied, "skipped": skipped,
+            "restart_required": True, "backup": str(backup)}

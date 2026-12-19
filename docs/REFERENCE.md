@@ -547,6 +547,7 @@ fetch only — nothing is downloaded automatically.
 | `GET/POST` | `/api/v1/cases` | list or create first-class cases |
 | `GET/POST` | `/api/v1/cases/<uuid>` | read or update a case |
 | `POST` | `/api/v1/cases/<uuid>/observables` | add a case observable |
+| `POST` | `/api/v1/system/setup/draft/apply` | merge the saved setup draft into the server config (admin); validates first and keeps a 0600 backup |
 | `POST` | `/api/v1/alerts/ack` | batch open/ack/close up to 500 tenant-scoped alert ids |
 | `POST` | `/api/v1/wyrm/vpn/verify` | ask Wyrmwood for live VPN verification |
 | `GET/POST` | `/api/wyrm/profiles` | list or issue local VPN profile metadata |
