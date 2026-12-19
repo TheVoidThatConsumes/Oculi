@@ -384,15 +384,28 @@ oculi report list --config server.json
 
 ### Run as a user service (Linux, survives logout/reboot)
 
-The bundled units assume an install at `~/.local/share/oculi-venv` and config
-in `~/.config/oculi`:
+Install the user units from the templates shipped in the package:
+
+```bash
+oculi install --config ~/.config/oculi/server.json \
+  --agent-config ~/.config/oculi/agent.json
+loginctl enable-linger "$USER"        # already done on most desktops
+```
+
+It renders the units with the running interpreter and config paths, reloads
+systemd and enables them (add `--start` to start them now, `--dry-run` to
+preview). It refuses to replace units it did not write - the live units may
+carry credentials or local policy - so `--force` is a deliberate choice.
+`oculi install --uninstall` disables and removes only those units and never
+touches config or data.
+
+The example units under `systemd/user/` remain for inspection:
 
 ```bash
 mkdir -p ~/.config/systemd/user
 cp systemd/user/*.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now oculi-server oculi-agent
-loginctl enable-linger "$USER"        # already done on most desktops
 ```
 
 `journalctl --user -u oculi-server -u oculi-agent -f` follows both.

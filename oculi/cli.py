@@ -618,6 +618,34 @@ def _cmd_report(args) -> int:
     return 2
 
 
+def _cmd_install(args) -> int:
+    from . import install as install_mod
+
+    try:
+        if getattr(args, "uninstall", False):
+            report = install_mod.uninstall(
+                args.unit_dir, dry_run=args.dry_run)
+            print(f"{'would remove' if report['dry_run'] else 'removed'}: "
+                  + (", ".join(report["removed"]) or "nothing"))
+            return 0
+        report = install_mod.install(
+            args.config, args.agent_config, unit_dir=args.unit_dir,
+            enable=not args.no_enable, start=args.start,
+            dry_run=args.dry_run, force=args.force)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    verb = "would install" if report["dry_run"] else "installed"
+    print(f"{verb} in {report['unit_dir']}: {', '.join(report['units'])}")
+    if report["changed"]:
+        print("changed: " + ", ".join(report["changed"]))
+    if report["actions"]:
+        print("actions: " + ", ".join(report["actions"]))
+    if not report["dry_run"]:
+        print("next: oculi tls trust (browser CA), then oculi status")
+    return 0
+
+
 def _cmd_doctor(args) -> int:
     from .schema import validate_event, ValidationError
     import os
@@ -1898,6 +1926,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_lst.add_argument("--config", default=_config_path())
     p_lst.set_defaults(func=_cmd_report)
 
+    p_install = sub.add_parser("install", help=argparse.SUPPRESS)
+    p_install.add_argument("--config", default=_config_path())
+    p_install.add_argument("--agent-config", default=None)
+    p_install.add_argument("--unit-dir", default=None, help=argparse.SUPPRESS)
+    p_install.add_argument("--dry-run", action="store_true")
+    p_install.add_argument("--no-enable", action="store_true")
+    p_install.add_argument("--start", action="store_true")
+    p_install.add_argument("--uninstall", action="store_true")
+    p_install.add_argument("--force", action="store_true",
+                           help="replace units that oculi install did not write")
+    p_install.set_defaults(func=_cmd_install)
     p_doctor = sub.add_parser("doctor", help=argparse.SUPPRESS)
     p_doctor.add_argument("--config", default=_config_path(),
                           help="config to check (default: discovered)")

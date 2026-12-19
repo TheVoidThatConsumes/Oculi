@@ -1,0 +1,16 @@
+# Managed by oculi install; local edits are replaced on the next run.
+[Unit]
+Description=Oculi SIEM agent
+After=network.target oculi-server.service
+
+[Service]
+Type=simple
+WorkingDirectory=@CONFIG_DIR@
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@PYTHON@ -m oculi.cli agent --config @AGENT_CONFIG@
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target
