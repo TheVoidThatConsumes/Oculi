@@ -126,7 +126,35 @@ function buildFlowModel(hits, alertHits) {
   const displayed = shownPairs.slice(0, 8);
   const usedSources = new Set(displayed.map((p) => p.src));
   const usedDests = new Set(displayed.map((p) => p.dst));
+  // The topology answers "which services?" while the table keeps pair
+  // detail: group destinations by service and bundle their edges.
+  const serviceDests = new Map();
+  const bundles = new Map();
+  displayed.forEach((p) => {
+    const svc = pairService(p);
+    const key = `svc:${svc.app || 'flow'}:${svc.port || ''}`;
+    const g = serviceDests.get(key) || {
+      key, label: svc.text, app: svc.app, count: 0, hosts: new Set(),
+      attack: false,
+    };
+    g.count += p.count;
+    g.hosts.add(p.dst);
+    g.attack = g.attack || p.attack;
+    serviceDests.set(key, g);
+    const bkey = `${p.src}\u0000${key}`;
+    const b = bundles.get(bkey) || {
+      src: p.src, dst: key, label: svc.text, app: svc.app, count: 0,
+      attack: false,
+    };
+    b.count += p.count;
+    b.attack = b.attack || p.attack;
+    bundles.set(bkey, b);
+  });
   return {
+    destServices: [...serviceDests.values()]
+      .map((g) => ({ ...g, sub: `${g.hosts.size} destination${g.hosts.size === 1 ? '' : 's'}${g.attack ? ' · alert flow' : ''}` }))
+      .sort((a, b) => b.count - a.count).slice(0, 8),
+    bundles: [...bundles.values()],
     sources: srcTop.filter((s) => usedSources.has(s.key)),
     dests: dstTop.filter((d) => usedDests.has(d.key)),
     pairs: displayed,
@@ -178,6 +206,20 @@ function flowNode(n, side) {
     aria-label="${C.esc(display.label)}, ${C.esc(n.count)} events">
     <span class="flow-node-art">${iconSvg(kind)}</span>
     <span class="flow-node-copy"><b title="${C.esc(display.label)}">${C.esc(clip(display.label, 26))}</b><span>${C.esc(display.sub)}</span></span>
+    <span class="flow-node-count">${C.esc(n.count)}</span>
+  </button>`;
+}
+
+function serviceNode(n) {
+  const key = `d:${n.key}`;
+  return `<button type="button" class="flow-node dest"
+    data-flow-node data-flow-key="${C.esc(key)}"
+    data-net-node="1" data-net-kind="service"
+    data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(n.label)}"
+    data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(n.sub)}"
+    aria-label="${C.esc(n.label)}, ${C.esc(n.count)} events">
+    <span class="flow-node-art">${iconSvg('dest')}</span>
+    <span class="flow-node-copy"><b title="${C.esc(n.label)}">${C.esc(clip(n.label, 26))}</b><span>${C.esc(n.sub)}</span></span>
     <span class="flow-node-count">${C.esc(n.count)}</span>
   </button>`;
 }
@@ -264,7 +306,8 @@ export function renderNetwork(state) {
   const ports = sampleTop((ev) => ev.data && ev.data.dest_port, 10);
 
   const sourceNodes = model.sources.map((s) => flowNode(s, 'src')).join('');
-  const destNodes = model.dests.map((d) => flowNode(d, 'dst')).join('');
+  const destNodes = (model.destServices || []).map(serviceNode).join('');
+  const bundleData = (model.bundles || []).map((b) => `<span data-flow-edge data-flow-src-key="s:${C.esc(b.src)}" data-flow-dst-key="d:${C.esc(b.dst)}" data-flow-count="${b.count}" data-flow-attack="${b.attack ? '1' : '0'}" data-flow-app="${C.esc(b.app)}" title="${C.esc(b.src)} ${C.esc(b.label)} · ${b.count} events"></span>`).join('');
   const rows = pairRows({ pairs: model.tablePairs || model.pairs }, sampled || 1);
 
   const alertPair = model.pairs.find((p) => p.attack) || model.allPairs.find((p) => p.attack);
@@ -323,7 +366,8 @@ export function renderNetwork(state) {
         <button class="btn topology-expand" type="button" data-expand-topology aria-expanded="false">Expand</button>
       </div>
       <div class="flowmap" data-flowmap style="--flow-rows:${Math.max(1, model.dests.length)}">
-        <div class="flowmap-head"><span>Sources</span><span>${sampled} events · protocol-balanced sample</span><span>Destinations</span></div>
+        <div class="flowmap-head"><span>Host</span><span>${sampled} events · protocol-balanced sample</span><span>Services</span></div>
+        <div data-flow-edge-data hidden>${bundleData}</div>
         <div class="flow-body">
           <svg class="flow-edges" aria-hidden="true"></svg>
           <div class="flow-col flow-src">${sourceNodes || '<span class="empty">No source IPs in sample</span>'}</div>

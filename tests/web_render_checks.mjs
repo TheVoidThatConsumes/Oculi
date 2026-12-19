@@ -337,6 +337,8 @@ const allViews = {
 };
 // The content registry is a fragment embedded in Settings, so it starts at h2.
 const headingFragments = new Set(['content']);
+assert.ok(allViews.network.includes('data-flow-edge'), 'topology has no bundled edge data');
+assert.ok(allViews.network.includes('svc:'), 'topology destinations are not grouped by service');
 assert.ok(allViews.mitre.includes('class="mtactic"'),
   'tactic names must be wrapped so long ones cannot push the header underline');
 assert.ok(allViews.mitre.includes('title="Initial Access"'),

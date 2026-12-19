@@ -1484,3 +1484,11 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .alert-sub{margin-top:2px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .alert-when{white-space:nowrap;}
 .nowrap{white-space:nowrap;}
+
+/* Radial topology: the host stays centered, services surround it. */
+.flow-body{display:block;min-height:460px;}
+.flow-col{position:absolute;inset:0;display:block;}
+.flow-src,.flow-dst{justify-content:initial;}
+.flow-mid{display:none;}
+.flow-node{position:absolute;width:min(230px,46%);translate:-50% -50%;}
+@media (max-width:720px){.flow-body{min-height:380px}.flow-node{width:min(170px,60%)}}
