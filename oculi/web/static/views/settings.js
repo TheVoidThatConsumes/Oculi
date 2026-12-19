@@ -449,9 +449,9 @@ export function vpnPanel(state) {
   return C.panel('VPN profiles', `
     ${liveLine}
     <div class="panel-head"><h3>Connected peers</h3><span class="table-hint">${health.timestamp ? `heartbeat ${C.esc(timeAgo(health.timestamp))}` : 'no heartbeat'}</span></div>
-    <table><thead><tr><th>Peer</th><th>Profile</th><th>State</th><th></th></tr></thead><tbody>${peerRows}</tbody></table>
+    <table class="vpn-table peers"><thead><tr><th scope="col">Peer</th><th scope="col">Profile</th><th scope="col">State</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${peerRows}</tbody></table>
     ${profiles.length
-      ? `<table><thead><tr><th>Profile</th><th>Type</th><th>Endpoint</th><th>Status</th><th>Issued</th><th>Expires</th><th></th></tr></thead><tbody>${vpnProfileRows(profiles, peers)}</tbody></table>`
+      ? `<table class="vpn-table profiles"><thead><tr><th scope="col">Profile</th><th scope="col">Type</th><th scope="col">Endpoint</th><th scope="col">Status</th><th scope="col">Issued</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${vpnProfileRows(profiles, peers)}</tbody></table>`
       : C.empty('No VPN profiles have been issued.')}
     <div class="mnote">Profiles are issued and rotated on this LAN. Show credentials creates a short-lived one-time enrollment code for the device: Oculi does not store or log the credentials, and Wyrmwood removes the artifact after the first view. No PSKs are printed or sent through chat.</div>
     <div class="mnote">Oculi observes and hands you evidence; it does not block, quarantine or kick devices. Enforcement stays on the router, AP or firewall. Revoking a profile here is an explicit administrator action, not an automatic response.</div>`,
