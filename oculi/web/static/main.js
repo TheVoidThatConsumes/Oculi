@@ -2211,6 +2211,8 @@ async function verifyWyrmVpn(button) {
     return;
   }
   const state = String(res.data.live_state || res.data.state || 'unknown');
+  // Keep the verified snapshot so the Devices & VPN panel can show it too.
+  store.set({ vpnLive: { ...res.data, at: Date.now() } });
   const peers = res.data.connected_peer_count ?? res.data.peer_count;
   if (state === 'up') {
     out.className = 'table-hint ok';

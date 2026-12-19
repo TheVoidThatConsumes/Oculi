@@ -29,6 +29,7 @@ export const state = {
   identity: { status: 'idle', users: [], error: '', http: 0 },
   protection: { status: 'idle', http: 0, data: null, error: '', at: 0 },
   vpn: { status: 'idle', http: 0, profiles: [], error: '', at: 0 },
+  vpnLive: null,            // last verified tunnel snapshot
   content: { status: 'idle', http: 0, data: null, error: '', at: 0 },
   setup: { status: 'idle', http: 0, data: null, error: '', at: 0 },
   setupDraft: { status: 'idle', http: 0, data: null, error: '', at: 0 },

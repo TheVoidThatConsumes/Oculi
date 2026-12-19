@@ -415,16 +415,21 @@ export function vpnPanel(state) {
       C.esc(vpn.error || 'The profile request failed.'), refreshAction()));
   }
   const health = (state.wyrm || {}).health || {};
-  const live = (((health.data || {}).health || {}).vpn) || {};
+  // A freshly verified snapshot beats a possibly stale heartbeat.
+  const verified = state.vpnLive || null;
+  const live = verified || ((((health.data || {}).health || {}).vpn) || {});
   const peers = Array.isArray(live.connected_peers) ? live.connected_peers : [];
   const liveState = String(live.live_state || live.state || 'unknown');
   const saCount = live.sa_count;
+  const liveAt = verified ? new Date(verified.at).toISOString() : health.timestamp;
+  const liveLabel = verified ? 'verified'
+    : health.timestamp ? 'heartbeat' : '';
   const liveLine = `<div class="vpn-live"><span class="cst ${liveState === 'up' ? 'st-ack' : 'st-open'}">${C.esc(liveState)}</span>
     ${saCount != null ? `<b>${C.esc(String(saCount))}</b> established SA${Number(saCount) === 1 ? '' : 's'}` : ''}
     <span class="dim">${peers.length
       ? '· ' + peers.map(C.esc).join(', ')
       : '· peer identity not reported by this Wyrmwood build'}</span>
-    <span class="dim">${health.timestamp ? `· heartbeat ${C.esc(timeAgo(health.timestamp))}` : '· no heartbeat'}</span>
+    <span class="dim">${liveLabel ? `· ${liveLabel} ${C.esc(timeAgo(liveAt))}` : '· no live state yet'}</span>
   </div>`;
   const peerRows = peers.length
     ? peers.map((name) => {
