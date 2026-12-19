@@ -994,7 +994,10 @@ function wireFlowMap() {
     const nodeW = dstNodes.length ? dstNodes[0].getBoundingClientRect().width : 220;
     const nodeH = dstNodes.length ? dstNodes[0].getBoundingClientRect().height : 54;
     const rx = Math.max(120, br.width / 2 - nodeW / 2 - 24);
-    const ry = Math.max(110, br.height / 2 - nodeH / 2 - 16);
+    // Few services should cluster around the host, not stretch to the edges.
+    const ry = Math.min(
+      Math.max(110, br.height / 2 - nodeH / 2 - 16),
+      Math.max(90, (dstNodes.length - 1) * 95));
     dstNodes.forEach((node, i) => {
       const angle = -Math.PI / 2
         + (i * 2 * Math.PI) / Math.max(1, dstNodes.length);
