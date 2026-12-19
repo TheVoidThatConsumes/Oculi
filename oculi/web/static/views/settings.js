@@ -1344,34 +1344,30 @@ function openVpnIssueDialog() {
 }
 
 function openVpnEnrollDialog(profile) {
-  const body = `<p>Open this link on <b>${C.esc(profile.name || 'the device')}</b>. The page shows the credentials once; Wyrmwood removes the artifact after the first view.</p>
+  const body = `<p>Open this link on <b>${C.esc(profile.name || 'the device')}</b>, or enter the code on the enrollment page. The credentials appear once; Wyrmwood removes the artifact after the first view.</p>
     <div id="vpnEnrollQr" class="vpn-qr" hidden></div>
     <label class="fldrow">Enrollment link<input id="vpnEnrollUrl" class="search mono" readonly value=""></label>
     <label class="fldrow">Enrollment code<input id="vpnEnrollCode" class="search mono" readonly value=""></label>
-    ${C.field({ id: 'vpnEnrollIp', label: 'Bind to address (optional)', value: '', autocomplete: 'off', help: 'Only that client address may open the link. Leave empty to allow any client holding it.' })}
-    <div class="mnote" id="vpnEnrollMeta">Create a link, then scan it on the device. It expires quickly.</div>
+    <div class="mnote" id="vpnEnrollMeta">Creating a one-time code…</div>
     <div id="vpnEnrollError" class="form-error" role="alert"></div>`;
   dialogRoot().innerHTML = C.dialog({
     id: 'vpnEnrollDialog',
     title: 'Device credentials',
-    eyebrow: 'One-time delivery',
+    eyebrow: 'One-time enrollment',
     body,
-    actions: '<button type="button" class="btn" data-dialog-close>Close</button><a class="btn" id="vpnEnrollOpen" target="_blank" rel="noopener" hidden>Open here</a><button type="button" class="btn pri" id="vpnEnrollCreate">Create link</button>',
+    actions: '<button type="button" class="btn" data-dialog-close>Close</button><a class="btn" id="vpnEnrollOpen" target="_blank" rel="noopener" hidden>Open here</a><button type="button" class="btn" id="vpnEnrollCreate">New code</button>',
   });
   C.openDialog('vpnEnrollDialog');
   const create = document.getElementById('vpnEnrollCreate');
-  create.addEventListener('click', async () => {
+  const mint = async () => {
     formError('vpnEnrollError', '');
-    const ip = (document.getElementById('vpnEnrollIp').value || '').trim();
     create.disabled = true;
-    create.textContent = 'Creating…';
     const res = await api.mintVpnEnroll(profile.id, {
-      name: profile.name || 'device', ip: ip || undefined,
+      name: profile.name || 'device',
     });
+    create.disabled = false;
     if (!res.ok) {
-      formError('vpnEnrollError', res.error || 'The delivery link could not be created.');
-      create.disabled = false;
-      create.textContent = 'Create link';
+      formError('vpnEnrollError', res.error || 'The enrollment code could not be created.');
       return;
     }
     const data = res.data || {};
@@ -1380,18 +1376,19 @@ function openVpnEnrollDialog(profile) {
     const qr = document.getElementById('vpnEnrollQr');
     if (data.svg) {
       const img = new Image();
-      img.alt = `QR code for the ${profile.name || 'device'} delivery link`;
+      img.alt = `QR code for the ${profile.name || 'device'} enrollment link`;
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg);
       qr.replaceChildren(img);
       qr.hidden = false;
     }
     document.getElementById('vpnEnrollMeta').textContent =
-      `Expires ${data.expires_at}. The device enters the code (or scans the QR) and presses Show once.`;
+      `Expires ${data.expires_at}. The credentials appear only after the device presses Show.`;
     const open = document.getElementById('vpnEnrollOpen');
     open.href = data.url || '';
     open.hidden = !data.url;
-    create.textContent = 'Link created';
-  });
+  };
+  create.addEventListener('click', mint);
+  mint();
 }
 
 function openVpnRotateDialog(profile) {
