@@ -885,3 +885,70 @@ def malware(paths: list[str], yara_rules: str | Path, host: str) -> list[dict]:
                 },
             ))
     return events
+
+
+_NEIGH_RE = re.compile(
+    r"^(?P<ip>\S+)\s+dev\s+(?P<iface>\S+)"
+    r"(?:\s+lladdr\s+(?P<mac>[0-9a-fA-F:]{17}))?\s*(?P<state>[A-Z]+)?")
+
+
+def parse_ip_neigh(text: str) -> list[dict]:
+    """Parse `ip neigh show` into device rows (no failed/incomplete entries)."""
+    out = []
+    for line in str(text or "").splitlines():
+        match = _NEIGH_RE.match(line.strip())
+        if not match or not match.group("mac"):
+            continue
+        state = (match.group("state") or "").upper()
+        if state in ("FAILED", "INCOMPLETE"):
+            continue
+        ip = match.group("ip")
+        if ip.lower().startswith("fe80:"):
+            continue
+        out.append({"ip": ip, "mac": match.group("mac").lower(),
+                    "interface": match.group("iface"),
+                    "state": state.lower() or "unknown"})
+    return out
+
+
+def parse_dnsmasq_leases(text: str) -> dict[str, str]:
+    """Map MAC to hostname from a dnsmasq lease file."""
+    hosts: dict[str, str] = {}
+    for line in str(text or "").splitlines():
+        parts = line.split()
+        if (len(parts) >= 4
+                and re.fullmatch(r"[0-9a-fA-F:]{17}", parts[1] or "")):
+            host = "" if parts[3] == "*" else parts[3][:64]
+            hosts[parts[1].lower()] = host
+    return hosts
+
+
+def lan_inventory(host: str, neigh_text: str | None = None,
+                  lease_texts: list[str] | None = None,
+                  max_devices: int = 500) -> list[dict]:
+    """LAN neighbours from the kernel neighbour table plus lease hostnames.
+
+    Passive and unprivileged: reads `ip neigh` and local lease files only.
+    Stable ids let the server dedupe repeats while keeping state changes.
+    """
+    if neigh_text is None:
+        try:
+            neigh_text = subprocess.run(
+                ["ip", "neigh", "show"], capture_output=True, text=True,
+                timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            neigh_text = ""
+    leases: dict[str, str] = {}
+    for text in lease_texts or []:
+        leases.update(parse_dnsmasq_leases(text))
+    events = []
+    for device in sorted(parse_ip_neigh(neigh_text), key=lambda d: d["ip"])[
+            :max(1, int(max_devices))]:
+        hostname = leases.get(device["mac"], "")
+        record = {**device, "hostname": hostname, "stable": True}
+        event = _envelope("inventory", "inventory", host, {"device": record})
+        event["id"] = ("lan-inventory:"
+                       f"{device['mac']}:{device['ip']}:"
+                       f"{device['state']}:{hostname}")
+        events.append(event)
+    return events

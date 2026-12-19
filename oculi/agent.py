@@ -310,6 +310,22 @@ def _build_periodic(c: dict, host: str) -> list[tuple[str, int, callable]]:
             return collectors.inventory(host)
         periodic.append(("inventory", _interval(ic, 86400), _inventory))
 
+    lc = c.get("lan_inventory")
+    if lc:
+        settings = lc if isinstance(lc, dict) else {}
+        lease_paths = [str(x) for x in (settings.get("leases") or [])]
+
+        def _lan():
+            texts = []
+            for lease in lease_paths:
+                try:
+                    texts.append(Path(lease).read_text(errors="replace"))
+                except OSError:
+                    pass
+            return collectors.lan_inventory(host, lease_texts=texts)
+
+        periodic.append(("lan_inventory", _interval(lc, 300), _lan))
+
     mc = c.get("malware")
     if isinstance(mc, dict) and mc.get("paths") and mc.get("yara_rules"):
         paths = mc["paths"]

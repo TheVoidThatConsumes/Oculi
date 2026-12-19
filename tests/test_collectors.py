@@ -126,3 +126,27 @@ def test_syslog_include_filter():
 def test_syslog_exclude_filter():
     assert syslog("ngrok: ERR_NGROK_4018", "h", exclude="ngrok") is None
     assert syslog("sshd: Failed password", "h", exclude="ngrok") is not None
+
+
+def test_lan_inventory_parses_neigh_and_leases():
+    from oculi.collectors import lan_inventory, parse_ip_neigh
+
+    neigh = """192.168.1.10 dev wlan0 lladdr aa:bb:cc:dd:ee:ff REACHABLE
+192.168.1.11 dev wlan0  FAILED
+192.168.1.12 dev eth0 lladdr 11:22:33:44:55:66 STALE
+fe80::1 dev wlan0 lladdr 22:33:44:55:66:77 STALE
+"""
+    assert [d["ip"] for d in parse_ip_neigh(neigh)] == [
+        "192.168.1.10", "192.168.1.12"]
+    leases = ["1797000000 aa:bb:cc:dd:ee:ff 192.168.1.10 tablet 01:aa"]
+    events = lan_inventory("h", neigh_text=neigh, lease_texts=leases)
+    assert len(events) == 2
+    first = events[0]
+    assert first["source"] == "inventory" and first["event_type"] == "inventory"
+    assert first["data"]["device"]["hostname"] == "tablet"
+    assert first["data"]["device"]["stable"] is True
+    assert first["id"].startswith(
+        "lan-inventory:aa:bb:cc:dd:ee:ff:192.168.1.10:")
+    # Stable ids: the server dedupes repeats and keeps state changes.
+    again = lan_inventory("h", neigh_text=neigh, lease_texts=leases)
+    assert [e["id"] for e in again] == [e["id"] for e in events]
