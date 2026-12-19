@@ -862,6 +862,7 @@ function render() {
   }
   if (s().view === 'wyrmwood') wireVpn();
   if (!(s().view === 'settings' && s().settingsSub === 'protection')) stopProtectionPolling();
+  if (s().view === 'wyrmwood') setWyrmTab(wyrmActiveTab);
 }
 
 function panelKey(panel) {
@@ -1073,12 +1074,29 @@ function wireMap() {
     mapView.cx = drag.cx - (e.clientX - drag.x) * (W / s) / r.width; mapView.cy = drag.cy - (e.clientY - drag.y) * (H / s) / r.height; applyMap(); });
   window.addEventListener('mouseup', () => { drag = null; svg.style.cursor = 'grab'; });
 }
+let wyrmActiveTab = 'overview';
+
+function setWyrmTab(id) {
+  wyrmActiveTab = id || 'overview';
+  document.querySelectorAll('[data-wyrm-tab]').forEach((tab) => {
+    const on = tab.dataset.wyrmTab === wyrmActiveTab && tab.classList.contains('wyrm-tab');
+    tab.classList.toggle('active', on);
+    if (tab.classList.contains('wyrm-tab')) tab.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-wyrm-panel]').forEach((panel) => {
+    const on = panel.dataset.wyrmPanel === wyrmActiveTab;
+    panel.hidden = !on;
+    panel.classList.toggle('active', on);
+  });
+}
+
 function canBackgroundRefresh() {
   if (document.hidden) return false;
   if (document.body.dataset.navOpen === 'true') return false;
   const active = document.activeElement;
   if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return false;
   if (document.querySelector('dialog[open], #flyout:not([hidden])')) return false;
+  if (document.querySelector('#app details[open], #app [aria-expanded="true"]')) return false;
   return true;
 }
 function scheduleReload() {
@@ -2570,20 +2588,7 @@ function onClick(e) {
   const hrow = e.target.closest('#app tbody tr[data-hidx]'); if (hrow) { const i = parseInt(hrow.dataset.hidx, 10); const ev = s().hunt && s().hunt.data && s().hunt.data.hits && s().hunt.data.hits[i]; if (ev) openEvent(ev); return; }
   const loadReport = e.target.closest('[data-act="load-report"]'); if (loadReport) { const f = document.getElementById('file'); if (f) f.click(); return; }
   const wyrmTab = e.target.closest('[data-wyrm-tab]');
-  if (wyrmTab) {
-    const id = wyrmTab.dataset.wyrmTab;
-    document.querySelectorAll('[data-wyrm-tab]').forEach((tab) => {
-      const on = tab.dataset.wyrmTab === id && tab.classList.contains('wyrm-tab');
-      tab.classList.toggle('active', on);
-      if (tab.classList.contains('wyrm-tab')) tab.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
-    document.querySelectorAll('[data-wyrm-panel]').forEach((panel) => {
-      const on = panel.dataset.wyrmPanel === id;
-      panel.hidden = !on;
-      panel.classList.toggle('active', on);
-    });
-    return;
-  }
+  if (wyrmTab) { setWyrmTab(wyrmTab.dataset.wyrmTab); return; }
   const nav = e.target.closest('.nav[data-sec]');
   if (nav) { setNavOpen(false); router.go(nav.dataset.sec); return; }
   const tab = e.target.closest('.tab[data-view]');
