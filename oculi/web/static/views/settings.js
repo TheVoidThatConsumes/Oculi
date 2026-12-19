@@ -426,8 +426,21 @@ export function vpnPanel(state) {
       : '· peer identity not reported by this Wyrmwood build'}</span>
     <span class="dim">${health.timestamp ? `· heartbeat ${C.esc(timeAgo(health.timestamp))}` : '· no heartbeat'}</span>
   </div>`;
+  const peerRows = peers.length
+    ? peers.map((name) => {
+      const profile = profiles.find((p) => p.name === name) || null;
+      return `<tr><td class="ti">${C.esc(name)}</td><td>${profile
+        ? `${C.esc(profile.kind || 'profile')} · expires ${C.esc(fmtDate(profile.expires_at, 'not reported'))}`
+        : '<span class="dim">no matching profile</span>'}</td><td><span class="cst st-ack">connected</span></td><td class="row-actions">${profile
+        ? `<button type="button" class="btn danger" data-vpn-revoke="${profiles.indexOf(profile)}">Revoke</button>` : ''}</td></tr>`;
+    }).join('')
+    : `<tr><td colspan="4" class="empty">${saCount != null
+      ? `${C.esc(String(saCount))} established SA${Number(saCount) === 1 ? '' : 's'}; peer identity is not reported by this Wyrmwood build.`
+      : 'No live tunnel state reported yet.'}</td></tr>`;
   return C.panel('VPN profiles', `
     ${liveLine}
+    <div class="panel-head"><h3>Connected peers</h3><span class="table-hint">${health.timestamp ? `heartbeat ${C.esc(timeAgo(health.timestamp))}` : 'no heartbeat'}</span></div>
+    <table><thead><tr><th>Peer</th><th>Profile</th><th>State</th><th></th></tr></thead><tbody>${peerRows}</tbody></table>
     ${profiles.length
       ? `<table><thead><tr><th>Profile</th><th>Type</th><th>Endpoint</th><th>Status</th><th>Issued</th><th>Expires</th><th></th></tr></thead><tbody>${vpnProfileRows(profiles, peers)}</tbody></table>`
       : C.empty('No VPN profiles have been issued.')}

@@ -291,6 +291,8 @@ for (const sub of ['identity', 'data', 'sensors', 'system', 'danger']) {
 }
 assert.ok(wyrmHtml.includes('data-vpn-enroll='),
   'Wyrmwood console lacks the VPN device credentials action');
+assert.ok(wyrmHtml.includes('Connected peers'),
+  'VPN panel lacks the connected peers table');
 assert.ok(!renderSettings({ ...settingsState, settingsSub: 'sensors' })
   .includes('VPN profiles'), 'VPN profiles still sit under Settings');
 const protectionHtml = renderProtection(settingsState);
