@@ -618,6 +618,57 @@ def _cmd_report(args) -> int:
     return 2
 
 
+def _cmd_config(args) -> int:
+    import shutil
+    import time
+    from . import config as config_mod
+
+    path = Path(args.config).expanduser()
+    if not path.is_file():
+        print(f"config: not found — {path}", file=sys.stderr)
+        return 1
+    if getattr(args, "rollback", False):
+        backups = sorted(path.parent.glob(path.name + ".backup-*"))
+        if not backups:
+            print("rollback: no backup found", file=sys.stderr)
+            return 1
+        latest = backups[-1]
+        shutil.copyfile(latest, path)
+        os.chmod(path, 0o600)
+        print(f"restored {path} from {latest.name}")
+        return 0
+    try:
+        cfg = config_mod.load(path)
+        migrated, applied = config_mod.migrate(cfg)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not applied:
+        print(f"config schema already at {migrated['schema_version']}")
+        return 0
+    for line in applied:
+        print(line)
+    if getattr(args, "dry_run", False):
+        print("dry run: nothing written")
+        return 0
+    probe = path.with_name(path.name + ".migrate-probe")
+    config_mod.dump(probe, migrated)
+    try:
+        config_mod.load(probe)
+    except Exception as exc:  # noqa: BLE001
+        probe.unlink(missing_ok=True)
+        print(f"error: the migrated config is invalid: {exc}", file=sys.stderr)
+        return 2
+    probe.unlink(missing_ok=True)
+    backup = path.with_name(path.name + ".backup-"
+                           + time.strftime("%Y%m%dT%H%M%SZ"))
+    shutil.copyfile(path, backup)
+    os.chmod(backup, 0o600)
+    config_mod.dump(path, migrated)
+    print(f"migrated {path}; backup {backup.name}")
+    return 0
+
+
 def _cmd_install(args) -> int:
     from . import install as install_mod
 
@@ -1980,6 +2031,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_lst = rsub.add_parser("list", help="list stored reports")
     p_lst.add_argument("--config", default=_config_path())
     p_lst.set_defaults(func=_cmd_report)
+
+    p_config = sub.add_parser("config", help=argparse.SUPPRESS)
+    csub = p_config.add_subparsers(dest="config_action", required=True)
+    p_migrate = csub.add_parser("migrate", help="upgrade or roll back the config schema")
+    p_migrate.add_argument("--config", default=_config_path())
+    p_migrate.add_argument("--dry-run", action="store_true")
+    p_migrate.add_argument("--rollback", action="store_true",
+                           help="restore the latest pre-migration backup")
+    p_migrate.set_defaults(func=_cmd_config)
 
     p_install = sub.add_parser("install", help=argparse.SUPPRESS)
     p_install.add_argument("--config", default=_config_path())

@@ -433,6 +433,14 @@ def _build_streams(c: dict, host: str,
 
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
+    version = config.version_of(cfg)
+    if version > config.SCHEMA_VERSION:
+        raise SystemExit(
+            f"oculi: config schema {version} is newer than this build "
+            f"({config.SCHEMA_VERSION}); upgrade Oculi")
+    if version < config.SCHEMA_VERSION:
+        print(f"oculi: config schema {version} is older than "
+              f"{config.SCHEMA_VERSION}; run `oculi config migrate`")
     host = cfg.get("host", socket.gethostname())
     sensor_id = str(cfg.get("sensor_id") or "").strip() or None
     failed_file = cfg.get("failed_events_file")

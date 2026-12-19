@@ -3679,6 +3679,14 @@ def _rollup_loop(storage, stop: threading.Event) -> None:
 
 def run(config_path: str) -> None:
     cfg = config.load(config_path)
+    version = config.version_of(cfg)
+    if version > config.SCHEMA_VERSION:
+        raise SystemExit(
+            f"oculi: config schema {version} is newer than this build "
+            f"({config.SCHEMA_VERSION}); upgrade Oculi")
+    if version < config.SCHEMA_VERSION:
+        print(f"oculi: config schema {version} is older than "
+              f"{config.SCHEMA_VERSION}; run `oculi config migrate`")
     data_dir = str(cfg.get("data_dir") or "").strip()
     if data_dir:
         state = Path(data_dir)
