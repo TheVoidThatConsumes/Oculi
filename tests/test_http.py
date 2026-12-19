@@ -615,3 +615,65 @@ def test_node_inventory_counts_the_server_and_live_agents():
     nodes = _node_inventory(sources, "srv", "0.3.0", now="now")
     assert [n["id"] for n in nodes] == ["srv:server", "edge-1:agent"]
     assert all(n["active"] for n in nodes)
+
+
+@pytest.fixture()
+def enroll_server(tmp_path: Path):
+    from oculi.server import _build_handler
+    users = tmp_path / "users.json"
+    auth = Auth(users)
+    auth.add_user("admin", "pw", role="admin")
+    auth.save_users()
+    storage = Storage(tmp_path / "events.db")
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [])
+    handler.tls = True
+    handler.enroll_only = True
+    handler.allowed_hosts = None  # the test client is not the LAN host
+    handler.canonical_host = ""
+    handler.enroll_base_url = "https://REDACTED:8443"
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        yield base
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
+
+
+def test_enroll_listener_only_serves_the_enrollment_paths(enroll_server: str):
+    import json
+    import urllib.request
+
+    with urllib.request.urlopen(enroll_server + "/enroll", timeout=5) as resp:
+        assert resp.status == 200
+        assert b"Enrollment code" in resp.read()
+    with pytest.raises(urllib.error.HTTPError) as denied:
+        urllib.request.urlopen(enroll_server + "/api/status", timeout=5)
+    assert denied.value.code == 404
+
+
+def test_enroll_claim_accepts_only_the_configured_origin(enroll_server: str):
+    import json
+    import urllib.error
+    import urllib.request
+
+    def claim(origin: str) -> int:
+        req = urllib.request.Request(
+            enroll_server + "/enroll/claim",
+            data=json.dumps({"code": "ABCDEFGH"}).encode(),
+            headers={"Content-Type": "application/json", "Origin": origin},
+            method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    # The browser origin is the LAN proxy address, not the loopback upstream.
+    assert claim("https://REDACTED:8443") == 404  # unknown code, not CSRF
+    assert claim("https://evil.example") == 403

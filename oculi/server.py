@@ -409,6 +409,8 @@ class _Handler(BaseHTTPRequestHandler):
     cors: list[str] = []
     allowed_hosts: set[str] | None = None
     agent_only: bool = False
+    # A LAN listener that only serves the device enrollment page and claim.
+    enroll_only: bool = False
     canonical_host: str | None = None
     idp_upstream: str | None = None
     alerting_cfg: dict | None = None
@@ -581,7 +583,12 @@ class _Handler(BaseHTTPRequestHandler):
             return True
         host = self.headers.get("Host", "")
         scheme = "https" if self.tls else "http"
-        return origin.rstrip("/") == f"{scheme}://{host}"
+        if origin.rstrip("/") == f"{scheme}://{host}":
+            return True
+        # Device enrollment is served through a LAN proxy, so the browser's
+        # origin is the proxy address rather than the loopback upstream.
+        base = getattr(self, "enroll_base_url", None)
+        return bool(base) and origin.rstrip("/") == str(base).rstrip("/")
 
     def _host_ok(self) -> bool:
         """Host allowlist for the loopback Web listener (DNS rebinding)."""
@@ -1142,6 +1149,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if self.agent_only and path not in ("/health", "/auth/me"):
             self._json(404, {"error": "not found"})
             return
+        if self.enroll_only and path != "/enroll":
+            self._json(404, {"error": "not found"})
+            return
         if path != "/health":
             location = self._canonical_location()
             if location:
@@ -1654,6 +1664,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._proxy_idp()
             return
         if self.agent_only and path != "/ingest":
+            self._json(404, {"error": "not found"})
+            return
+        if self.enroll_only and path != "/enroll/claim":
             self._json(404, {"error": "not found"})
             return
         if path == "/ingest":
@@ -3927,6 +3940,7 @@ def run(config_path: str) -> None:
         server.socket = tls_ctx.wrap_socket(server.socket, server_side=True)
 
     http_server = None
+    enroll_server = None
     if has_tls and http_listen:
         http_host, http_port = _split_listen(http_listen, 7777)
         if http_host not in ("127.0.0.1", "::1", "localhost"):
@@ -3965,6 +3979,24 @@ def run(config_path: str) -> None:
             http_server.socket = tls_ctx.wrap_socket(
                 http_server.socket, server_side=True
             )
+        enroll_listen = str(web_cfg.get("enroll_listen") or "").strip()
+        if enroll_listen:
+            ehost, eport = _split_listen(enroll_listen, 8443)
+            scheme = "https" if web_tls else "http"
+            base = (http_handler.enroll_base_url
+                    or f"{scheme}://{enroll_listen}")
+            http_handler.enroll_base_url = base
+            enroll_hosts = {enroll_listen, ehost, f"{ehost}:{eport}"}
+            enroll_handler = _clone_handler(
+                handler, tls_enabled=web_tls, allowed_hosts=enroll_hosts,
+                agent_only=False, canonical_host="")
+            enroll_handler.enroll_only = True
+            enroll_handler.enroll_base_url = base
+            enroll_handler.config_path = config_path
+            enroll_server = _OculiHTTPServer((ehost, eport), enroll_handler)
+            if web_tls:
+                enroll_server.socket = tls_ctx.wrap_socket(
+                    enroll_server.socket, server_side=True)
 
     stop = threading.Event()
     t = threading.Thread(target=_retention_loop, args=(storage, stop), daemon=True)
@@ -3982,6 +4014,10 @@ def run(config_path: str) -> None:
         threading.Thread(
             target=http_server.serve_forever, name="oculi-local-web", daemon=True
         ).start()
+    if enroll_server:
+        threading.Thread(
+            target=enroll_server.serve_forever, name="oculi-enroll", daemon=True
+        ).start()
 
     print(f"oculi server listening on "
           f"{'https' if has_tls else 'http'}://{listen}"
@@ -3993,6 +4029,9 @@ def run(config_path: str) -> None:
         print(f"  local Web: {'https' if web_tls else 'http'}://{web_name}:{http_port} "
               f"(loopback {'TLS' if web_tls else 'HTTP'})")
     print(f"  web: {WEB_DIR}")
+    if enroll_server:
+        print(f"  device enrollment: {'https' if web_tls else 'http'}://"
+              f"{web_cfg.get('enroll_listen')} (LAN, /enroll only)")
     print(f"  auth enforced: {auth.enforced}; corr rules: {len(correlator.rules)}; sigma: {len(sigma_rules)}; "
           f"retention_days: {storage.retention_days}; geoip: {bool(geoip_db)}")
     try:
@@ -4004,5 +4043,8 @@ def run(config_path: str) -> None:
         if http_server:
             http_server.shutdown()
             http_server.server_close()
+        if enroll_server:
+            enroll_server.shutdown()
+            enroll_server.server_close()
         server.server_close()
         storage.close()
