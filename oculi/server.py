@@ -4037,6 +4037,10 @@ def run(config_path: str) -> None:
                     or f"{scheme}://{enroll_listen}")
             http_handler.enroll_base_url = base
             enroll_hosts = {enroll_listen, ehost, f"{ehost}:{eport}"}
+            base_host = urlparse(base).netloc.lower()
+            if base_host:
+                enroll_hosts.add(base_host)
+                enroll_hosts.add(base_host.split(":", 1)[0])
             enroll_handler = _clone_handler(
                 handler, tls_enabled=web_tls, allowed_hosts=enroll_hosts,
                 agent_only=False, canonical_host="")

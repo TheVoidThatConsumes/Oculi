@@ -929,6 +929,61 @@ def _cmd_doctor(args) -> int:
                     print(f"web: FAILED — no dashboard at {web}")
                     failed = True
 
+            # Deployment conformance: the live topology should match what the
+            # documentation promises. Missing units or an unbound listener are
+            # reported instead of being discovered at the next reboot.
+            import shutil as _shutil2
+            import subprocess as _subprocess2
+            for label, value in (("config", config_path),
+                                 ("auth users", users_file)):
+                if not value:
+                    continue
+                fp = Path(value).expanduser()
+                if not fp.is_file():
+                    continue
+                mode = stat.S_IMODE(fp.stat().st_mode)
+                if mode & 0o077:
+                    print(f"{label} perms: FAILED — {fp} mode {oct(mode)} "
+                          "is group/world accessible")
+                    failed = True
+                else:
+                    print(f"{label} perms: ok ({oct(mode)})")
+            sessions = (Path(users_file).expanduser().parent / "sessions.json"
+                        if users_file else None)
+            if sessions and sessions.is_file():
+                mode = stat.S_IMODE(sessions.stat().st_mode)
+                if mode & 0o077:
+                    print(f"sessions perms: FAILED — {sessions} mode {oct(mode)}")
+                    failed = True
+                else:
+                    print(f"sessions perms: ok ({oct(mode)})")
+            enroll = str((cfg.get("web") or {}).get("enroll_listen") or "").strip()
+            if enroll:
+                import socket as _socket2
+                ehost, _, eport = enroll.rpartition(":")
+                try:
+                    with _socket2.create_connection(
+                            (ehost or "127.0.0.1", int(eport)), timeout=3):
+                        print(f"enroll listener: ok ({enroll})")
+                except (OSError, ValueError) as exc:
+                    print(f"enroll listener: FAILED — {enroll} is not "
+                          f"reachable ({exc})")
+                    failed = True
+            if _shutil2.which("systemctl"):
+                for unit in ("oculi-server.service", "oculi-agent.service"):
+                    try:
+                        probe = _subprocess2.run(
+                            ["systemctl", "--user", "is-enabled", unit],
+                            capture_output=True, text=True, timeout=5)
+                    except (OSError, _subprocess2.SubprocessError):
+                        continue
+                    state = (probe.stdout or "").strip()
+                    if state in ("enabled", "enabled-runtime", "static"):
+                        print(f"unit {unit}: {state}")
+                    elif state in ("disabled", "masked", "linked"):
+                        print(f"unit {unit}: WARNING — {state}; it will not "
+                              "start at boot")
+
             storage_cfg = cfg.get("storage") or {}
             backend = str(storage_cfg.get("backend", "sqlite")).lower()
             if backend == "postgres":
