@@ -27,6 +27,7 @@ let mapView = { s: 1, cx: 380, cy: 180 }, reloadTimer = null, alertTimer = null,
 let wyrmPromise = null, wyrmCache = null, wyrmAt = 0;
 let flowObserver = null;
 const collapsedPanels = new Set();
+const expandedPanels = new Set();
 const detailState = new Map();
 
 const s = () => store.state;
@@ -880,8 +881,13 @@ function togglePanel(panel) {
   if (btn) btn.setAttribute('aria-expanded', panel.classList.contains('collapsed') ? 'false' : 'true');
   const key = panelKey(panel);
   if (key) {
-    if (panel.classList.contains('collapsed')) collapsedPanels.add(key);
-    else collapsedPanels.delete(key);
+    if (panel.classList.contains('collapsed')) {
+      collapsedPanels.add(key);
+      expandedPanels.delete(key);
+    } else {
+      collapsedPanels.delete(key);
+      expandedPanels.add(key);
+    }
   }
 }
 
@@ -906,7 +912,9 @@ function wirePanels() {
     const head = panel.querySelector(':scope > .panel-head');
     if (!head || head.querySelector(':scope > .panel-toggle')) return;
     const key = panelKey(panel);
-    if (key && collapsedPanels.has(key)) panel.classList.add('collapsed');
+    const collapsed = key && (collapsedPanels.has(key)
+      || (panel.dataset.defaultCollapsed === '1' && !expandedPanels.has(key)));
+    if (collapsed) panel.classList.add('collapsed');
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'panel-toggle';
