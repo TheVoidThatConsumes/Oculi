@@ -573,7 +573,8 @@ export function renderSiem(state, res, geo) {
 
   const sortKey = state.sort && state.sort.key === 'timestamp' ? 'ts' : (state.sort && state.sort.key);
   const arrow = (k) => sortKey === k ? (state.sort.dir < 0 ? '▾' : '▴') : '';
-  const sorted = (k) => sortKey === k ? ' class="sorted"' : '';
+  const sorted = (k) => sortKey === k
+    ? ` class="sorted" aria-sort="${state.sort.dir < 0 ? 'descending' : 'ascending'}"` : '';
   const rows = hits.map((ev, i) => {
     const exact = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
     const ts = ev.timestamp ? timeAgo(ev.timestamp) : '';
@@ -584,7 +585,7 @@ export function renderSiem(state, res, geo) {
     return `<tr data-idx="${i}" tabindex="0" title="Open event details"><td class="dim nowrap" title="${C.esc(exact)}">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${collector}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
   }).join('') || `<tr><td colspan="5" class="empty">no events</td></tr>`;
 
-  const pills = types.map((t) => `<span class="pill${state.eventType === t.key ? ' on' : ''}" data-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
+  const pills = types.map((t) => `<span class="pill${state.eventType === t.key ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${state.eventType === t.key}" data-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
 
   const rangeLabel = ({ today: 'today', all: 'all retained', '1h': 'last hour', '24h': 'last 24 hours', '7d': 'last 7 days', '30d': 'last 30 days' })[state.range] || 'selected range';
   const updated = state.lastUpdated
