@@ -1596,3 +1596,10 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
   .bottombar .nav-label{display:inline;font-size:10.5px;}
   .shell{padding-bottom:calc(66px + env(safe-area-inset-bottom));}
 }
+
+/* A section the role cannot use stays visible, marked, and explains itself. */
+.nav.locked{opacity:.62;}
+.nav.locked .nav-label::after{content:"admin";margin-left:8px;font-size:8.5px;
+  letter-spacing:.05em;text-transform:uppercase;color:var(--warn);
+  border:1px solid color-mix(in srgb,var(--warn) 45%,var(--border));
+  border-radius:4px;padding:1px 4px;vertical-align:1px;}

@@ -40,8 +40,11 @@ function can(action) {
 function applyRoleGates(root = document) {
   root.querySelectorAll('[data-requires]').forEach((el) => {
     const allowed = can(el.dataset.requires);
-    // Navigation entries disappear; controls stay visible but disabled.
-    if (el.classList.contains('nav')) el.hidden = !allowed;
+    // Navigation stays discoverable and marked; controls stay disabled.
+    if (el.classList.contains('nav')) {
+      el.classList.toggle('locked', !allowed);
+      el.setAttribute('aria-disabled', allowed ? 'false' : 'true');
+    }
     if (allowed) return;
     if ('disabled' in el) el.disabled = true;
     el.setAttribute('aria-disabled', 'true');
@@ -773,10 +776,15 @@ let lastRenderKey = '';
 // A role without admin gets an explanation, not an API error.
 function permissionPage(view) {
   const title = view === 'setup' ? 'Setup' : 'Settings';
-  return C.pagehead('Admin', title) + C.emptyState(
-    'Administrator access required',
-    `Your role (${currentUser ? currentUser.role : 'unknown'}) can read and triage, but ${title.toLowerCase()} changes this deployment's configuration.`,
-    '<a class="btn" href="#/alerts">Back to alerts</a><a class="btn" href="#/events">Open events</a>');
+  const role = currentUser ? currentUser.role : 'unknown';
+  const canRead = view === 'setup'
+    ? 'The deployment state is readable with your role, but saving a draft, applying it and creating administrators are administrator actions.'
+    : 'Configuration lives behind administrator access on this server. Events, alerts and cases stay available to you.';
+  return C.pagehead('Admin', title)
+    + C.callout('warn', `Signed in as ${role}`, canRead)
+    + C.emptyState('Administrator access required',
+      'Ask an administrator of this Oculi deployment to make the change, or to grant your account a role that includes admin.',
+      '<a class="btn" href="#/alerts">Back to alerts</a><a class="btn" href="#/events">Open events</a>');
 }
 
 function render() {
