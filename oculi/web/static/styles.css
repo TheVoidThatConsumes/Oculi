@@ -1594,3 +1594,25 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .flow-host-blocks{flex-direction:row;flex-wrap:wrap;}
 .flow-host .host-block{flex:0 1 auto;max-width:100%;}
 .flow-dst .icon-node{min-height:52px;}
+
+/* Address compartments stack top to bottom with breathing room. */
+.flow-host-blocks{flex-direction:column;flex-wrap:nowrap;gap:6px;}
+.flow-host .host-block{padding:3px 6px;}
+
+/* Destination tiles: the icon stands alone, the text sits beneath it. */
+.flow-dst .icon-node{flex-direction:column;align-items:center;justify-content:center;
+  gap:6px;text-align:center;min-height:88px;}
+.flow-dst .icon-node .flow-node-copy{align-items:center;text-align:center;flex:none;}
+.flow-dst .icon-node .flow-node-art{position:relative;width:40px;height:40px;border-radius:50%;}
+.flow-dst .icon-node .flow-node-count{position:absolute;top:-4px;right:-7px;font-style:normal;
+  font-size:8px;line-height:1;min-width:15px;height:15px;padding:0 3px;display:inline-flex;
+  align-items:center;justify-content:center;border-radius:99px;background:#0a1626;
+  border:1px solid #2a3e5b;color:#b5c9e2;}
+.flow-dst .icon-node{min-height:64px;gap:4px;}
+.flow-dst .icon-node .flow-node-art{width:34px;height:34px;}
+.flow-dst .icon-node{min-height:54px;}
+.flow-dst .icon-node .flow-node-art{width:30px;height:30px;}
+.flow-dst .icon-node .flow-node-copy b{font-size:9px;}
+.flow-dst .icon-node .flow-node-copy span{font-size:7.5px;}
+/* The topology is the page's centrepiece; give its rows room to breathe. */
+.topo-panel .flow-body{min-height:540px;}

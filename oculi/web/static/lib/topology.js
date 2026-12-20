@@ -56,9 +56,12 @@ export function drawTopology(panel) {
   // fanning right into the service icons.
   const place = (items, align) => {
     if (!items.length) return;
-    const gap = 10;
     const heights = items.map((n) => n.getBoundingClientRect().height || 54);
-    const total = heights.reduce((a, h) => a + h, 0) + gap * (items.length - 1);
+    const used = heights.reduce((a, h) => a + h, 0);
+    // Shrink the gaps before letting the column spill past the panel.
+    const gap = items.length > 1
+      ? Math.max(0, Math.min(10, (br.height - used - 16) / (items.length - 1))) : 0;
+    const total = used + gap * (items.length - 1);
     let y = Math.max(8, (br.height - total) / 2);
     items.forEach((node, i) => {
       const w = node.getBoundingClientRect().width;
