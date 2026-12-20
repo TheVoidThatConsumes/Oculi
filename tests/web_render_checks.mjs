@@ -325,6 +325,8 @@ assert.ok(alertsHtml.includes('data-bulk-note'), 'bulk bar lacks a note field');
 assert.ok(alertsHtml.includes('data-requires="alert_ack"'),
   'write controls are not role-gated');
 assert.ok(alertsHtml.includes('data-bulk-reason'), 'bulk bar lacks a close reason');
+assert.ok(alertsHtml.includes('data-alert-view="mine"'),
+  'saved views are missing from the queue');
 assert.ok(alertsHtml.includes('Duplicate'), 'a close reason is not shown on its row');
 const emptySel = renderAlerts({
   alerts: { ...({}),

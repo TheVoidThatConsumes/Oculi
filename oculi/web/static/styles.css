@@ -1613,3 +1613,4 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
   border-top:1px solid var(--border-soft);}
 .wyrm-known span{font-size:10.5px;color:var(--muted);background:var(--surface);
   border:1px dashed var(--border);border-radius:999px;padding:3px 8px;}
+.pill-sep{width:1px;height:16px;background:var(--border);margin:0 3px;}

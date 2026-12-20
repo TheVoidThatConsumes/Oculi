@@ -138,6 +138,11 @@ def test_alert_state_and_summary(storage):
     with pytest.raises(ValueError):
         s.search(ack_status="bogus")
 
+    # Assignment is filterable: the queue's Mine / Unassigned views.
+    s.set_alert_states([b], status="ack", assignee="ana", tenant=tenant)
+    assert s.search(event_type="alert", assignee="ana", tenant=tenant)["total"] == 1
+    assert s.search(event_type="alert", unassigned=True, tenant=tenant)["total"] == 2
+
     # A close reason travels with the state and back out through search.
     closed = s.set_alert_state(c, status="closed", reason="duplicate",
                                tenant=tenant)

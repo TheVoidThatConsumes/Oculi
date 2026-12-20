@@ -1760,6 +1760,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     aggs=body.get("aggs"), interval=body.get("interval", 60),
                     filters=body.get("filters"),
                     ack_status=body.get("ack_status"),
+                    assignee=(str(body.get("assignee")).strip() or None)
+                    if body.get("assignee") else None,
+                    unassigned=bool(body.get("unassigned")),
                     tenant=self._tenant_filter(),
                 )
             except (TypeError, ValueError) as exc:

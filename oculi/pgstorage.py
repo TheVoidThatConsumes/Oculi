@@ -943,7 +943,8 @@ class PostgresStorage(Storage):
     def search(self, *, q=None, event_type=None, event_types=None,
                source=None, host=None, since=None, until=None, size=50,
                offset=0, sort="ts", order="desc", aggs=None, interval=60,
-               filters=None, ack_status=None, tenant=None):
+               filters=None, ack_status=None, assignee=None,
+               unassigned=False, tenant=None):
         size = max(0, min(int(size), 1000))
         offset = max(0, min(int(offset), 10_000_000))
         interval = max(1, min(int(interval), 86_400))
@@ -963,6 +964,18 @@ class PostgresStorage(Storage):
                     "id IN (SELECT eid FROM alert_state "
                     "WHERE tenant_id=%s AND status=%s)")
                 params.extend([tid, status])
+        if assignee:
+            tid = self._tenant(tenant)
+            clauses.append(
+                "id IN (SELECT eid FROM alert_state "
+                "WHERE tenant_id=%s AND assignee=%s)")
+            params.extend([tid, str(assignee)])
+        if unassigned:
+            tid = self._tenant(tenant)
+            clauses.append(
+                "id NOT IN (SELECT eid FROM alert_state WHERE tenant_id=%s "
+                "AND assignee IS NOT NULL AND assignee != '')")
+            params.append(tid)
         if event_types:
             clauses.append("event_type = ANY(%s)")
             params.append(list(event_types))

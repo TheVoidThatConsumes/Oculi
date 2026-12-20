@@ -443,6 +443,8 @@ async function loadAlerts(live = false) {
   if (a.q) q.q = a.q;
   if (a.severity) q.filters = [{ field: 'data.alert.severity_label', op: 'eq', value: a.severity }];
   if (a.ackStatus) q.ack_status = a.ackStatus;
+  if (a.view === 'mine' && currentUser && currentUser.username) q.assignee = currentUser.username;
+  else if (a.view === 'unassigned') q.unassigned = true;
   const since = sinceISO(s().range); if (since) q.since = since;
   if (!live) store.set({ alerts: { ...s().alerts, searching: true, error: null } });
   try {
@@ -1203,7 +1205,7 @@ document.addEventListener('keydown', (e) => {
 // Space must work like a click.
 document.addEventListener('keydown', (e) => {
   const target = e.target.closest && e.target.closest(
-    '[data-pivot-field], .pill[data-type], .pill[data-alert-sev], .pill[data-alert-status]');
+    '[data-pivot-field], .pill[data-type], .pill[data-alert-sev], .pill[data-alert-status], .pill[data-alert-view]');
   if (!target || (e.key !== 'Enter' && e.key !== ' ')) return;
   e.preventDefault();
   target.click();
@@ -2570,6 +2572,15 @@ function onClick(e) {
     a.severity = a.severity === alertSev.dataset.alertSev ? '' : alertSev.dataset.alertSev;
     a.page = 0; a.selected = []; store.set({ alerts: { ...a } }); loadAlerts(); return;
   }
+  const alertView = e.target.closest('[data-alert-view]');
+  if (alertView) {
+    const a = s().alerts || {};
+    a.view = alertView.dataset.alertView || '';
+    a.page = 0; a.selected = [];
+    store.set({ alerts: { ...a } });
+    loadAlerts();
+    return;
+  }
   const alertStatus = e.target.closest('[data-alert-status]');
   if (alertStatus) {
     const a = s().alerts || {};
@@ -2757,6 +2768,28 @@ function onClick(e) {
     syncAlertSelection(document.getElementById('app'));
     return;
   }
+  const alertUndo = e.target.closest('[data-alert-undo]');
+  if (alertUndo) {
+    const undo = (s().alerts || {}).undo;
+    if (!undo || !(undo.previous || []).length) return;
+    alertUndo.disabled = true;
+    (async () => {
+      let failed = 0;
+      for (const prev of undo.previous) {
+        const payload = { status: prev.status, assignee: prev.assignee, note: prev.note };
+        if (prev.status === 'closed' && prev.reason) payload.reason = prev.reason;
+        const r = await api.updateAlert(prev.eid, payload);
+        if (!r) failed += 1;
+      }
+      const next = { ...(s().alerts || {}) };
+      next.undo = null;
+      store.set({ alerts: next });
+      C.toast(failed ? `Undo finished with ${failed} failure(s).` : 'Bulk change undone.',
+        failed ? 'warn' : 'ok');
+      loadAlerts();
+    })();
+    return;
+  }
   const alertBulkClear = e.target.closest('[data-alert-bulk-clear]');
   if (alertBulkClear) {
     const a = s().alerts || {};
@@ -2782,8 +2815,33 @@ function onClick(e) {
       return;
     }
     if (status === 'closed') payload.reason = reason;
+    const hits = ((s().alerts || {}).data || {}).hits || [];
+    const chosen = hits.filter((ev) => ids.includes(Number(ev._eid)));
+    const mix = {};
+    chosen.forEach((ev) => {
+      const label = (((ev.data || {}).alert || {}).severity_label) || 'INFO';
+      mix[label] = (mix[label] || 0) + 1;
+    });
+    const mixText = Object.entries(mix).map(([k, v]) => `${v} ${k}`).join(' · ') || 'severity not reported';
+    // Undo needs the state each alert had before the change.
+    const previous = chosen.map((ev) => ({
+      eid: Number(ev._eid), status: ev.ack_status || 'open',
+      assignee: ev.ack_assignee || '', note: ev.ack_note || '',
+      reason: ev.ack_reason || '',
+    }));
     alertBulk.disabled = true;
     (async () => {
+      const confirmed = await confirmDialog({
+        title: `${status === 'closed' ? 'Close' : 'Acknowledge'} ${ids.length} alert${ids.length === 1 ? '' : 's'}?`,
+        eyebrow: 'Bulk triage',
+        body: `<p>${ids.length} selected · ${esc(mixText)}</p>`
+          + (status === 'closed' ? `<p>Reason: <b>${esc(reason)}</b></p>` : '')
+          + (note ? `<p>Note: ${esc(note)}</p>` : '')
+          + (previous.length ? '<p class="dim">This can be undone from the queue.</p>' : ''),
+        confirmLabel: status === 'closed' ? 'Close alerts' : 'Acknowledge',
+        danger: status === 'closed',
+      });
+      if (!confirmed) { alertBulk.disabled = false; return; }
       const res = await api.v1AlertAck(ids, payload);
       if (!res || !res.ok) {
         alertBulk.disabled = false;
@@ -2792,6 +2850,8 @@ function onClick(e) {
       }
       const a = s().alerts || {};
       a.selected = [];
+      a.undo = previous.length
+        ? { count: res.data.updated || previous.length, previous } : null;
       C.toast(`${status === 'closed' ? 'Closed' : 'Acknowledged'} ${res.data.updated} alert(s).`, 'ok');
       loadAlerts();
     })();

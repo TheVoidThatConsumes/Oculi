@@ -1126,7 +1126,8 @@ class Storage:
     def search(self, *, q=None, event_type=None, event_types=None, source=None, host=None,
                since=None, until=None, size=50, offset=0, sort="ts",
                order="desc", aggs=None, interval=60, filters=None,
-               ack_status=None, tenant=None):
+               ack_status=None, assignee=None, unassigned=False,
+               tenant=None):
         try:
             size = int(size)
             offset = int(offset)
@@ -1209,6 +1210,14 @@ class Storage:
                 clauses.append(
                     "id IN (SELECT eid FROM alert_state WHERE status=?)")
                 params.append(status)
+        if assignee:
+            clauses.append(
+                "id IN (SELECT eid FROM alert_state WHERE assignee=?)")
+            params.append(str(assignee))
+        if unassigned:
+            clauses.append(
+                "id NOT IN (SELECT eid FROM alert_state "
+                "WHERE assignee IS NOT NULL AND assignee != '')")
         for f in (filters or []):
             if not isinstance(f, dict):
                 continue
@@ -1268,6 +1277,7 @@ class Storage:
             agg_list = list(aggs or [])
             rollup_aggs: dict = {}
             if (agg_list and q is None and not filters and not ack_status
+                    and not assignee and not unassigned
                     and event_type is None and not event_types
                     and not source and not host
                     and _day_aligned(since) and _day_aligned(until)
