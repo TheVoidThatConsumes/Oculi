@@ -1616,3 +1616,12 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .flow-dst .icon-node .flow-node-copy span{font-size:7.5px;}
 /* The topology is the page's centrepiece; give its rows room to breathe. */
 .topo-panel .flow-body{min-height:540px;}
+
+/* No tiles: the destination is the glyph alone, text beneath it. */
+.flow-dst .icon-node{background:transparent;border:0;box-shadow:none;padding:0;
+  min-height:0;border-radius:0;}
+.flow-dst .icon-node:hover,.flow-dst .icon-node:focus-visible{background:transparent;
+  border:0;transform:none;}
+.flow-dst .icon-node .flow-node-art{background:transparent;width:auto;height:auto;border-radius:0;}
+.flow-dst .icon-node .flow-node-art svg{width:26px;height:26px;}
+.flow-dst .icon-node .flow-node-count{top:-8px;right:-12px;}

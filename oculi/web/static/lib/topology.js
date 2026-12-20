@@ -75,7 +75,46 @@ export function drawTopology(panel) {
   const hostBox = panel.querySelector('.flow-host');
   const srcItems = [...(hostBox ? [hostBox] : []), ...srcOrder];
   place(srcItems, 'left');
-  place(dstOrder, 'right');
+
+  // Services follow their lines instead of a rigid column: each icon sits at
+  // the weighted centre of the address blocks that talk to it.
+  const blockY = new Map();
+  panel.querySelectorAll('[data-member]').forEach((m) => {
+    const r = m.getBoundingClientRect();
+    blockY.set(`s:${m.dataset.member}`, r.top + r.height / 2 - br.top);
+  });
+  srcOrder.forEach((node) => {
+    const r = node.getBoundingClientRect();
+    blockY.set(node.dataset.flowKey, r.top + r.height / 2 - br.top);
+  });
+  const pull = new Map();
+  rows.forEach((row) => {
+    const y = blockY.get(row.dataset.flowSrcKey);
+    if (y === undefined) return;
+    const n = parseInt(row.dataset.flowCount || '1', 10) || 1;
+    const entry = pull.get(row.dataset.flowDstKey) || { sum: 0, n: 0 };
+    entry.sum += y * n; entry.n += n;
+    pull.set(row.dataset.flowDstKey, entry);
+  });
+  const wanted = dstOrder.map((node) => {
+    const entry = pull.get(node.dataset.flowKey);
+    return { node, y: entry ? entry.sum / entry.n : br.height / 2 };
+  }).sort((a, b) => a.y - b.y);
+  const gap = 6;
+  let cursor = 8;
+  wanted.forEach((item) => {
+    const h = item.node.getBoundingClientRect().height || 30;
+    item.top = Math.max(cursor, item.y - h / 2);
+    cursor = item.top + h + gap;
+  });
+  const overflow = Math.max(0, cursor - gap - (br.height - 8));
+  wanted.forEach((item) => {
+    const node = item.node;
+    const w = node.getBoundingClientRect().width;
+    node.style.position = 'absolute';
+    node.style.left = `${Math.max(20, br.width - w - 20)}px`;
+    node.style.top = `${Math.max(8, item.top - overflow)}px`;
+  });
   const max = Math.max(1, ...rows.map((r) => parseInt(r.dataset.flowCount || '1', 10)));
   const colors = { flow: '#6f8fb8', dns: '#4b8dff', tls: '#2ecdb6', http: '#a67cff', ssh: '#2ecdb6', attack: '#ff5c7a' };
   const defs = Object.entries(colors).map(([key, color]) =>

@@ -217,9 +217,8 @@ function serviceNode(n) {
     data-net-node="1" data-net-kind="service"
     data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(n.label)}"
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(n.sub)}"
-    aria-label="${C.esc(n.label)}, ${C.esc(n.count)} events">
+    aria-label="${C.esc(n.label)}, ${C.esc(n.count)} events" title="${C.esc(n.label)} · ${C.esc(n.sub)}">
     <span class="flow-node-art">${C.icon(serviceGlyph(n.app, String(n.label || '').split(' · ')[1]), { size: 20 })}<i class="flow-node-count" title="${C.esc(n.sub)}">${C.esc(n.count)}</i></span>
-    <span class="flow-node-copy"><b title="${C.esc(n.label)}">${C.esc(String(n.label || '').split(' · ')[0])}</b><span>${C.esc(String(n.label || '').split(' · ')[1] || '')}</span></span>
   </button>`;
 }
 
