@@ -204,7 +204,7 @@ function flowNode(n, side) {
     data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(display.label)}"
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(display.sub)}"
     aria-label="${C.esc(display.label)}, ${C.esc(n.count)} events">
-    <span class="flow-node-art">${iconSvg(kind)}</span>
+    <span class="flow-node-art">${kind === 'source' ? C.icon('host', { size: 17 }) : iconSvg(kind)}</span>
     <span class="flow-node-copy"><b title="${C.esc(display.label)}">${C.esc(clip(display.label, 26))}</b><span>${C.esc(display.sub)}</span></span>
     <span class="flow-node-count">${C.esc(n.count)}</span>
   </button>`;
