@@ -1552,3 +1552,7 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .detail-group{margin:0 0 4px;}
 .detail-group h4{margin:14px 0 2px;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);}
 .detail-group .detail-grid{margin-bottom:0;}
+
+/* Internal-to-internal flows are dotted: they never leave the LAN. */
+.flow-edge.internal{stroke-dasharray:2.5 4;opacity:.5;}
+.flow-edge.internal.on{opacity:.9;}

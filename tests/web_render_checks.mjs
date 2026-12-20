@@ -411,6 +411,10 @@ const allViews = {
 // The content registry is a fragment embedded in Settings, so it starts at h2.
 const headingFragments = new Set(['content']);
 assert.ok(allViews.network.includes('data-flow-edge'), 'topology has no bundled edge data');
+assert.ok(allViews.network.includes('data-flow-src-key="s:internal"'),
+  'internal sources are not one host block');
+assert.ok(allViews.network.includes('data-flow-internal="1"'),
+  'an internal-to-internal flow is not marked dotted');
 assert.ok(allViews.hunting.includes('list="huntFieldList"'),
   'the hunt query has no observed-field autocomplete');
 assert.ok(allViews.hunting.includes('<option value="data.src_ip">'),

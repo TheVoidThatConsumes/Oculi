@@ -1076,11 +1076,12 @@ function wireFlowMap() {
       const d = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
       const count = parseInt(row.dataset.flowCount || '1', 10);
       const attack = row.dataset.flowAttack === '1';
+      const bothInternal = row.dataset.flowInternal === '1';
       const raw = String(row.dataset.flowApp || 'flow');
       const kind = attack ? 'attack' : (colors[raw] ? raw : 'flow');
       const width = (1.2 + (count / max) * 3.2).toFixed(2);
       const title = row.getAttribute('title') || '';
-      paths.push(`<path class="flow-edge ${kind}" d="${d}" style="stroke-width:${width}" marker-end="url(#flowArrow-${kind})" data-src-key="${esc(row.dataset.flowSrcKey || '')}" data-dst-key="${esc(row.dataset.flowDstKey || '')}"/>`);
+      paths.push(`<path class="flow-edge ${kind}${bothInternal ? ' internal' : ''}" d="${d}" style="stroke-width:${width}" marker-end="url(#flowArrow-${kind})" data-src-key="${esc(row.dataset.flowSrcKey || '')}" data-dst-key="${esc(row.dataset.flowDstKey || '')}"/>`);
       paths.push(`<path class="flow-edge-hit" d="${d}" data-src-key="${esc(row.dataset.flowSrcKey || '')}" data-dst-key="${esc(row.dataset.flowDstKey || '')}"><title>${esc(title)}</title></path>`);
     });
     svg.setAttribute('viewBox', `0 0 ${br.width.toFixed(1)} ${br.height.toFixed(1)}`);

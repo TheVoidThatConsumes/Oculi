@@ -18,16 +18,6 @@ const SERVICE_PORTS = {
   5432: 'Postgres', 6379: 'Redis', 8080: 'HTTP', 8443: 'TLS',
 };
 
-const ICONS = {
-  source: '<rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/>',
-  dest: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 2.6 4 6.1 4 9s-1.2 6.4-4 9c-2.8-2.6-4-6.1-4-9s1.2-6.4 4-9Z"/>',
-  attack: '<path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5"/><circle cx="12" cy="17.5" r=".8" fill="currentColor" stroke="none"/>',
-};
-
-function iconSvg(kind) {
-  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">${ICONS[kind] || ICONS.source}</svg>`;
-}
-
 function serviceName(port, fallback = '') {
   return SERVICE_PORTS[Number(port)] || fallback || 'flow';
 }
@@ -117,14 +107,25 @@ function buildFlowModel(hits, alertHits) {
   const top = (map, n) => [...map.values()].sort((a, b) => b.count - a.count).slice(0, n);
   const allPairs = [...pairs.values()].sort((a, b) => b.count - a.count);
   const topPairs = allPairs.slice(0, 10);
-  const srcTop = top(sources, 6);
+  // Internal sources are one host block: the topology answers "what leaves
+  // this network", while the pair table keeps the exact address.
+  const srcKey = (ip) => (internal(ip) ? 'internal' : ip);
+  const grouped = new Map();
+  sources.forEach((x) => {
+    const key = srcKey(x.key);
+    const g = grouped.get(key) || { key, count: 0, members: [] };
+    g.count += x.count;
+    if (key === 'internal') g.members.push(x.key);
+    grouped.set(key, g);
+  });
+  const srcTop = top(grouped, 6);
   const dstTop = top(dests, 8);
   const srcKeys = new Set(srcTop.map((x) => x.key));
   const dstKeys = new Set(dstTop.map((x) => x.key));
-  const shownPairs = topPairs.filter((p) => srcKeys.has(p.src) && dstKeys.has(p.dst));
+  const shownPairs = topPairs.filter((p) => srcKeys.has(srcKey(p.src)) && dstKeys.has(p.dst));
 
   const displayed = shownPairs.slice(0, 8);
-  const usedSources = new Set(displayed.map((p) => p.src));
+  const usedSources = new Set(displayed.map((p) => srcKey(p.src)));
   const usedDests = new Set(displayed.map((p) => p.dst));
   // The topology answers "which services?" while the table keeps pair
   // detail: group destinations by service and bundle their edges.
@@ -141,13 +142,15 @@ function buildFlowModel(hits, alertHits) {
     g.hosts.add(p.dst);
     g.attack = g.attack || p.attack;
     serviceDests.set(key, g);
-    const bkey = `${p.src}\u0000${key}`;
+    const bkey = `${srcKey(p.src)}\u0000${key}`;
     const b = bundles.get(bkey) || {
-      src: p.src, dst: key, label: svc.text, app: svc.app, count: 0,
-      attack: false,
+      src: srcKey(p.src), dst: key, label: svc.text, app: svc.app, count: 0,
+      attack: false, internal: false,
     };
     b.count += p.count;
     b.attack = b.attack || p.attack;
+    // Both ends inside the LAN reads differently from traffic leaving it.
+    b.internal = b.internal || (internal(p.src) && internal(p.dst));
     bundles.set(bkey, b);
   });
   return {
@@ -192,10 +195,14 @@ function destSub(d) {
 function flowNode(n, side) {
   const kind = side === 'src' ? 'source' : 'dest';
   const key = `${side === 'src' ? 's' : 'd'}:${n.key}`;
+  const isGroup = side === 'src' && n.key === 'internal';
+  const members = (n.members || []);
   const display = {
-    label: n.key,
+    label: isGroup ? (members.length === 1 ? members[0] : 'Internal') : n.key,
     sub: side === 'src'
-      ? `${internal(n.key) ? 'internal' : 'external'} · source`
+      ? (isGroup
+        ? (members.length === 1 ? 'internal · source' : `${members.length} addresses · internal`)
+        : `${internal(n.key) ? 'internal' : 'external'} · source`)
       : destSub(n),
   };
   return `<button type="button" class="flow-node ${kind}"
@@ -203,12 +210,14 @@ function flowNode(n, side) {
     data-net-node="1" data-net-kind="${side === 'src' ? 'endpoint' : 'service'}"
     data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(display.label)}"
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(display.sub)}"
-    aria-label="${C.esc(display.label)}, ${C.esc(n.count)} events">
-    <span class="flow-node-art">${kind === 'source' ? C.icon('host', { size: 17 }) : iconSvg(kind)}</span>
+    aria-label="${C.esc(display.label)}, ${C.esc(n.count)} events${members.length > 1 ? ` from ${C.esc(members.join(', '))}` : ''}">
+    <span class="flow-node-art">${kind === 'source' ? C.icon('host', { size: 17 }) : C.icon(SERVICE_ICON[String(n.app || '').toLowerCase()] || 'globe', { size: 17 })}</span>
     <span class="flow-node-copy"><b title="${C.esc(display.label)}">${C.esc(clip(display.label, 26))}</b><span>${C.esc(display.sub)}</span></span>
     <span class="flow-node-count">${C.esc(n.count)}</span>
   </button>`;
 }
+
+const SERVICE_ICON = { dns: 'dns', http: 'globe', tls: 'lock', ssh: 'terminal', ntp: 'clock', smb: 'database', flow: 'globe' };
 
 function serviceNode(n) {
   const key = `d:${n.key}`;
@@ -218,7 +227,7 @@ function serviceNode(n) {
     data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(n.label)}"
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(n.sub)}"
     aria-label="${C.esc(n.label)}, ${C.esc(n.count)} events">
-    <span class="flow-node-art">${iconSvg('dest')}</span>
+    <span class="flow-node-art">${C.icon(SERVICE_ICON[String(n.app || '').toLowerCase()] || 'globe', { size: 17 })}</span>
     <span class="flow-node-copy"><b title="${C.esc(n.label)}">${C.esc(clip(n.label, 26))}</b><span>${C.esc(n.sub)}</span></span>
     <span class="flow-node-count">${C.esc(n.count)}</span>
   </button>`;
@@ -307,7 +316,7 @@ export function renderNetwork(state) {
 
   const sourceNodes = model.sources.map((s) => flowNode(s, 'src')).join('');
   const destNodes = (model.destServices || []).map(serviceNode).join('');
-  const bundleData = (model.bundles || []).map((b) => `<span data-flow-edge data-flow-src-key="s:${C.esc(b.src)}" data-flow-dst-key="d:${C.esc(b.dst)}" data-flow-count="${b.count}" data-flow-attack="${b.attack ? '1' : '0'}" data-flow-app="${C.esc(b.app)}" title="${C.esc(b.src)} ${C.esc(b.label)} · ${b.count} events"></span>`).join('');
+  const bundleData = (model.bundles || []).map((b) => `<span data-flow-edge data-flow-src-key="s:${C.esc(b.src)}" data-flow-dst-key="d:${C.esc(b.dst)}" data-flow-count="${b.count}" data-flow-attack="${b.attack ? '1' : '0'}" data-flow-internal="${b.internal ? '1' : '0'}" data-flow-app="${C.esc(b.app)}" title="${C.esc(b.src)} ${C.esc(b.label)} · ${b.count} events"></span>`).join('');
   const rows = pairRows({ pairs: model.tablePairs || model.pairs }, sampled || 1);
 
   const alertPair = model.pairs.find((p) => p.attack) || model.allPairs.find((p) => p.attack);
