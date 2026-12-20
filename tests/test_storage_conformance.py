@@ -104,6 +104,12 @@ def test_aggregations_have_the_same_shape(storage):
     assert buckets.get("dns") == 2
     assert buckets.get("flow") == 1
     assert res["aggregations"]["srcs"]["value"] == 2
+    # sample_terms backs the overview world map; both backends must answer it
+    # instead of returning an error that renders as an empty panel.
+    sampled = s.search(aggs=[{"name": "sampled", "type": "sample_terms",
+                              "field": "event_type", "size": 5}])
+    assert sampled["aggregations"]["sampled"]["buckets"], \
+        "sample_terms returned no buckets"
 
 
 def test_alert_state_and_summary(storage):

@@ -1057,6 +1057,12 @@ class Storage:
             return {"buckets": [
                 {"key": datetime.fromtimestamp(b, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "count": n}
                 for b, n in rowsb]}
+        if typ in ("sample_terms", "sample_cardinality"):
+            # Postgres samples a bounded window before bucketing. SQLite's
+            # aggregation scan is already bounded and flags sampled results,
+            # so the plain equivalent is the honest fallback rather than an
+            # error that renders as an empty panel.
+            typ = "terms" if typ == "sample_terms" else "cardinality"
         if typ == "terms":
             fs = self._field_sql(field)
             try:
