@@ -1129,18 +1129,31 @@ def _doctor_lines(args) -> tuple[list[str], int]:
     return buf.getvalue().splitlines(), code
 
 
-def _cmd_doctor(args) -> int:
-    if getattr(args, 'json', False):
-        import json
-        lines, code = _doctor_lines(args)
-        print(json.dumps(_checks_json(lines, code), indent=2))
+def _strict_code(lines: list[str], code: int) -> int:
+    """Warnings count as failure only when the caller asks with --strict."""
+    if code:
         return code
-    return _doctor_report(args)
+    return 1 if any('WARNING' in line or 'not found' in line
+                    for line in lines) else 0
+
+
+def _cmd_doctor(args) -> int:
+    import json
+    lines, code = _doctor_lines(args)
+    if getattr(args, 'strict', False):
+        code = _strict_code(lines, code)
+    if getattr(args, 'json', False):
+        print(json.dumps(_checks_json(lines, code), indent=2))
+    else:
+        print('\n'.join(lines))
+    return code
 
 
 def _cmd_status(args) -> int:
     """One verdict, then only what needs attention; --verbose for everything."""
     lines, code = _doctor_lines(args)
+    if getattr(args, 'strict', False):
+        code = _strict_code(lines, code)
     if getattr(args, 'quiet', False):
         return code
     if getattr(args, 'json', False):
@@ -2050,7 +2063,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  oculi doctor   every check with full detail and next steps\n"
             "  oculi install  install and enable the systemd units\n"
             "\n"
-            "exit: 0 ok, 1 a check failed (warnings do not fail)\n"
+            "exit: 0 ok, 1 a check failed; --strict also fails on warnings\n"
             "more: config, tls, maintenance, keys, migrate, export, archive,\n"
             "      replica, content, rules, rollup, partitions, user, report, geoip\n"
             "  oculi <command> --help for each"
@@ -2178,6 +2191,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="config to check (default: discovered)")
     p_doctor.add_argument("--json", action="store_true",
                           help="machine-readable checks")
+    p_doctor.add_argument("--strict", action="store_true",
+                          help="treat warnings as a failing exit code")
     p_doctor.set_defaults(func=_cmd_doctor)
 
     p_help = sub.add_parser("help", help="list commands (--all includes advanced)")
@@ -2195,6 +2210,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="machine-readable checks")
     p_status.add_argument("--quiet", action="store_true",
                           help="print nothing; use the exit code")
+    p_status.add_argument("--strict", action="store_true",
+                          help="treat warnings as a failing exit code")
     p_status.set_defaults(func=_cmd_status)
 
     p_content = sub.add_parser("content", help=argparse.SUPPRESS)

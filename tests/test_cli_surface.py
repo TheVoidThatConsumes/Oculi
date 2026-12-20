@@ -84,3 +84,11 @@ def test_help_all_lists_hidden_commands():
     assert res.returncode == 0
     for name in ("replica", "migrate", "content"):
         assert name in res.stdout, name
+
+
+def test_strict_is_opt_in():
+    assert "--strict" in _run("status", "--help").stdout
+    res = _run("status", "--json", "--strict")
+    assert res.returncode in (0, 1)
+    payload = json.loads(res.stdout)
+    assert payload["exit_code"] == res.returncode
