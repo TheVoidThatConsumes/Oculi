@@ -2056,7 +2056,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  oculi <command> --help for each"
         ))
     parser.add_argument("--version", action="version", version=f"oculi {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=False)
 
     p_init = sub.add_parser("init", help=argparse.SUPPRESS)
     p_init.add_argument("--role", choices=["server", "agent"], required=True)
@@ -2179,6 +2179,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--json", action="store_true",
                           help="machine-readable checks")
     p_doctor.set_defaults(func=_cmd_doctor)
+
+    p_help = sub.add_parser("help", help="list commands (--all includes advanced)")
+    p_help.add_argument("--all", action="store_true",
+                        help="include commands hidden from the first screen")
+    p_help.set_defaults(func=_cmd_help, parser=parser)
 
     p_status = sub.add_parser(
         "status", help="show server health and storage status")
@@ -2373,7 +2378,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Keep the first screen small: the everyday and maintenance commands are
     # listed, everything else stays callable and is described in the epilog
     # and docs/REFERENCE.md.
-    public = ("up", "install", "doctor", "status", "backup", "restore")
+    public = ("up", "install", "doctor", "help", "status", "backup", "restore")
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             action._choices_actions = [
@@ -2385,8 +2390,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _cmd_help(args) -> int:
+    parser = getattr(args, "parser", None)
+    if parser is None:
+        return 0
+    parser.print_help()
+    if getattr(args, "all", False):
+        sub = next((action for action in parser._actions
+                    if isinstance(action, argparse._SubParsersAction)), None)
+        if sub:
+            print("\nall commands:")
+            for name in sorted(sub._name_parser_map):
+                print(f"  {name}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return 0
     return args.func(args)
 
 

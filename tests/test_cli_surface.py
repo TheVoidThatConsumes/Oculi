@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PUBLIC = ["up", "install", "doctor", "status", "backup", "restore"]
+PUBLIC = ["up", "install", "doctor", "help", "status", "backup", "restore"]
 ADVANCED = [
     "init", "server", "agent", "geoip", "user", "report",
     "rules", "tls", "maintenance", "rollup", "keys", "partitions",
@@ -67,3 +67,20 @@ def test_status_json_is_machine_readable():
 def test_status_quiet_prints_nothing():
     res = _run("status", "--quiet")
     assert res.stdout.strip() == ""
+
+
+def test_bare_invocation_is_help_not_an_error():
+    res = _run()
+    assert res.returncode == 0
+    assert "usage:" in res.stdout
+
+
+def test_help_all_lists_hidden_commands():
+    res = _run("help")
+    assert res.returncode == 0
+    # The epilog names it, but it is not in the command list.
+    assert "    replica " not in res.stdout
+    res = _run("help", "--all")
+    assert res.returncode == 0
+    for name in ("replica", "migrate", "content"):
+        assert name in res.stdout, name
