@@ -44,11 +44,15 @@ export function renderHunting(state) {
 
   const typeNames = h.typeNames || ['alert', 'dns', 'flow', 'http', 'ssh', 'tls', 'syslog', 'journald', 'fim', 'auditd', 'nft', 'sca', 'inventory', 'malware'];
 
+  const activeFilters = (h.filters || []).filter((f) =>
+    f.field && (f.op === 'exists' || String(f.value ?? '').trim() !== ''));
+  const queryChips = activeFilters.map((f) =>
+    `<span class="filter-tag">${C.esc(f.field)} ${C.esc(f.op)}${f.op === 'exists' ? '' : ' ' + C.esc(f.value)}</span>`).join('');
   const rows = hits.map((ev, i) => {
     const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
     const sm = summarizeEvent(ev, { mask: true });
     return `<tr data-hidx="${i}" tabindex="0" title="Open event details"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
-  }).join('') || '<tr><td colspan="5" class="empty">no matching events</td></tr>';
+  }).join('') || `<tr><td colspan="5" class="empty">No events match this query in the selected range.${activeFilters.length ? ' Remove a condition or widen the range.' : ''} <a class="btn" href="#/hunting">Clear query</a> <a class="btn" href="#/events">Open event explorer</a></td></tr>`;
 
   return `
     ${pageHead()}
@@ -75,7 +79,7 @@ export function renderHunting(state) {
       <div class="savedhunts">${(h.saved || []).map((o) => `<div class="savedrow"><span class="sn">${C.esc(o.name)}</span><span class="st">hunt</span><button class="btn" data-hunt-load="${o.id}">Load</button><button class="btn" data-hunt-del="${o.id}" title="Delete">${C.icon('close')}</button></div>`).join('') || '<div class="empty">No saved hunts yet.</div>'}</div>
     </div>
     <div class="panel panel-flush">
-      <div class="pills"><span class="pill on">${total} match${total === 1 ? '' : 'es'}</span></div>
+      <div class="pills"><span class="pill on">${total} match${total === 1 ? '' : 'es'}</span>${queryChips}${h.eventType ? `<span class="filter-tag">type ${C.esc(h.eventType)}</span>` : ''}${activeFilters.length || h.eventType ? '' : '<span class="pill">no field conditions</span>'}</div>
       <table><thead><tr><th>Time</th><th>Type</th><th>Collector</th><th>Host</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="count"><span class="pager"><button class="pg" data-hunt-pg="-1" aria-label="Previous hunt page" ${page <= 0 ? 'disabled' : ''}>${C.icon('chevron-left')}</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-hunt-pg="1" aria-label="Next hunt page" ${page >= pages - 1 ? 'disabled' : ''}>${C.icon('chevron-right')}</button></span></div>
     </div>`;
