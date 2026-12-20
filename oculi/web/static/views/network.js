@@ -212,7 +212,9 @@ function flowNode(n, side) {
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(display.sub)}"
     aria-label="${C.esc(display.label)}, ${C.esc(n.count)} events${members.length > 1 ? ` from ${C.esc(members.join(', '))}` : ''}">
     <span class="flow-node-art">${kind === 'source' ? C.icon('host', { size: 17 }) : C.icon(SERVICE_ICON[String(n.app || '').toLowerCase()] || 'globe', { size: 17 })}</span>
-    <span class="flow-node-copy"><b title="${C.esc(display.label)}">${C.esc(clip(display.label, 26))}</b><span>${C.esc(display.sub)}</span></span>
+    <span class="flow-node-copy"><b title="${C.esc(display.label)}">${C.esc(clip(display.label, 26))}</b>${isGroup && members.length > 1
+      ? `<span class="host-blocks" aria-hidden="true">${members.slice(0, 6).map((ip) => `<i title="${C.esc(ip)}"></i>`).join('')}${members.length > 6 ? `<i class="more" title="${C.esc(members.slice(6).join(', '))}">+${members.length - 6}</i>` : ''}</span>`
+      : `<span>${C.esc(display.sub)}</span>`}</span>
     <span class="flow-node-count">${C.esc(n.count)}</span>
   </button>`;
 }

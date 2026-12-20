@@ -1556,3 +1556,8 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 /* Internal-to-internal flows are dotted: they never leave the LAN. */
 .flow-edge.internal{stroke-dasharray:2.5 4;opacity:.5;}
 .flow-edge.internal.on{opacity:.9;}
+
+/* The host card holds one block per internal address, like a chassis. */
+.host-blocks{display:inline-flex;align-items:center;gap:3px;margin-top:3px;}
+.host-blocks i{width:14px;height:7px;border-radius:2px;background:#1b3352;border:1px solid #33557f;}
+.host-blocks i.more{width:auto;height:auto;padding:0 3px;border:0;background:none;color:#7d93b1;font-size:8px;font-style:normal;}
