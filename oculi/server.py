@@ -963,6 +963,13 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
     def _session(self) -> dict:
         return self.auth.session(self._token()) or {}
 
+    def _deny(self) -> None:
+        """401 without a session, 403 when the session's role is insufficient."""
+        if self._session():
+            self._json(403, {"error": "forbidden"})
+        else:
+            self._json(401, {"error": "unauthorized"})
+
     def _actor(self) -> str:
         session = self._session()
         return session.get("username", "local") if session else "local"
@@ -1326,7 +1333,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                            [("Set-Cookie", c) for c in set_cookies])
 
         if not self._ok("read"):
-            self._json(401, {"error": "unauthorized"})
+            self._deny()
             return
 
         if path == "/counts":
@@ -1381,7 +1388,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                                  tenant=self._tenant_filter())})
         elif path.startswith("/api/cases/") and path.endswith("/timeline"):
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             case_id = path[len("/api/cases/"):-len("/timeline")][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
@@ -1397,7 +1404,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, timeline)
         elif path.startswith("/api/cases/") and path.endswith("/related"):
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             case_id = path[len("/api/cases/"):-len("/related")][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
@@ -1413,7 +1420,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, related)
         elif path.startswith("/api/cases/") and "/attachments" in path:
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             rest = path[len("/api/cases/"):]
             if rest.endswith("/attachments"):
                 case_id = rest[:-len("/attachments")][:64]
@@ -1446,7 +1453,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(404, {"error": "not found"})
         elif path.startswith("/api/cases/") and path.endswith("/export"):
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             case_id = path[len("/api/cases/"):-len("/export")][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
@@ -1460,7 +1467,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             })
         elif path.startswith("/api/cases/"):
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             case_id = path[len("/api/cases/"):][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
@@ -1477,7 +1484,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self.mitre_map))
         elif path == "/api/detections":
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             items = []
             for rule in (self.sigma_rules or []):
                 items.append({
@@ -1511,7 +1518,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, self._status())
         elif path == "/api/wyrm/actions/capabilities":
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             client = getattr(self, "wyrm_control", None)
             if not client or not client.configured:
                 self._json(200, {"capabilities": [], "configured": False,
@@ -1525,7 +1532,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, {"capabilities": caps, "configured": True}); return
         elif path.startswith("/api/wyrm/actions/") and path != "/api/wyrm/actions/":
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             client = getattr(self, "wyrm_control", None)
             if not client or not client.configured:
                 self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
@@ -1537,7 +1544,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, result); return
         elif path == "/api/wyrm/profiles":
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             client = getattr(self, "wyrm_control", None)
             if not client or not client.configured:
                 # Capability discovery, not a server failure: the Web UI can
@@ -1555,7 +1562,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 self._json(exc.status or 503, {"error": str(exc)})
         elif path.startswith("/api/wyrm/profiles/") and path.endswith("/artifact"):
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             profile_id = path[len("/api/wyrm/profiles/"):-len("/artifact")]
             client = getattr(self, "wyrm_control", None)
             if not client or not client.configured:
@@ -1601,7 +1608,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 upstream.close()
         elif path == "/api/audit":
             if not self._ok("audit"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             qs = parse_qs(urlparse(self.path).query)
             try:
                 limit = int(qs.get("limit", ["500"])[0])
@@ -1611,7 +1618,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 limit, tenant=self._tenant_filter())})
         elif path == "/api/risk":
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             self._json(200, self.risk_engine.snapshot(20)
                        if self.risk_engine else
                        {"entities": [], "total_alerts": 0, "scope": "process"})
@@ -1729,7 +1736,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/api/search":
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"})
+                self._deny()
                 return
             length = int(self.headers.get("Content-Length", "0"))
             try:
@@ -1783,14 +1790,14 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/ingest":
             if not self._ok("ingest"):
-                self._json(401, {"error": "unauthorized"})
+                self._deny()
                 return
             self._ingest()
             return
 
         if path.startswith("/api/cases/") and path.endswith("/attachments"):
             if not self._ok("case_edit"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             case_id = path[len("/api/cases/"):-len("/attachments")][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
@@ -1824,7 +1831,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path.startswith("/api/cases/") and path.endswith("/merge"):
             if not self._ok("case_edit"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             target = path[len("/api/cases/"):-len("/merge")][:64]
             if not target or "/" in target or not self._case_ok(target):
                 self._json(404, {"error": "not found"}); return
@@ -1853,7 +1860,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path.startswith("/api/cases/") and path.endswith("/evidence"):
             if not self._ok("case_edit"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             case_id = path[len("/api/cases/"):-len("/evidence")][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
@@ -1877,7 +1884,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path.startswith("/api/cases/") and path.endswith("/comments"):
             if not self._ok("case_edit"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             case_id = path[len("/api/cases/"):-len("/comments")][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
@@ -1898,7 +1905,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path.startswith("/api/cases/"):
             if not self._ok("case_edit"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             case_id = path.rsplit("/", 1)[1][:64]
             if not self._case_ok(case_id):
                 self._json(404, {"error": "not found"}); return
@@ -1920,7 +1927,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path.startswith("/api/alerts/"):
             if not self._ok("alert_ack"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             try:
                 eid = int(path.rsplit("/", 1)[1])
             except ValueError:
@@ -1946,7 +1953,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/api/wyrm/profiles":
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             client = getattr(self, "wyrm_control", None)
             if not client or not client.configured:
                 self._json(501, {"error": "Wyrmwood local control API is not configured"}); return
@@ -1972,7 +1979,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path.startswith("/api/wyrm/profiles/") and path.endswith("/rotate"):
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             profile_id = path[len("/api/wyrm/profiles/"):-len("/rotate")]
             client = getattr(self, "wyrm_control", None)
             if not client or not client.configured:
@@ -1998,7 +2005,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path.startswith("/api/wyrm/profiles/") and path.endswith("/enroll"):
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             profile_id = path[len("/api/wyrm/profiles/"):-len("/enroll")]
             if not re.fullmatch(r"[a-f0-9]{32}", profile_id):
                 self._json(400, {"error": "invalid profile id"}); return
@@ -2065,7 +2072,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path.startswith("/api/wyrm/actions/"):
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             kind = path[len("/api/wyrm/actions/"):].strip("/")
             client = getattr(self, "wyrm_control", None)
             if not client or not client.configured:
@@ -2089,7 +2096,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/api/reports":
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             length = int(self.headers.get("Content-Length", "0"))
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
@@ -2107,7 +2114,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/api/objects":
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             length = int(self.headers.get("Content-Length", "0"))
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
@@ -2124,7 +2131,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/api/searches":
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"})
+                self._deny()
                 return
             length = int(self.headers.get("Content-Length", "0"))
             try:
@@ -2158,7 +2165,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
         if path.startswith("/api/objects/"):
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             try:
                 oid = int(path.rsplit("/", 1)[1])
             except ValueError:
@@ -2203,7 +2210,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
         if path.startswith("/api/wyrm/profiles/"):
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             profile_id = path.rsplit("/", 1)[-1]
             client = getattr(self, "wyrm_control", None)
             if not client or not client.configured:
@@ -2217,7 +2224,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, result); return
         if path.startswith("/api/objects/"):
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             try:
                 oid = int(path.rsplit("/", 1)[1])
             except ValueError:
@@ -2229,7 +2236,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
         if path.startswith("/api/reports/"):
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             try:
                 rid = int(path.rsplit("/", 1)[1])
             except ValueError:
@@ -2240,7 +2247,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, {"removed": removed}); return
         if path.startswith("/api/searches/"):
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"})
+                self._deny()
                 return
             try:
                 sid = int(path.rsplit("/", 1)[1])
@@ -2794,14 +2801,14 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
     def _control_get(self, path: str) -> None:
         if path == "/api/v1/devices/labels":
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             from .devicelabels import DeviceLabels
             store = DeviceLabels(
                 Path(str(self.auth.users_file)).parent / "device-labels.json")
             self._json(200, {"labels": store.load()}); return
         if path == "/api/v1/cases":
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             qs = parse_qs(urlparse(self.path).query)
             status = qs.get("status", [""])[0] or None
             try:
@@ -2816,7 +2823,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, {"cases": cases}); return
         if path.startswith("/api/v1/cases/"):
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             case_id = path[len("/api/v1/cases/"):].strip("/")
             if not self._case_uuid_ok(case_id):
                 self._json(404, {"error": "not found"}); return
@@ -2827,7 +2834,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, case); return
         if path == "/api/v1/content/packs":
             if not self._ok("read"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             qs = parse_qs(urlparse(self.path).query)
             try:
                 limit = int(qs.get("limit", ["50"])[0])
@@ -2845,7 +2852,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, maintenance.status()); return
         if path == "/api/v1/system/setup/draft":
             if self.auth.enforced and not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             try:
                 self._json(200, {"draft": setupdraft.load()})
             except (OSError, ValueError) as exc:
@@ -2853,7 +2860,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
         if path.startswith("/api/v1/admin/"):
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
         if path == "/api/v1/admin/protection":
             self._json(200, control.protection()); return
         if path == "/api/v1/admin/identity/users":
@@ -2963,7 +2970,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/api/v1/alerts/ack":
             if not self._ok("alert_ack"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             try:
                 ack_status = str(body.get("status") or "ack").strip().lower()
                 assignee = body.get("assignee")
@@ -2982,7 +2989,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/api/v1/cases":
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             try:
                 case = self.storage.create_case(
                     body.get("title"),
@@ -3006,7 +3013,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path.startswith("/api/v1/cases/"):
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             rest = path[len("/api/v1/cases/"):].strip("/")
             if rest.endswith("/observables"):
                 case_id = rest[:-len("/observables")]
@@ -3052,7 +3059,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         if path == "/api/v1/wyrm/vpn/verify":
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             client = getattr(self, "wyrm_control", None)
             if not client or not client.configured:
                 self._json(501, {"supported": False,
@@ -3078,10 +3085,10 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
 
         if not self._ok("admin"):
-            self._json(401, {"error": "unauthorized"}); return
+            self._deny(); return
         if path.startswith("/api/v1/devices/labels/"):
             if not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             mac = path[len("/api/v1/devices/labels/"):].strip("/")
             from .devicelabels import DeviceLabels
             store = DeviceLabels(
@@ -3373,7 +3380,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             body = {}
         if path.startswith("/api/v1/devices/labels/"):
             if self.auth.enforced and not self._ok("save_search"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             mac = path[len("/api/v1/devices/labels/"):].strip("/")
             from .devicelabels import DeviceLabels
             store = DeviceLabels(
@@ -3387,11 +3394,11 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, {"removed": removed}); return
         if path == "/api/v1/system/setup/draft":
             if self.auth.enforced and not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             self._json(200, {"removed": setupdraft.clear()}); return
         if path.startswith("/api/v1/admin/detections/suppressions/"):
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             if not self._step_up_ok(body):
                 self._json(403, {"error": "step-up authentication required",
                                  "step_up": True}); return
@@ -3406,7 +3413,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
         if path.startswith("/api/v1/admin/identity/users/"):
             if not self._ok("admin"):
-                self._json(401, {"error": "unauthorized"}); return
+                self._deny(); return
             if not self._step_up_ok(body):
                 self._json(403, {"error": "step-up authentication required",
                                  "step_up": True}); return

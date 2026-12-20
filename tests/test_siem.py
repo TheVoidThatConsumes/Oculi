@@ -158,3 +158,22 @@ def test_alerting_disabled(tmp_path: Path):
     out = tmp_path / "alerts.jsonl"
     emit({"event_type": "alert"}, {"enabled": False}, tmp_path)
     assert not out.exists()
+
+
+def test_frontend_role_map_matches_server():
+    """The console mirrors ROLE_ACTIONS; a drifted copy would mis-gate the UI."""
+    import re
+    from pathlib import Path
+
+    from oculi.auth import ROLE_ACTIONS
+
+    main_js = (Path(__file__).resolve().parents[1]
+               / "oculi/web/static/main.js").read_text()
+    block = main_js[main_js.index("const ROLE_ACTIONS = {"):]
+    block = block[:block.index("};")]
+    frontend = {
+        role: set(re.findall(r"'([^']+)'", actions))
+        for role, actions in re.findall(r"(\w+): \[([^\]]*)\]", block)
+    }
+    assert frontend == {role: set(actions)
+                        for role, actions in ROLE_ACTIONS.items()}

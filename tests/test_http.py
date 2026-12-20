@@ -285,7 +285,7 @@ def test_bulk_alert_ack_and_case_link_join(http_server: str):
 
     # A viewer cannot batch-ack; an admin can, and invalid ids are ignored.
     assert request(base, "/api/v1/alerts/ack", "POST",
-                   {"ids": [hit["_eid"]]}, viewer)[0] == 401
+                   {"ids": [hit["_eid"]]}, viewer)[0] == 403
     status, body, _ = request(base, "/api/v1/alerts/ack", "POST",
                               {"ids": [hit["_eid"], 999999],
                                "status": "ack", "assignee": "ana"}, admin)
@@ -376,16 +376,16 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     det = json.loads(body)
     assert det["sigma"] >= 10 and det["detections"]
     # A viewer cannot mutate alert state.
-    assert request(base, "/api/alerts/1", "POST", {"status": "ack"}, viewer)[0] == 401
+    assert request(base, "/api/alerts/1", "POST", {"status": "ack"}, viewer)[0] == 403
     admin = login(base, "admin")
     assert request(base, "/api/cases/case-1/comments", "POST",
-                   {"body": "viewer cannot"}, viewer)[0] == 401
+                   {"body": "viewer cannot"}, viewer)[0] == 403
     status, body, _ = request(base, "/api/cases/case-1/comments", "POST",
                               {"body": "investigating"}, admin)
     assert status == 200 and json.loads(body)["body"] == "investigating"
     assert request(base, "/api/cases/case-1/evidence", "POST",
                    {"kind": "link", "value": "https://example.test/log"},
-                   viewer)[0] == 401
+                   viewer)[0] == 403
     status, body, _ = request(base, "/api/cases/case-1/evidence", "POST",
                               {"kind": "link", "value": "https://example.test/log",
                                "note": "captured"}, admin)
@@ -463,7 +463,7 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
 
     # Duplicate cases can be merged without losing investigation history.
     assert request(base, "/api/cases/case-2/merge", "POST",
-                   {"source": "case-1"}, viewer)[0] == 401
+                   {"source": "case-1"}, viewer)[0] == 403
     status, body, _ = request(base, "/api/cases/case-2/merge", "POST",
                               {"source": "case-1"}, admin)
     merged = json.loads(body)
@@ -486,7 +486,7 @@ def test_http_auth_sqli_dedupe_and_headers(http_server: str):
     payload = {"filename": "../evidence.txt",
                "content_b64": base64.b64encode(b"hello evidence").decode()}
     assert request(base, "/api/cases/case-2/attachments", "POST",
-                   payload, viewer)[0] == 401
+                   payload, viewer)[0] == 403
     status, body, _ = request(base, "/api/cases/case-2/attachments", "POST",
                               payload, admin)
     attachment = json.loads(body)

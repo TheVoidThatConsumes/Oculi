@@ -394,11 +394,11 @@ def test_proxy_issues_lists_downloads_rotates_and_revokes(proxy):
     assert status == 200
     status, body = _request(base, "POST", "/api/wyrm/profiles",
                             {"name": "tablet", "kind": "ikev2-psk"}, viewer)
-    assert status == 401
+    assert status == 403
     status, body = _request(
         base, "GET", f"/api/wyrm/profiles/{replacement['id']}/artifact",
         token=viewer)
-    assert status == 401
+    assert status == 403
 
     status, body = _request(base, "GET", "/api/wyrm/profiles")
     assert status == 401
@@ -466,7 +466,7 @@ def test_enrollment_is_admin_only_and_one_time(proxy):
 
     status, _ = _request(base, "POST", f"/api/wyrm/profiles/{pid}/enroll",
                          {"name": "tablet"}, viewer)
-    assert status == 401
+    assert status == 403
 
     status, body = _request(base, "POST", f"/api/wyrm/profiles/{pid}/enroll",
                             {"name": "tablet", "ip": "127.0.0.1"}, admin)
@@ -503,7 +503,7 @@ def test_action_proxy_negotiates_capabilities_and_keeps_step_truth(proxy):
     base, admin, viewer = proxy
     status, _ = _request(base, "GET", "/api/wyrm/actions/capabilities",
                          token=viewer)
-    assert status == 401
+    assert status == 403
 
     status, body = _request(base, "GET", "/api/wyrm/actions/capabilities",
                             token=admin)
