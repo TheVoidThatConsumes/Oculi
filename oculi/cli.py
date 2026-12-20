@@ -95,6 +95,22 @@ def _wait_for_health(url: str, proc, timeout: float = 20.0) -> bool:
     return False
 
 
+def _health_ok(url: str, timeout: float = 2.0) -> bool:
+    """True when something already answers /health at url."""
+    import ssl
+    import urllib.request
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    try:
+        with urllib.request.urlopen(
+                url.rstrip("/") + "/health", context=context,
+                timeout=timeout) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
 def _ensure_agent_access(users_file: Path, agent_cfg: dict) -> None:
     """Create the local agent account and write a valid token into its config."""
     import secrets
@@ -198,6 +214,11 @@ def _cmd_up(args) -> int:
         return 1
 
     api_url = _listen_url(s.get("listen"), 6969)
+    if _health_ok(api_url):
+        print(f"oculi up: already running at {api_url}")
+        print("next: oculi status   (stop the existing service first "
+              "for a foreground run)")
+        return 0
     a["server_url"] = api_url
     a.setdefault("tls", {})
     if s.get("tls", {}).get("ca"):
@@ -1062,6 +1083,37 @@ def _cmd_doctor(args) -> int:
                         failed = True
 
     return 1 if failed else 0
+
+
+def _cmd_status(args) -> int:
+    """One verdict, then only what needs attention; --verbose for everything."""
+    import contextlib
+    import io
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = _cmd_doctor(args)
+    lines = buf.getvalue().splitlines()
+    version = lines[0] if lines and lines[0].startswith("oculi ") else "oculi"
+    body = lines[1:] if version != "oculi" else lines
+    attention = [line for line in body
+                 if any(word in line
+                        for word in ("FAILED", "WARNING", "not found"))]
+    print(version)
+    if not attention:
+        print("status: healthy - nothing needs you")
+    else:
+        label = "needs attention" if code else "usable, with warnings"
+        print(f"status: {label} - {len(attention)} thing"
+              f"{'' if len(attention) == 1 else 's'} to look at")
+        for line in attention:
+            print("  " + line)
+        print("full detail and next steps: oculi doctor")
+    if getattr(args, "verbose", False):
+        print()
+        for line in body:
+            print(line)
+    return code
 
 
 def _cmd_tls(args) -> int:
@@ -1935,7 +1987,20 @@ def _cmd_archive(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="oculi", description="Oculi SIEM")
+    parser = argparse.ArgumentParser(
+        prog="oculi", description="Oculi SIEM",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "everyday:\n"
+            "  oculi up       start the stack (auto-init on first run)\n"
+            "  oculi status   is anything wrong? verdict plus what needs attention\n"
+            "  oculi doctor   every check with full detail and next steps\n"
+            "  oculi install  install and enable the systemd units\n"
+            "\n"
+            "more: config, tls, maintenance, keys, migrate, export, archive,\n"
+            "      replica, content, rules, rollup, partitions, user, report, geoip\n"
+            "  oculi <command> --help for each"
+        ))
     parser.add_argument("--version", action="version", version=f"oculi {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -2041,7 +2106,8 @@ def build_parser() -> argparse.ArgumentParser:
                            help="restore the latest pre-migration backup")
     p_migrate.set_defaults(func=_cmd_config)
 
-    p_install = sub.add_parser("install", help=argparse.SUPPRESS)
+    p_install = sub.add_parser(
+        "install", help="install and enable the systemd units")
     p_install.add_argument("--config", default=_config_path())
     p_install.add_argument("--agent-config", default=None)
     p_install.add_argument("--unit-dir", default=None, help=argparse.SUPPRESS)
@@ -2052,7 +2118,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument("--force", action="store_true",
                            help="replace units that oculi install did not write")
     p_install.set_defaults(func=_cmd_install)
-    p_doctor = sub.add_parser("doctor", help=argparse.SUPPRESS)
+    p_doctor = sub.add_parser(
+        "doctor", help="check config, TLS, identity, services and storage")
     p_doctor.add_argument("--config", default=_config_path(),
                           help="config to check (default: discovered)")
     p_doctor.set_defaults(func=_cmd_doctor)
@@ -2061,7 +2128,9 @@ def build_parser() -> argparse.ArgumentParser:
         "status", help="show server health and storage status")
     p_status.add_argument("--config", default=_config_path(),
                           help="config to check (default: discovered)")
-    p_status.set_defaults(func=_cmd_doctor)
+    p_status.add_argument("--verbose", action="store_true",
+                          help="print every check, not just what needs attention")
+    p_status.set_defaults(func=_cmd_status)
 
     p_content = sub.add_parser("content", help=argparse.SUPPRESS)
     csub = p_content.add_subparsers(dest="content_action", required=True)
@@ -2241,17 +2310,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_replica.add_argument("--once", action="store_true")
     p_replica.set_defaults(func=_cmd_replica)
 
-    # Keep the public surface small. Advanced and service commands remain
-    # callable, but they are documented in docs/REFERENCE.md instead of being
-    # advertised on the first screen.
-    public = ("up", "status", "backup", "restore")
+    # Keep the first screen small: the everyday and maintenance commands are
+    # listed, everything else stays callable and is described in the epilog
+    # and docs/REFERENCE.md.
+    public = ("up", "install", "doctor", "status", "backup", "restore")
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             action._choices_actions = [
                 item for item in action._choices_actions
                 if getattr(item, "dest", None) in public
             ]
-            action.metavar = "{" + ",".join(public) + "}"
+            action.metavar = "{" + ",".join(
+                item.dest for item in action._choices_actions) + "}"
     return parser
 
 

@@ -6,9 +6,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PUBLIC = ["up", "status", "backup", "restore"]
+PUBLIC = ["up", "install", "doctor", "status", "backup", "restore"]
 ADVANCED = [
-    "init", "server", "agent", "geoip", "user", "report", "doctor",
+    "init", "server", "agent", "geoip", "user", "report",
     "rules", "tls", "maintenance", "rollup", "keys", "partitions",
     "migrate", "export", "archive", "replica",
 ]
@@ -32,3 +32,23 @@ def test_public_help_is_small_and_advanced_commands_still_parse():
         result = _run(name, "--help")
         assert result.returncode == 0, (name, result.stderr)
         assert "usage:" in result.stdout
+
+
+def test_status_is_a_verdict_not_a_wall():
+    full = _run("doctor")
+    short = _run("status")
+    assert short.returncode == full.returncode
+    assert "status:" in short.stdout
+    # Detail stays in doctor; status shows only what needs attention.
+    assert "schema:" not in short.stdout
+    verbose = _run("status", "--verbose")
+    assert "schema:" in verbose.stdout
+
+
+def test_up_does_not_start_a_second_server(tmp_path, monkeypatch, capsys):
+    from oculi import cli
+    monkeypatch.setattr(cli, "_health_ok", lambda url, timeout=2.0: True)
+    code = cli.main(["up", "--config-dir", str(tmp_path),
+                     "--no-browser-trust"])
+    assert code == 0
+    assert "already running" in capsys.readouterr().out

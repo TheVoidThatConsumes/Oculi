@@ -23,7 +23,7 @@ let lastWiredStep = null;
 
 function safeStep(n) {
   const v = Number(n);
-  return Number.isInteger(v) && v >= 0 && v <= 4 ? v : 0;
+  return Number.isInteger(v) && v >= 0 && v < STEPS.length ? v : 0;
 }
 
 function capsOf(state) {
@@ -210,7 +210,7 @@ function stepper(step) {
 
 function stageHeader(step, lede) {
   const meta = STEPS[step] || STEPS[0];
-  return `<div class="setup-stage-head"><div class="eyebrow">Stage ${step + 1} of 5</div><h2 id="setupStageTitle" tabindex="-1">${C.esc(meta.label)}</h2><p class="setup-lede">${lede}</p></div>`;
+  return `<div class="setup-stage-head"><div class="eyebrow">Stage ${step + 1} of ${STEPS.length}</div><h2 id="setupStageTitle" tabindex="-1">${C.esc(meta.label)}</h2><p class="setup-lede">${lede}</p></div>`;
 }
 
 function navButtons(step, opts = {}) {
