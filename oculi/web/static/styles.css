@@ -1570,3 +1570,27 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
   border:1px solid #264668;border-radius:4px;padding:2px 5px;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis;cursor:pointer;}
 .host-block:hover{border-color:#4b8dff;color:#eaf4ff;}
+
+/* Destination nodes lead with the icon; the caption is service + port. */
+.flow-dst .icon-node{min-height:58px;gap:10px;}
+.flow-dst .icon-node .flow-node-art{width:38px;height:38px;border-radius:50%;}
+.flow-dst .icon-node .flow-node-art svg{width:20px;height:20px;}
+.flow-dst .icon-node .flow-node-copy b{font-size:9.5px;letter-spacing:.02em;}
+.flow-dst .icon-node .flow-node-copy span{font-size:7.5px;}
+
+/* The host box IS the workstation icon: chassis outline, a base, and the
+   address text boxes as the slots inside it. */
+.flow-host{position:relative;display:flex;flex-direction:column;gap:5px;padding:10px 9px 13px;
+  border:2px solid #33557f;border-radius:9px;
+  background:linear-gradient(180deg,#0d1c31,#0a1322);
+  box-shadow:inset 0 0 0 1px #0a1424,0 10px 30px rgba(0,0,0,.35);}
+.flow-host::before{content:"";position:absolute;left:9px;right:9px;top:4px;height:2px;border-radius:2px;
+  background:#1d3554;}
+.flow-host::after{content:"";position:absolute;left:50%;bottom:-5px;width:30%;height:5px;
+  transform:translateX(-50%);border-radius:0 0 3px 3px;background:#33557f;}
+.flow-host-head{padding-top:4px;}
+
+/* Address compartments sit side by side in the chassis, as sketched. */
+.flow-host-blocks{flex-direction:row;flex-wrap:wrap;}
+.flow-host .host-block{flex:0 1 auto;max-width:100%;}
+.flow-dst .icon-node{min-height:52px;}

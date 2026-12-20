@@ -203,18 +203,24 @@ function flowNode(n, side) {
 }
 
 const SERVICE_ICON = { dns: 'dns', http: 'globe', tls: 'lock', ssh: 'terminal', ntp: 'clock', smb: 'database', flow: 'globe' };
+// When the detector only says "flow", the port still says what the service is.
+const PORT_ICON = { 22: 'terminal', 53: 'dns', 80: 'globe', 123: 'clock', 443: 'lock', 445: 'database', 5432: 'database', 8443: 'lock' };
+const serviceGlyph = (app, port) => {
+  const key = String(app || '').toLowerCase();
+  return (key && key !== 'flow' && SERVICE_ICON[key]) || PORT_ICON[String(port || '')] || 'globe';
+};
 
 function serviceNode(n) {
   const key = `d:${n.key}`;
-  return `<button type="button" class="flow-node dest"
+  return `<button type="button" class="flow-node dest icon-node"
     data-flow-node data-flow-key="${C.esc(key)}"
     data-net-node="1" data-net-kind="service"
     data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(n.label)}"
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(n.sub)}"
     aria-label="${C.esc(n.label)}, ${C.esc(n.count)} events">
-    <span class="flow-node-art">${C.icon(SERVICE_ICON[String(n.app || '').toLowerCase()] || 'globe', { size: 17 })}</span>
-    <span class="flow-node-copy"><b title="${C.esc(n.label)}">${C.esc(clip(n.label, 26))}</b><span>${C.esc(n.sub)}</span></span>
-    <span class="flow-node-count">${C.esc(n.count)}</span>
+    <span class="flow-node-art">${C.icon(serviceGlyph(n.app, String(n.label || '').split(' · ')[1]), { size: 20 })}</span>
+    <span class="flow-node-copy"><b title="${C.esc(n.label)}">${C.esc(String(n.label || '').split(' · ')[0])}</b><span>${C.esc(String(n.label || '').split(' · ')[1] || '')}</span></span>
+    <span class="flow-node-count" title="${C.esc(n.sub)}">${C.esc(n.count)}</span>
   </button>`;
 }
 
@@ -302,7 +308,7 @@ export function renderNetwork(state) {
   const internalSrcs = model.sources.filter((x) => internal(x.key));
   const externalSrcs = model.sources.filter((x) => !internal(x.key));
   const hostBox = internalSrcs.length ? `<div class="flow-host" role="group" aria-label="Internal source host">
-      <div class="flow-host-head">${C.icon('host', { size: 14 })}<b>Internal</b><span class="flow-node-count">${C.esc(C.fmtCount(internalSrcs.reduce((sum, x) => sum + x.count, 0)))}</span></div>
+      <div class="flow-host-head"><b>Internal</b><span class="flow-node-count">${C.esc(C.fmtCount(internalSrcs.reduce((sum, x) => sum + x.count, 0)))}</span></div>
       <div class="flow-host-blocks">${internalSrcs.map((x) => `<span class="host-block" data-member="${C.esc(x.key)}" title="${C.esc(x.key)} · ${C.esc(C.fmtCount(x.count))} events">${C.esc(x.key)}</span>`).join('')}</div>
     </div>` : '';
   const sourceNodes = hostBox + externalSrcs.map((x) => flowNode(x, 'src')).join('');

@@ -52,8 +52,8 @@ export function drawTopology(panel) {
     const dBary = barycenter(dstOrder, links.map((l) => ({ side: l.d, other: l.s, n: l.n })), srcRank);
     dstOrder.sort((a, b) => (dBary.get(a.dataset.flowKey) ?? 0) - (dBary.get(b.dataset.flowKey) ?? 0));
   }
-  // Absolute placement: the nodes sit in flow otherwise, so offsets were
-  // added on top of their natural position and overlapped.
+  // Left to right, as sketched: the workstation on the left, its edges
+  // fanning right into the service icons.
   const place = (items, align) => {
     if (!items.length) return;
     const gap = 10;
