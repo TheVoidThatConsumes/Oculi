@@ -1,4 +1,5 @@
 // components.js — shared render primitives (EUI-inspired)
+import { fmtBytes, fmtDuration } from './lib/format.js';
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const SEV = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 export const SEVC = { CRITICAL: 'var(--crit)', HIGH: 'var(--high)', MEDIUM: 'var(--med)', LOW: 'var(--low)', INFO: 'var(--info)' };
@@ -19,7 +20,9 @@ export function stat(label, value, opts = {}) {
 }
 
 export function sparkline(values, color = 'var(--primary)') {
-  const nums = values.map((v) => Number(v) || 0);
+  const nums = (values || []).map((v) => Number(v) || 0);
+  // One point is not a trend. Drawing it would invent a flat history.
+  if (nums.length < 2) return '';
   const max = Math.max(1, ...nums), min = Math.min(...nums);
   const W = 120, H = 30, P = 2, span = Math.max(1, nums.length - 1);
   const xy = nums.map((v, i) => [
@@ -49,11 +52,49 @@ export function pagehead(eyebrow, title, sub = '', actions = '') {
 
 export function empty(msg) { return `<div class="empty">${esc(msg || '—')}</div>`; }
 
+// One vocabulary for presenting values: counts get separators, durations and
+// bytes get units, booleans become labelled state pills, and missing data is
+// named instead of rendered as a blank or a misleading zero.
+export function fmtCount(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toLocaleString('en-US') : String(value ?? '');
+}
+
+export function metric(value, opts = {}) {
+  if (value === null || value === undefined || value === '') {
+    return `<span class="dim">${esc(opts.missing || 'not reported')}</span>`;
+  }
+  if (typeof value === 'boolean') {
+    return statusPill(value ? 'yes' : 'no',
+      value ? (opts.yes || 'yes') : (opts.no || 'no'));
+  }
+  const n = Number(value);
+  if (Number.isFinite(n)) {
+    const unit = opts.unit || '';
+    if (unit === 's') return esc(fmtDuration(n));
+    if (unit === '%') return `${esc(String(Math.round(n * 10) / 10))}%`;
+    if (unit === 'B') return esc(fmtBytes(n));
+    return esc(fmtCount(n) + (unit ? ` ${unit}` : ''));
+  }
+  return opts.state ? statusPill(String(value)) : esc(String(value));
+}
+
+export function kvRows(entries) {
+  return (entries || []).map(([label, value, opts = {}]) =>
+    `<div><span>${esc(label)}</span><b>${opts.html ? value : metric(value, opts)}</b></div>`).join('');
+}
+
 // buckets: [{key,count}]
 export function bars(items, color) {
   if (!items || !items.length) return empty('no data');
-  const max = Math.max(1, ...items.map((i) => i.count));
-  return items.map((i) => { const c = typeof color === 'function' ? color(i) : (color || 'var(--sc-accent)'); return `<div class="bar"><span class="nm">${esc(i.key)}</span><span class="tk"><span class="fl" style="width:${Math.round((i.count / max) * 100)}%;background:${c}"></span></span><span class="vl">${i.count}</span></div>`; }).join('');
+  const total = items.reduce((a, b) => a + (Number(b.count) || 0), 0) || 1;
+  const max = Math.max(1, ...items.map((i) => Number(i.count) || 0));
+  return items.map((i) => {
+    const c = typeof color === 'function' ? color(i) : (color || 'var(--sc-accent)');
+    const count = Number(i.count) || 0;
+    const share = Math.round((count / total) * 100);
+    return `<div class="bar" title="${esc(i.key)}: ${esc(fmtCount(count))} (${share}%)"><span class="nm">${esc(i.key)}</span><span class="tk"><span class="fl" style="width:${Math.round((count / max) * 100)}%;background:${c}"></span></span><span class="vl">${esc(fmtCount(count))}</span></div>`;
+  }).join('');
 }
 
 export function donut(items) {
@@ -121,10 +162,14 @@ export function histStacked(buckets) {
     });
   });
   let grid = '';
+  let lastTick = null;
   for (let g = 0; g <= 2; g++) {
     const y = PT + plotH - (g / 2) * plotH;
+    const tick = Math.round((max * g) / 2);
     grid += `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W - PR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
-    grid += `<text x="${PL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9">${Math.round((max * g) / 2)}</text>`;
+    // A tiny max would otherwise print the same tick twice (0,1,1).
+    if (tick !== lastTick) grid += `<text x="${PL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9">${fmtCount(tick)}</text>`;
+    lastTick = tick;
   }
   grid += `<text x="${PL}" y="${H - 3}" fill="var(--faint)" font-size="9">${fmt(buckets[0].key)}</text>`;
   grid += `<text x="${W - PR}" y="${H - 3}" text-anchor="end" fill="var(--faint)" font-size="9">${fmt(buckets[buckets.length - 1].key)}</text>`;
@@ -143,8 +188,10 @@ export function histBars(buckets) {
   });
   for (let g = 0; g <= 2; g++) {
     const y = PT + plotH - (g / 2) * plotH;
+    const tick = Math.round((max * g) / 2);
     grid += `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W - PR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
-    grid += `<text x="${PL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9">${Math.round((max * g) / 2)}</text>`;
+    if (tick !== lastTick) grid += `<text x="${PL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9">${fmtCount(tick)}</text>`;
+    lastTick = tick;
   }
   const multiDay = (() => { const a = new Date(buckets[0].key), b = new Date(buckets[buckets.length - 1].key); return !isNaN(a) && !isNaN(b) && a.toDateString() !== b.toDateString(); })();
   const fmt = (t) => { const d = new Date(t); if (isNaN(d)) return t; return multiDay ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
@@ -233,6 +280,11 @@ const STATE_CLASS = {
   warn: 'warn', warning: 'warn', limited: 'warn', degraded: 'warn',
   bad: 'bad', error: 'bad', failed: 'bad', critical: 'bad',
   unknown: 'unknown', pending: 'unknown', loading: 'unknown',
+  // Domain states share the same vocabulary across panels.
+  active: 'ok', up: 'ok', connected: 'ok', healthy: 'ok', listening: 'ok',
+  fresh: 'ok', clear: 'ok', live: 'ok',
+  down: 'bad', blocked: 'bad', dead: 'bad',
+  stale: 'warn', expired: 'warn', configured: 'warn', unverified: 'warn',
 };
 
 export function stateClass(state) { return STATE_CLASS[String(state || 'unknown').toLowerCase()] || 'unknown'; }

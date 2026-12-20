@@ -1,6 +1,6 @@
 // views/siem.js — renders from SERVER aggregations (/api/search), not client grouping
 import * as C from '../components.js';
-import { summarizeEvent, timeAgo } from '../lib/format.js';
+import { fmtDuration, summarizeEvent, timeAgo } from '../lib/format.js';
 import { vpnPanel } from './settings.js';
 const B = (a) => (a && a.buckets) || [];
 const V = (a) => (a && a.value) || 0;
@@ -46,20 +46,10 @@ function wyrmSev(alert) {
   if (!alert) return 'INFO';
   return alert.severity_label || WYRM_LEVELS[alert.severity] || 'INFO';
 }
-function wyrmAge(value) {
-  if (!value) return 'never';
-  const ms = Date.now() - new Date(value).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return 'now';
-  const sec = Math.round(ms / 1000);
-  if (sec < 60) return `${sec}s ago`;
-  if (sec < 3600) return `${Math.round(sec / 60)}m ago`;
-  if (sec < 86400) return `${Math.round(sec / 3600)}h ago`;
-  return `${Math.round(sec / 86400)}d ago`;
-}
 function wyrmNum(value, suffix = '') {
   if (value === null || value === undefined || value === '') return '—';
   const number = Number(value);
-  return Number.isFinite(number) ? `${number}${suffix}` : String(value);
+  return Number.isFinite(number) ? `${C.fmtCount(number)}${suffix}` : String(value);
 }
 function wyrmKind(source, data = {}) {
   if (data.honeypot) return 'HONEY';
@@ -149,7 +139,7 @@ function wyrmVerdict(edge) {
   if (!event || !event.timestamp) {
     issue('unknown', 'No Wyrmwood heartbeat received');
   } else if (age === null || age > staleAfter) {
-    issue('unknown', `Heartbeat is ${wyrmAge(event.timestamp)}; counts are last known`);
+    issue('unknown', `Heartbeat is ${timeAgo(event.timestamp)}; counts are last known`);
   } else {
     if (capture.state === 'inactive' || capture.state === 'failed' || capture.monitor === false || capture.fresh === false) {
       issue('bad', `Capture ${capture.state || 'unavailable'}${capture.monitor === false ? '; interface is not in monitor mode' : ''}`);
@@ -229,10 +219,15 @@ function wyrmVerdict(edge) {
   };
 }
 function wyrmLane(id, label, tone, summary, spark, href) {
-  return `<a class="wyrm-lane ${WYRM_TONE[tone] || 'unknown'}" href="${href}">
+  const series = Array.isArray(spark) ? spark.map(Number).filter(Number.isFinite) : [];
+  // Only draw a trend when the series is this lane's own metric.
+  const chart = series.length >= 2
+    ? `<span class="wyrm-lane-spark">${C.sparkline(series, tone === 'bad' ? 'var(--crit)' : tone === 'warn' ? 'var(--warn)' : 'var(--primary)')}</span>`
+    : '';
+  return `<a class="wyrm-lane ${WYRM_TONE[tone] || 'unknown'}${chart ? '' : ' no-spark'}" href="${href}">
     <span class="wyrm-lane-dot" aria-hidden="true"></span>
     <span class="wyrm-lane-main"><b>${C.esc(label)}</b><span>${C.esc(summary)}</span></span>
-    <span class="wyrm-lane-spark">${C.sparkline(spark && spark.length ? spark : [0], tone === 'bad' ? 'var(--crit)' : tone === 'warn' ? 'var(--warn)' : 'var(--primary)')}</span>
+    ${chart}
     <span class="wyrm-lane-open">Open</span>
   </a>`;
 }
@@ -258,7 +253,6 @@ function edgeSection(state) {
   const rf = B_('rf_events');
   const signatures = B_('signatures');
   const severity = B_('severity');
-  const overTime = B_('over_time').map((b) => b.count || 0);
   const network = edge.network || null;
   const networkAgg = (network && network.aggregations) || {};
   const networkTypes = (networkAgg.by_type && networkAgg.by_type.buckets) || [];
@@ -319,23 +313,37 @@ function edgeSection(state) {
     <td class="ti"><b>${C.esc(g.signature)}</b><div class="row-sub mono">${C.esc(g.entity)}</div></td>
     <td class="dim">${C.esc(g.category || '—')}</td>
     <td class="num">${C.esc(String(g.count))}</td>
-    <td class="dim">${C.esc(wyrmAge(g.last))}</td>
+    <td class="dim">${C.esc(timeAgo(g.last))}</td>
     <td class="wyrm-actions">${action}<a class="btn" href="#/alerts">Open</a></td>
   </tr>`;
   };
-  const queueRows = latest.map(queueRow).join('') || `<tr><td colspan="8" class="empty">No edge alert groups in this window. This is not a clean bill of health; check Diagnostics.</td></tr>`;
-  const allQueueRows = groups.map(queueRow).join('') || `<tr><td colspan="8" class="empty">No edge alert groups in this window.</td></tr>`;
+  const queueRows = latest.map(queueRow).join('') || `<tr><td colspan="7" class="empty">No edge alert groups in this window. This is not a clean bill of health; check the System tab.</td></tr>`;
+  const allQueueRows = groups.map(queueRow).join('') || `<tr><td colspan="7" class="empty">No edge alert groups in this window.</td></tr>`;
   const sigRows = signatures.length ? signatures.map((sig) => {
-    const hit = hits.find((ev) => (((ev.data || {}).alert || {}).signature === sig.key));
-    const alert = ((hit || {}).data || {}).alert || {};
+    const matching = hits.filter((ev) => (((ev.data || {}).alert || {}).signature === sig.key));
+    const alert = ((matching[0] || {}).data || {}).alert || {};
+    const last = matching.map((ev) => ev.timestamp).filter(Boolean).sort().pop();
     const label = wyrmSev(alert);
     return `<tr class="pivot" data-pivot-field="data.alert.signature" data-pivot-value="${C.esc(sig.key)}">
       <td><span class="wyrm-sev ${C.esc(label.toLowerCase())}">${C.esc(label)}</span></td>
-      <td>${C.esc(sig.key)}</td><td class="dim">${C.esc(alert.category || '—')}</td>
-      <td class="num">${C.esc(String(sig.count))}</td></tr>`;
-  }).join('') : '<tr><td colspan="4" class="empty">No wireless signatures in this window.</td></tr>';
+      <td>${C.esc(sig.key)}</td><td class="dim">${C.esc(alert.category || 'not reported')}</td>
+      <td class="dim">${C.esc(last ? timeAgo(last) : 'not reported')}</td>
+      <td class="num">${C.esc(C.fmtCount(sig.count))}</td></tr>`;
+  }).join('') : '<tr><td colspan="5" class="empty">No wireless signatures in this window. Wireless alerts may simply not have fired; this is not proof the sensor is healthy.</td></tr>';
   const deviceLabels = state.deviceLabels || {};
-  const deviceRows = devices.map((ev) => {
+  // Sensors and APs are infrastructure, not client devices.
+  const INFRA_KINDS = new Set(['ap', 'router', 'sensor', 'gateway', 'switch']);
+  const isInfra = (ev) => INFRA_KINDS.has(
+    String((((ev.data || {}).device || {}).kind) || '').toLowerCase());
+  const infrastructure = devices.filter(isInfra);
+  const clients = devices.filter((ev) => !isInfra(ev));
+  const KIND_LABELS = { ap: 'Access point', router: 'Router', sensor: 'Sensor', phone: 'Phone', laptop: 'Laptop', tablet: 'Tablet', tv: 'TV', iot: 'IoT', printer: 'Printer', camera: 'Camera', speaker: 'Speaker', gateway: 'Gateway', switch: 'Switch' };
+  const kindLabel = (kind) => {
+    const key = String(kind || '').toLowerCase();
+    if (!key) return 'not reported';
+    return KIND_LABELS[key] || key[0].toUpperCase() + key.slice(1);
+  };
+  const deviceRowsFor = (list) => list.map((ev) => {
     const d = (ev.data || {}).device || {};
     const lab = deviceLabels[String(d.mac || '').toLowerCase()] || null;
     const attrs = [
@@ -343,63 +351,141 @@ function edgeSection(state) {
       ['vendor', d.vendor], ['ssid', d.ssid || (d.ssids || []).join(', ')],
       ['state', d.state], ['iface', d.interface], ['last', d.last_seen],
     ].map(([key, value]) => `data-device-${key}="${C.esc(String(value || ''))}"`).join(' ');
-    return `<tr class="device-row" tabindex="0" data-device="1" ${attrs} title="Open device details"><td><span class="mono">${C.esc(d.mac || '')}</span> ${lab ? `<span class="cst ${lab.allow ? 'st-ack' : 'st-open'}">${C.esc(lab.label || (lab.allow ? 'known' : 'tagged'))}</span>` : '<span class="cst plain">unknown</span>'}</td><td class="mono dim">${C.esc(d.ip || '—')}</td><td>${C.esc(d.hostname || '—')}</td><td>${C.esc(d.kind || '')}</td><td>${C.esc(d.vendor || '—')}</td><td>${C.esc(d.ssid || (d.ssids || []).join(', ') || '—')}</td><td class="dim">${C.esc(wyrmAge(d.last_seen))}</td><td class="num">${C.esc(String(((d.counters || {}).frames) || 0))}</td></tr>`;
-  }).join('') || `<tr><td colspan="8" class="empty">${devicesLoading ? 'Loading device inventory…' : 'No device inventory yet.'}</td></tr>`;
-  const peerRows = groups.filter((g) => g.kind === 'VPN' || g.kind === 'HONEY').slice(0, 10).map((g) => `<tr><td>${C.esc(g.kind)}</td><td class="mono">${C.esc(g.entity)}</td><td>${C.esc(g.signature)}</td><td class="dim">${C.esc(wyrmAge(g.last))}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No VPN or honeypot peers in this window.</td></tr>';
+    return `<tr class="device-row" tabindex="0" data-device="1" ${attrs} title="Open device details"><td><span class="mono">${C.esc(d.mac || '')}</span> ${lab ? `<span class="cst ${lab.allow ? 'st-ack' : 'st-open'}">${C.esc(lab.label || (lab.allow ? 'known' : 'tagged'))}</span>` : '<span class="cst plain">unlabelled</span>'}</td><td class="mono dim">${C.esc(d.ip || 'not reported')}</td><td>${C.esc(d.hostname || 'not reported')}</td><td>${C.esc(kindLabel(d.kind))}</td><td class="dim" title="${C.esc(d.vendor || '')}">${C.esc(d.vendor || 'not reported')}</td><td>${C.esc(d.ssid || (d.ssids || []).join(', ') || 'not reported')}</td><td class="dim">${C.esc(timeAgo(d.last_seen))}</td><td class="num">${C.esc(C.fmtCount(((d.counters || {}).frames) || 0))}</td></tr>`;
+  }).join('');
+  const peerRows = groups.filter((g) => g.kind === 'HONEY').slice(0, 10).map((g) => `<tr><td class="mono">${C.esc(g.entity)}</td><td>${C.esc(g.signature)}</td><td class="num">${C.esc(C.fmtCount(g.count))}</td><td class="dim">${C.esc(timeAgo(g.last))}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No honeypot peers in this window.</td></tr>';
   const healthRows = sensors.length ? sensors.map((sensor) => `<tr>
     <td><span class="sysdot ${sensor.stale ? 'stale' : 'live'}"></span>${C.esc(sensor.id)}</td>
     <td class="dim">${C.esc(sensor.host || '—')}</td>
-    <td class="dim">${sensor.sources}</td>
-    <td class="dim">${C.esc(wyrmAge(sensor.last))}</td>
-    <td><span class="badge ${sensor.stale ? 's-CRITICAL' : 's-LOW'}">${sensor.stale ? 'stale' : 'live'}</span></td>
+    <td class="num">${C.esc(C.fmtCount(sensor.sources))}</td>
+    <td class="dim">${C.esc(timeAgo(sensor.last))}</td>
+    <td>${C.statusPill(sensor.stale ? 'warn' : 'ok', sensor.stale ? 'stale' : 'live')}</td>
   </tr>`).join('') : '<tr><td colspan="5" class="empty">No Wyrmwood source health</td></tr>';
-  const diag = verdict.event ? `<div class="wyrm-diag-grid">
-    <div><h4>Capture & detector</h4><div class="kv">
-      ${[['Capture', verdict.capture.state], ['Monitor', verdict.capture.monitor], ['Channel', verdict.capture.channel], ['PCAP age', verdict.capture.last_pcap_age_s == null ? null : `${verdict.capture.last_pcap_age_s}s`], ['Drops', verdict.capture.drop_pct == null ? null : `${verdict.capture.drop_pct}%`], ['Coverage', verdict.capture.coverage && verdict.capture.coverage.radio_count != null ? `${verdict.capture.coverage.radio_count} radios` : null], ['Detector', verdict.detector.state], ['Backlog', verdict.detector.backlog_pcaps], ['Frames 1h', verdict.detector.frames_processed_1h], ['Devices tracked', verdict.detector.devices_tracked]].map(([k, v]) => `<div><span>${k}</span><b>${v == null ? '—' : C.esc(String(v))}</b></div>`).join('')}
-    </div></div>
-    <div><h4>Delivery & fleet</h4><div class="kv">
-      ${[['Outbox pending', verdict.sink.pending ?? verdict.sink.outbox_pending], ['Oldest pending', verdict.sink.oldest_pending_age_s ?? verdict.sink.outbox_oldest_age_s], ['Blocked', verdict.sink.blocked], ['Dead', verdict.sink.dead], ['Dropped', verdict.sink.dropped_total], ['Disk free', verdict.disk.free_pct == null ? null : `${verdict.disk.free_pct}%`], ['Fleet enabled', verdict.fleet.enabled], ['Fleet stale', verdict.fleet.stale], ['Fleet cache', verdict.fleet.cache_present], ['Fleet revision', verdict.fleet.revision ? String(verdict.fleet.revision).slice(0, 12) : null]].map(([k, v]) => `<div><span>${k}</span><b>${v == null ? '—' : C.esc(String(v))}</b></div>`).join('')}
-    </div></div>
-    <div><h4>Endpoint & remote access</h4><div class="kv">
-      ${[['Endpoint', verdict.network.endpoint_name], ['Mode', verdict.network.endpoint_mode], ['mDNS backend', verdict.network.mdns && verdict.network.mdns.backend], ['mDNS advertising', verdict.network.mdns && verdict.network.mdns.advertising], ['Firewall matches LAN', verdict.network.firewall_matches_lan], ['VPN state', verdict.vpnState === 'configured' ? 'configured, not verified' : verdict.vpnState], ['VPN provider', verdict.vpn.provider], ['VPN peers', verdict.vpn.connected_peer_count ?? verdict.vpn.peer_count], ['Honeypot', verdict.honey && verdict.honey.state], ['Mirror', verdict.hh.mirror && verdict.hh.mirror.enabled]].map(([k, v]) => `<div><span>${k}</span><b>${v == null ? '—' : C.esc(String(v))}</b></div>`).join('')}
-    </div></div>
-    <div><h4>Subsystems</h4><div class="kv">${Object.entries(verdict.subsystems).map(([name, entry]) => `<div><span>${C.esc(name.replace('_', ' '))}</span><b>${C.esc(entry && entry.state || 'unknown')}</b></div>`).join('') || '<div><span>State</span><b>unknown</b></div>'}</div></div>
-    <div><h4>Thresholds</h4><div class="kv">${Object.entries(verdict.thresholds).map(([name, value]) => `<div><span>${C.esc(name.replace(/_/g, ' '))}</span><b>${C.esc(String(value))}</b></div>`).join('')}</div></div>
-    <div><h4>Sources by sensor</h4><table class="edgetable"><thead><tr><th>Sensor</th><th>Host</th><th>Sources</th><th>Last seen</th><th>State</th></tr></thead><tbody>${healthRows}</tbody></table></div>
-  </div>` : '<div class="empty">No health heartbeat yet. Diagnostics are unavailable.</div>';
+  const THRESHOLD_UNITS = { drop_warn_pct: '%', drop_budget_pct: '%', disk_warn_pct: '%', disk_critical_pct: '%', outbox_oldest_warn_s: 's', vpn_handshake_warn_s: 's', honeypot_stale_after_s: 's', heartbeat_interval_s: 's', stale_after_seconds: 's', outbox_replay_max_days: 'd' };
+  const SUB_ORDER = { critical: 0, degraded: 1, unknown: 2, ok: 3 };
+  const subEntries = Object.entries(verdict.subsystems).sort((a, b) =>
+    ((SUB_ORDER[((a[1] || {}).state)] ?? 4) - (SUB_ORDER[((b[1] || {}).state)] ?? 4))
+    || a[0].localeCompare(b[0]));
+  const thresholdRows = Object.entries(verdict.thresholds)
+    .map(([name, value]) => [name.replace(/_/g, ' '), value, { unit: THRESHOLD_UNITS[name] || '' }]);
+  const attention = verdict.issues.length;
+  const diag = verdict.event ? `
+    <div class="wyrm-diag-summary">
+      ${C.statusPill(verdict.tone, verdict.label)}
+      <span class="dim">Heartbeat ${C.esc(timeAgo(verdict.event.timestamp))} · stale after ${C.esc(fmtDuration(verdict.staleAfter))} · ${attention ? `${attention} item${attention === 1 ? '' : 's'} need attention` : 'nothing needs attention'}</span>
+    </div>
+    <div class="wyrm-diag-grid">
+    <div><h4>Capture & detector</h4><div class="kv">${C.kvRows([
+      ['Capture', verdict.capture.state, { state: true }],
+      ['Monitor mode', verdict.capture.monitor],
+      ['Channel', verdict.capture.channel],
+      ['PCAP age', verdict.capture.last_pcap_age_s, { unit: 's' }],
+      ['Drops', verdict.capture.drop_pct, { unit: '%' }],
+      ['Coverage', verdict.capture.coverage && verdict.capture.coverage.radio_count != null ? `${C.fmtCount(verdict.capture.coverage.radio_count)} radios` : null],
+      ['Detector', verdict.detector.state, { state: true }],
+      ['Backlog', verdict.detector.backlog_pcaps],
+      ['Frames 1h', verdict.detector.frames_processed_1h],
+      ['Devices tracked', verdict.detector.devices_tracked],
+    ])}</div></div>
+    <div><h4>Delivery & fleet</h4><div class="kv">${C.kvRows([
+      ['Outbox pending', verdict.sink.pending ?? verdict.sink.outbox_pending],
+      ['Oldest pending', verdict.sink.oldest_pending_age_s ?? verdict.sink.outbox_oldest_age_s, { unit: 's' }],
+      ['Blocked', verdict.sink.blocked],
+      ['Dead', verdict.sink.dead],
+      ['Dropped', verdict.sink.dropped_total],
+      ['Disk free', verdict.disk.free_pct, { unit: '%' }],
+      ['Fleet enabled', verdict.fleet.enabled],
+      ['Fleet stale', verdict.fleet.stale],
+      ['Fleet cache', verdict.fleet.cache_present],
+      ['Fleet revision', verdict.fleet.revision ? `<span class="mono" title="${C.esc(String(verdict.fleet.revision))}">${C.esc(String(verdict.fleet.revision).slice(0, 12))}</span>` : null, { html: true }],
+    ])}</div></div>
+    <div><h4>Endpoint & remote access</h4><div class="kv">${C.kvRows([
+      ['Endpoint', verdict.network.endpoint_name],
+      ['Mode', verdict.network.endpoint_mode],
+      ['mDNS backend', verdict.network.mdns && verdict.network.mdns.backend],
+      ['mDNS advertising', verdict.network.mdns && verdict.network.mdns.advertising],
+      ['Firewall matches LAN', verdict.network.firewall_matches_lan],
+      ['VPN state', verdict.vpnState === 'configured' ? 'configured, not verified' : verdict.vpnState],
+      ['VPN provider', verdict.vpn.provider],
+      ['VPN peers', verdict.vpn.connected_peer_count ?? verdict.vpn.peer_count],
+      ['Honeypot', verdict.honey && verdict.honey.state, { state: true }],
+      ['Mirror', verdict.hh.mirror && verdict.hh.mirror.enabled],
+    ])}</div></div>
+    <div><h4>Subsystems</h4><div class="kv">${subEntries.map(([name, entry]) => `<div><span>${C.esc(name.replace(/_/g, ' '))}</span><b>${C.statusPill(((entry || {}).state) || 'unknown')}</b></div>`).join('') || '<div><span>State</span><b>unknown</b></div>'}</div></div>
+    <div><h4>Sources by sensor</h4><table class="edgetable"><thead><tr><th scope="col">Sensor</th><th scope="col">Host</th><th scope="col" class="num">Sources</th><th scope="col">Last seen</th><th scope="col">State</th></tr></thead><tbody>${healthRows}</tbody></table></div>
+    </div>
+    <details class="wyrm-diag"><summary>Thresholds (${thresholdRows.length})</summary><div class="kv">${C.kvRows(thresholdRows)}</div></details>`
+    : C.emptyState('No health heartbeat', 'Wyrmwood has not reported health yet, so there is nothing to diagnose. This is missing telemetry, not a clean bill of health.', '<a class="btn" href="#/settings/sensors">Check sensor configuration</a>');
   const tabs = [
-    ['overview', 'Overview'], ['alerts', 'Alerts'], ['wireless', 'Wireless & RF'],
-    ['network', 'Network & NSM'], ['deception', 'Deception'],
-    ['fleet', 'Fleet & Ingest'],
-    ['devices', 'Devices & VPN'], ['diagnostics', 'Diagnostics'],
+    ['overview', 'Overview'], ['alerts', 'Alerts'], ['wireless', 'Wireless'],
+    ['network', 'Network'], ['deception', 'Deception'],
+    ['devices', 'Devices & VPN'], ['diagnostics', 'System'],
   ];
-  const tabBar = tabs.map(([id, label], i) => `<button type="button" class="wyrm-tab${i === 0 ? ' active' : ''}" data-wyrm-tab="${id}" role="tab" aria-selected="${i === 0 ? 'true' : 'false'}" aria-controls="wyrm-panel-${id}">${C.esc(label)}</button>`).join('');
-  const panel = (id, body, active = false) => `<section id="wyrm-panel-${id}" class="wyrm-tabpanel${active ? ' active' : ''}" data-wyrm-panel="${id}" role="tabpanel"${active ? '' : ' hidden'}>${body}</section>`;
+  const tabBar = tabs.map(([id, label], i) => `<button type="button" class="wyrm-tab${i === 0 ? ' active' : ''}" id="wyrm-tab-${id}" data-wyrm-tab="${id}" role="tab" aria-selected="${i === 0 ? 'true' : 'false'}" aria-controls="wyrm-panel-${id}" tabindex="${i === 0 ? 0 : -1}">${C.esc(label)}</button>`).join('');
+  const panel = (id, body, active = false) => `<section id="wyrm-panel-${id}" class="wyrm-tabpanel${active ? ' active' : ''}" data-wyrm-panel="${id}" role="tabpanel" aria-labelledby="wyrm-tab-${id}" tabindex="0"${active ? '' : ' hidden'}>${body}</section>`;
   const overviewBody = `<section class="wyrm-verdict ${verdict.tone}">
-      <div class="wyrm-verdict-main"><span class="wyrm-verdict-dot"></span><div><div class="eyebrow">Sensor verdict</div><h2>${C.esc(verdict.label)}</h2><p>${C.esc(verdict.summary)}</p></div></div>
-      <div class="wyrm-verdict-side"><span>${health && health.sensor_id ? C.esc(health.sensor_id) : 'No sensor id'}</span><span>${verdict.event ? `Heartbeat ${C.esc(wyrmAge(verdict.event.timestamp))}` : 'No heartbeat'}</span><button type="button" class="btn" data-wyrm-tab="diagnostics">Why?</button></div>
-      ${verdict.issues.length || verdict.reasons.length ? `<div class="wyrm-reasons">${[...verdict.issues, ...verdict.reasons].slice(0, 4).map((r) => `<span>${C.esc(r)}</span>`).join('')}</div>` : ''}
+      <div class="wyrm-verdict-main"><span class="wyrm-verdict-dot"></span><div><div class="eyebrow">Sensor verdict</div><h2>${C.esc(verdict.label)}</h2><p>${C.esc(verdict.summary)}</p>${verdict.tone === 'ok' ? '<p class="wyrm-verdict-quiet">Nothing needs you right now.</p>' : verdict.tone === 'unknown' ? '<p class="wyrm-verdict-quiet">Missing telemetry is not a clean bill of health.</p>' : ''}</div></div>
+      <div class="wyrm-verdict-side"><span>${health && health.sensor_id ? C.esc(health.sensor_id) : 'No sensor id'}</span><span>${verdict.event ? `Heartbeat ${C.esc(timeAgo(verdict.event.timestamp))}` : 'No heartbeat'}</span><button type="button" class="btn" data-wyrm-tab="diagnostics">Why?</button></div>
+      ${(() => {
+        const listed = [...new Set([...verdict.issues, ...verdict.reasons])];
+        if (!listed.length) return '';
+        const shown = listed.slice(0, 4).map((r) => `<span>${C.esc(r)}</span>`).join('');
+        const more = listed.length > 4 ? `<span class="wyrm-reason-more">+${listed.length - 4} more in System</span>` : '';
+        return `<div class="wyrm-reasons">${shown}${more}</div>`;
+      })()}
     </section>
     <section class="wyrm-queue panel">
       <div class="panel-head"><div><div class="eyebrow">Attention queue</div><h3>${groups.length} edge groups</h3></div><div class="panel-action"><a href="#/alerts">Open all alerts</a></div></div>
       <table class="edgetable"><thead><tr><th>Severity</th><th>Domain</th><th>Group</th><th>Category</th><th>Count</th><th>Last seen</th><th>Actions</th></tr></thead><tbody>${queueRows}</tbody></table>
     </section>
     <section class="wyrm-lanes">
-      ${wyrmLane('wireless', 'Wireless & RF', wirelessTone, `${signatures.length} signatures · ${bssids.length} BSSIDs · ${rf.length} RF observations`, overTime, '#/alerts')}
+      ${wyrmLane('wireless', 'Wireless & RF', wirelessTone, `${signatures.length} signatures · ${bssids.length} BSSIDs · ${rf.length} RF observations`, [], '#/alerts')}
       ${wyrmLane('network', 'Network & NSM', networkTone, network ? `${networkTotal} observations · ${networkTypes.map((x) => `${x.key} ${x.count}`).join(' · ') || 'no event mix'}` : 'Non-alert NIDS/NSM telemetry not loaded', (networkAgg.over_time && networkAgg.over_time.buckets || []).map((b) => b.count || 0), '#/events')}
-      ${wyrmLane('deception', 'Deception', deceptionTone, `${honey.length} outcomes · ${verdict.honey && verdict.honey.state ? `listener ${verdict.honey.state}` : 'listener unknown'}`, honey.map((x) => x.count), '#/events')}
-      ${wyrmLane('remote', 'Remote Access', remoteTone, `${verdict.vpnState === 'configured' ? 'configured, not verified' : (verdict.vpnState || 'unknown')} · ${verdict.network.endpoint_name || 'no endpoint'} · ${verdict.network.mdns && verdict.network.mdns.advertising ? 'name advertised' : 'name not advertised'}`, vpnEvents.map((x) => x.count), '#/wyrmwood')}
-      ${wyrmLane('fleet', 'Fleet & Ingest', fleetTone, `${verdict.fleet.enabled ? 'config enabled' : 'config disabled'} · ${verdict.sink.pending ?? verdict.sink.outbox_pending ?? 0} pending · ${verdict.sink.dropped_total ?? 0} dropped`, overTime, '#/settings/sensors')}
-      ${wyrmLane('devices', 'Devices', deviceTone, `${deviceTotal} tracked · ${devices.length} in recent sample`, [deviceTotal || 0], '#/events')}
+      ${wyrmLane('deception', 'Deception', deceptionTone, `${honey.length} outcomes · ${verdict.honey && verdict.honey.state ? `listener ${verdict.honey.state}` : 'listener unknown'}`, [], '#/events')}
+      ${wyrmLane('remote', 'Remote access', remoteTone, `${verdict.vpnState === 'configured' ? 'configured, not verified' : (verdict.vpnState || 'unknown')} · ${verdict.network.endpoint_name || 'no endpoint'} · ${verdict.network.mdns && verdict.network.mdns.advertising ? 'name advertised' : 'name not advertised'}`, [], '#/wyrmwood')}
+      ${wyrmLane('fleet', 'Delivery & fleet', fleetTone, `${verdict.fleet.enabled ? 'config enabled' : 'config disabled'} · ${C.fmtCount(verdict.sink.pending ?? verdict.sink.outbox_pending ?? 0)} pending · ${C.fmtCount(verdict.sink.dropped_total ?? 0)} dropped`, [], '#/settings/sensors')}
+      ${wyrmLane('devices', 'Devices', deviceTone, `${C.fmtCount(deviceTotal)} tracked · ${C.fmtCount(devices.length)} in recent sample`, [], '#/events')}
     </section>`;
   const alertsBody = `<div class="panel"><div class="panel-head"><div><div class="eyebrow">Edge alerts</div><h3>${groups.length} grouped alerts</h3></div><div class="panel-action"><a href="#/alerts">Open global alerts</a></div></div><table class="edgetable"><thead><tr><th>Severity</th><th>Domain</th><th>Group</th><th>Category</th><th>Count</th><th>Last seen</th><th>Actions</th></tr></thead><tbody>${allQueueRows}</tbody></table><div class="mnote">This is an edge-filtered view of the existing alert search. Ack applies to the group's unacknowledged member alerts. Create case links the group's alert ids to a first-class case; an existing case link opens it.</div></div>`;
-  const wirelessBody = `<div class="grid">${C.panel('Wireless signatures', `<table class="edgetable"><thead><tr><th>Severity</th><th>Signature</th><th>Category</th><th>Count</th></tr></thead><tbody>${sigRows}</tbody></table>`, '', '<a href="#/alerts">Open alerts</a>')}${C.panel('BSSID targets', C.bars(bssids), '', '<span class="table-hint">top 10</span>')}</div><div class="grid">${rf.length ? C.panel('RF observations', C.bars(rf), '', '<span class="table-hint">jamming and visibility</span>') : ''}${C.panel('Recent wireless groups', `<table class="edgetable"><thead><tr><th>Severity</th><th>Group</th><th>Count</th></tr></thead><tbody>${groups.filter((g) => g.kind === 'WIDS' || g.kind === 'RF').slice(0, 8).map((g) => `<tr><td><span class="wyrm-sev ${C.esc(g.severity.toLowerCase())}">${C.esc(g.severity)}</span></td><td>${C.esc(g.signature)}<div class="row-sub mono">${C.esc(g.entity)}</div></td><td class="num">${g.count}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No wireless groups.</td></tr>'}</tbody></table>`)}</div>${rf.length ? '' : '<div class="mnote">No RF observations: no monitor-mode sensor is reporting wyrm-rf events.</div>'}`;
-  const networkBody = network ? `<div class="grid">${C.panel('Network event mix', C.bars(networkTypes), '', '<a href="#/hunting">Hunt network events</a>')}${C.panel('Application protocols', C.bars(networkProto))}</div><div class="grid">${C.panel('NIDS / NSM volume', C.histStacked((networkAgg.over_time && networkAgg.over_time.buckets) || []))}${C.panel('Recent NIDS groups', groups.filter((g) => g.kind === 'NIDS').length ? `<table class="edgetable"><thead><tr><th>Severity</th><th>Group</th><th>Category</th><th>Count</th></tr></thead><tbody>${groups.filter((g) => g.kind === 'NIDS').map((g) => `<tr><td><span class="wyrm-sev ${C.esc(g.severity.toLowerCase())}">${C.esc(g.severity)}</span></td><td>${C.esc(g.signature)}<div class="row-sub mono">${C.esc(g.entity)}</div></td><td class="dim">${C.esc(g.category || '—')}</td><td class="num">${g.count}</td></tr>`).join('')}</tbody></table>` : C.empty('No NIDS alert groups in this window.'))}</div>` : `<div class="panel"><div class="empty">Non-alert NIDS/NSM telemetry is still loading or unavailable. Open Threat hunting to query flows directly.</div><div class="panel-action"><a href="#/hunting">Open hunt</a></div></div>`;
-  const deceptionBody = `<div class="grid">${C.panel('Honeypot listener', `<div class="kv"><div><span>State</span><b>${C.esc(verdict.honey && verdict.honey.state || 'unknown')}</b></div><div><span>Listeners</span><b>${C.esc(String((verdict.honey && verdict.honey.listeners) ?? '—'))}</b></div><div><span>Connections</span><b>${C.esc(String((verdict.honey && verdict.honey.connections) ?? '—'))}</b></div><div><span>Last error</span><b>${C.esc(verdict.honey && verdict.honey.last_error || '—')}</b></div></div>`)}${C.panel('Honeypot outcomes', C.bars(honey))}</div><div class="panel"><div class="panel-head"><h3>VPN and honeypot peers</h3><div class="panel-action"><a href="#/events">Open events</a></div></div><table class="edgetable"><thead><tr><th>Domain</th><th>Peer</th><th>Event</th><th>When</th></tr></thead><tbody>${peerRows}</tbody></table></div>`;
-  const remoteBody = `<div class="grid">${C.panel('Remote access state', `<div class="kv"><div><span>State</span><b>${C.esc(verdict.vpnState === 'configured' ? 'configured, not verified' : (verdict.vpnState || 'unknown'))}</b></div><div><span>Provider</span><b>${C.esc(verdict.vpn.provider || '—')}</b></div>${verdict.vpnError ? `<div><span>Error</span><b>${C.esc(verdict.vpnError)}</b></div>` : ''}<div><span>Connected peers</span><b>${C.esc(String(verdict.vpn.connected_peer_count ?? verdict.vpn.peer_count ?? '—'))}</b></div><div><span>Endpoint</span><b>${C.esc(verdict.network.endpoint_name || 'not configured')}</b></div><div><span>mDNS</span><b>${C.esc(verdict.network.mdns && verdict.network.mdns.advertising ? 'advertising' : 'not advertising')}</b></div><div><span>Firewall</span><b>${C.esc(verdict.network.firewall_matches_lan === false ? 'LAN mismatch' : verdict.network.firewall || '—')}</b></div></div>`)}${C.panel('VPN event mix', C.bars(vpnEvents))}</div><div class="panel"><p class="dim">Configured is not verified up. StrongSwan reports a configured state until a live SA is observed. Ask Wyrmwood to verify liveness now; a missing endpoint is reported honestly.</p></div>`;
-  const fleetBody = `<div class="grid">${C.panel('Ingest delivery', `<div class="kv"><div><span>Pending</span><b>${C.esc(String(verdict.sink.pending ?? verdict.sink.outbox_pending ?? '—'))}</b></div><div><span>Oldest pending</span><b>${C.esc(String(verdict.sink.oldest_pending_age_s ?? verdict.sink.outbox_oldest_age_s ?? '—'))}</b></div><div><span>Dead</span><b>${C.esc(String(verdict.sink.dead ?? '—'))}</b></div><div><span>Blocked</span><b>${C.esc(String(verdict.sink.blocked ?? '—'))}</b></div><div><span>Dropped</span><b>${C.esc(String(verdict.sink.dropped_total ?? '—'))}</b></div></div>`)}${C.panel('Config verification', `<div class="kv"><div><span>Enabled</span><b>${C.esc(String(verdict.fleet.enabled ?? '—'))}</b></div><div><span>Cache present</span><b>${C.esc(String(verdict.fleet.cache_present ?? '—'))}</b></div><div><span>Stale</span><b>${C.esc(String(verdict.fleet.stale ?? '—'))}</b></div><div><span>Revision</span><b>${C.esc(verdict.fleet.revision ? String(verdict.fleet.revision).slice(0, 12) : '—')}</b></div><div><span>Disk free</span><b>${C.esc(verdict.disk.free_pct == null ? '—' : `${verdict.disk.free_pct}%`)}</b></div></div>`)}</div>`;
-  const devicesBody = `${vpnPanel(state)}${remoteBody}<div class="panel" data-default-collapsed="1"><div class="panel-head"><div><div class="eyebrow">Wireless inventory</div><h3>Stable devices</h3></div><div class="panel-action"><span class="table-hint">${deviceTotal} observed</span><button type="button" class="btn" data-device-export>Export CSV</button><a href="#/events">Open inventory events</a></div></div><div class="device-scroll"><table class="edgetable"><thead><tr><th>MAC</th><th>IP</th><th>Host</th><th>Kind</th><th>Vendor</th><th>SSID</th><th>Last seen</th><th>Frames</th></tr></thead><tbody>${deviceRows}</tbody><vid/v><div class="mnote">Wireless observations and LAN neighbours are merged. Only stable device rows are shown; randomized per-MAC rows are not exposed in this console.</div></div>`;
-  const diagnosticsBody = `<div class="panel">${diag}</div>`;
+  const wirelessBody = `<div class="grid">${C.panel('Wireless signatures', `<table class="edgetable"><thead><tr><th scope="col">Severity</th><th scope="col">Signature</th><th scope="col">Category</th><th scope="col">Last seen</th><th scope="col" class="num">Count</th></tr></thead><tbody>${sigRows}</tbody></table>`, '', '<a href="#/alerts">Open alerts</a>')}${C.panel('BSSID targets', C.bars(bssids), '', '<span class="table-hint">top 10 · events</span>')}</div><div class="grid">${rf.length ? C.panel('RF observations', C.bars(rf), '', '<span class="table-hint">jamming and visibility</span>') : ''}</div>${rf.length ? '' : '<div class="mnote">No RF observations: no monitor-mode sensor is reporting wyrm-rf events. The other wireless panels are unaffected.</div>'}`;
+  const networkBody = network ? `<div class="grid">${C.panel('Network event mix', C.bars(networkTypes), '', '<a href="#/hunting">Hunt network events</a>')}${C.panel('Application protocols', C.bars(networkProto))}</div><div class="grid">${C.panel('NIDS / NSM volume', C.histStacked((networkAgg.over_time && networkAgg.over_time.buckets) || []))}${C.panel('Recent NIDS groups', groups.filter((g) => g.kind === 'NIDS').length ? `<table class="edgetable"><thead><tr><th>Severity</th><th>Group</th><th>Category</th><th>Count</th></tr></thead><tbody>${groups.filter((g) => g.kind === 'NIDS').map((g) => `<tr><td><span class="wyrm-sev ${C.esc(g.severity.toLowerCase())}">${C.esc(g.severity)}</span></td><td>${C.esc(g.signature)}<div class="row-sub mono">${C.esc(g.entity)}</div></td><td class="dim">${C.esc(g.category || '—')}</td><td class="num">${g.count}</td></tr>`).join('')}</tbody></table>` : C.empty('No NIDS alert groups in this window.'))}</div>` : C.panel('Network & NSM', C.emptyState('No network telemetry yet', 'Non-alert NIDS/NSM events have not arrived from the sensor. You can still query flows directly while you wait.', '<a class="btn" href="#/hunting">Open hunt</a>'));
+  const deceptionBody = `<div class="grid">${C.panel('Honeypot listener', `<div class="kv">${C.kvRows([
+    ['State', verdict.honey && verdict.honey.state, { state: true }],
+    ['Listeners', verdict.honey && verdict.honey.listeners],
+    ['Connections', verdict.honey && verdict.honey.connections],
+    ['Last error', verdict.honey && verdict.honey.last_error],
+  ])}</div>`)}${C.panel('Honeypot outcomes', honey.length ? C.bars(honey) : C.emptyState('No honeypot outcomes yet', 'Outcomes appear when the listener records a connection. An idle listener is normal on a quiet network.', '<a class="btn" href="#/events">Open events</a>'))}</div><div class="panel"><div class="panel-head"><div><div class="eyebrow">Deception contacts</div><h3>Honeypot peers</h3></div><div class="panel-action"><a href="#/events">Open events</a></div></div><table class="edgetable"><thead><tr><th scope="col">Peer</th><th scope="col">Event</th><th scope="col" class="num">Count</th><th scope="col">When</th></tr></thead><tbody>${peerRows}</tbody></table></div>`;
+  const remoteBody = `<div class="grid">${C.panel('Remote access state', `<div class="kv">${C.kvRows([
+    ['State', verdict.vpnState === 'configured' ? 'configured, not verified' : (verdict.vpnState || 'unknown')],
+    ['Provider', verdict.vpn.provider],
+    ...(verdict.vpnError ? [['Error', verdict.vpnError]] : []),
+    ['Connected peers', verdict.vpn.connected_peer_count ?? verdict.vpn.peer_count],
+    ['Endpoint', verdict.network.endpoint_name],
+    ['mDNS', verdict.network.mdns && verdict.network.mdns.advertising ? 'advertising' : 'not advertising'],
+    ['Firewall', verdict.network.firewall_matches_lan === false ? 'LAN mismatch' : verdict.network.firewall],
+  ])}</div><div class="mnote">Configured is not verified up: StrongSwan reports a configured state until a live SA is observed. Verify VPN now beside the profiles asks Wyrmwood for liveness; a missing endpoint is reported honestly.</div>`)}${C.panel('VPN event mix', C.bars(vpnEvents))}</div>`;
+  const dead = Number(verdict.sink.dead || 0);
+  const blocked = verdict.sink.blocked;
+  const deliveryProblems = [];
+  if (blocked === true) deliveryProblems.push('outbox is blocked');
+  if (dead) deliveryProblems.push(`${C.fmtCount(dead)} dead deliveries`);
+  const deliveryBody = `${deliveryProblems.length ? C.callout('bad', 'Delivery needs attention', deliveryProblems.join(' · ') + '. Events are queued on the sensor until this clears.') : ''}<div class="grid">${C.panel('Ingest delivery', `<div class="kv">${C.kvRows([
+    ['Pending', verdict.sink.pending ?? verdict.sink.outbox_pending],
+    ['Oldest pending', verdict.sink.oldest_pending_age_s ?? verdict.sink.outbox_oldest_age_s, { unit: 's' }],
+    ['Dead', dead ? C.statusPill('bad', `${C.fmtCount(dead)} dead`) : 0, dead ? { html: true } : {}],
+    ['Blocked', blocked == null ? null : C.statusPill(blocked ? 'bad' : 'ok', blocked ? 'blocked' : 'clear'), blocked == null ? {} : { html: true }],
+    ['Dropped', verdict.sink.dropped_total],
+  ])}</div>`)}${C.panel('Config verification', `<div class="kv">${C.kvRows([
+    ['Enabled', verdict.fleet.enabled],
+    ['Cache present', verdict.fleet.cache_present],
+    ['Stale', verdict.fleet.stale == null ? null : C.statusPill(verdict.fleet.stale ? 'warn' : 'ok', verdict.fleet.stale ? 'stale' : 'fresh'), verdict.fleet.stale == null ? {} : { html: true }],
+    ['Revision', verdict.fleet.revision ? `<span class="mono" title="${C.esc(String(verdict.fleet.revision))}">${C.esc(String(verdict.fleet.revision).slice(0, 12))}</span>` : null, { html: true }],
+    ['Disk free', verdict.disk.free_pct, { unit: '%' }],
+  ])}</div>`)}</div>`;
+  const deviceTable = (list, emptyText) => `<div class="device-scroll"><table class="edgetable"><thead><tr><th scope="col">MAC</th><th scope="col">IP</th><th scope="col">Host</th><th scope="col">Kind</th><th scope="col">Vendor</th><th scope="col">SSID</th><th scope="col">Last seen</th><th scope="col" class="num">Frames</th></tr></thead><tbody>${deviceRowsFor(list) || `<tr><td colspan="8" class="empty">${emptyText}</td></tr>`}</tbody></table></div>`;
+  const inventoryPanel = (scope, eyebrow, title, list, emptyText) => `<div class="panel" data-device-panel="${scope}" data-default-collapsed="1"><div class="panel-head"><div><div class="eyebrow">${eyebrow}</div><h3>${title}</h3></div><div class="panel-action"><span class="table-hint">${C.fmtCount(list.length)} shown</span><button type="button" class="btn" data-device-export="${scope}">Export CSV</button></div></div>${deviceTable(list, emptyText)}</div>`;
+  const devicesBody = `${vpnPanel(state)}${remoteBody}${inventoryPanel('clients', 'Client devices', 'Endpoints &amp; clients', clients, devicesLoading ? 'Loading the device inventory…' : 'No client devices observed yet.')}${inventoryPanel('infrastructure', 'Sensor infrastructure', 'Access points &amp; sensors', infrastructure, devicesLoading ? 'Loading the device inventory…' : 'No access points or sensors observed yet.')}<div class="mnote">Wireless observations and LAN neighbours are merged. Only stable device rows are shown; randomized per-MAC rows are hidden in this console. Open a row for details, labels and enforcement.</div>`;
+  const diagnosticsBody = `${deliveryBody}<div class="panel">${diag}</div>`;
   return `<div class="wyrm-console">
     <nav class="wyrm-tabs" role="tablist" aria-label="Wyrmwood sections">${tabBar}</nav>
     ${panel('overview', overviewBody, true)}
@@ -407,7 +493,6 @@ function edgeSection(state) {
     ${panel('wireless', wirelessBody)}
     ${panel('network', networkBody)}
     ${panel('deception', deceptionBody)}
-    ${panel('fleet', fleetBody)}
     ${panel('devices', devicesBody)}
     ${panel('diagnostics', diagnosticsBody)}
   </div>`;

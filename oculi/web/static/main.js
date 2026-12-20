@@ -1094,7 +1094,10 @@ function setWyrmTab(id) {
   document.querySelectorAll('[data-wyrm-tab]').forEach((tab) => {
     const on = tab.dataset.wyrmTab === wyrmActiveTab && tab.classList.contains('wyrm-tab');
     tab.classList.toggle('active', on);
-    if (tab.classList.contains('wyrm-tab')) tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    if (tab.classList.contains('wyrm-tab')) {
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
+    }
   });
   document.querySelectorAll('[data-wyrm-panel]').forEach((panel) => {
     const on = panel.dataset.wyrmPanel === wyrmActiveTab;
@@ -1102,6 +1105,22 @@ function setWyrmTab(id) {
     panel.classList.toggle('active', on);
   });
 }
+
+// ARIA tabs: arrows move and activate, Home/End jump to the ends.
+document.addEventListener('keydown', (e) => {
+  const tab = e.target.closest && e.target.closest('.wyrm-tab');
+  if (!tab) return;
+  const tabs = [...document.querySelectorAll('.wyrm-tab')];
+  const i = tabs.indexOf(tab);
+  const next = e.key === 'ArrowRight' ? tabs[(i + 1) % tabs.length]
+    : e.key === 'ArrowLeft' ? tabs[(i - 1 + tabs.length) % tabs.length]
+      : e.key === 'Home' ? tabs[0]
+        : e.key === 'End' ? tabs[tabs.length - 1] : null;
+  if (!next) return;
+  e.preventDefault();
+  setWyrmTab(next.dataset.wyrmTab);
+  next.focus();
+});
 
 function canBackgroundRefresh() {
   if (document.hidden) return false;
@@ -1521,8 +1540,9 @@ function openDeviceDetail(dataset) {
   })();
 }
 
-function exportDeviceCsv() {
-  const rows = [...document.querySelectorAll('#app tbody tr[data-device]')];
+function exportDeviceCsv(scope) {
+  const root = scope ? document.querySelector(`[data-device-panel="${scope}"]`) : null;
+  const rows = [...(root || document).querySelectorAll('tbody tr[data-device]')];
   if (!rows.length) { C.toast('No devices to export.', 'warn'); return; }
   const fields = ['mac', 'ip', 'host', 'kind', 'vendor', 'ssid', 'iface', 'state', 'last'];
   const key = (f) => 'device' + f[0].toUpperCase() + f.slice(1);
@@ -1532,7 +1552,7 @@ function exportDeviceCsv() {
   const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'devices.csv';
+  link.download = scope ? `devices-${scope}.csv` : 'devices.csv';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
@@ -2618,7 +2638,7 @@ function onClick(e) {
   const deviceRow = e.target.closest('#app tbody tr[data-device]');
   if (deviceRow) { openDeviceDetail(deviceRow.dataset); return; }
   const deviceExport = e.target.closest('[data-device-export]');
-  if (deviceExport) { exportDeviceCsv(); return; }
+  if (deviceExport) { exportDeviceCsv(deviceExport.dataset.deviceExport || ''); return; }
   const arow = e.target.closest('#app tbody tr[data-aidx]');
   if (arow) {
     const i = parseInt(arow.dataset.aidx, 10);

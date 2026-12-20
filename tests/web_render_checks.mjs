@@ -1,7 +1,7 @@
 // Runtime render-safety checks for the bundled Web views.
 // Run with: node --experimental-default-type=module tests/web_render_checks.mjs
 import assert from 'node:assert/strict';
-import { esc, panel } from '../oculi/web/static/components.js';
+import { esc, panel, sparkline, metric, kvRows, fmtCount } from '../oculi/web/static/components.js';
 import { chooseKpiColumns } from '../oculi/web/static/lib/grid.js';
 import { errorText } from '../oculi/web/static/api.js';
 import { renderDependencies } from '../oculi/web/static/views/dependencies.js';
@@ -39,6 +39,17 @@ assert.match(errorText(new Error('Failed to fetch')),
 assert.match(errorText(new Error('The server took too long to respond.')),
   /took too long/i);
 assert.equal(errorText(null, 'Fallback.'), 'Fallback.');
+
+// Value presentation: one vocabulary for counts, units and states.
+assert.equal(fmtCount(1234567), '1,234,567');
+assert.match(metric(true), /yes/, 'a boolean is not labelled');
+assert.equal(metric(300, { unit: 's' }), '5m 0s', 'seconds are not presented as a duration');
+assert.equal(metric(12.5, { unit: '%' }), '12.5%');
+assert.match(metric(null), /not reported/, 'missing data is rendered as a blank');
+assert.match(kvRows([['Disk free', 12.5, { unit: '%' }]]), /12\.5%/);
+// One point is not a trend: no sparkline is drawn for it.
+assert.equal(sparkline([7]), '', 'a single value was drawn as a trend');
+assert.ok(sparkline([1, 3, 2]).includes('<svg'), 'a real series lost its sparkline');
 
 // Panel actions must be emitted inside .panel-action, not merged into the
 // opening <section> tag. A misplaced action becomes a section-level handler.
@@ -125,18 +136,27 @@ const wyrmHtml = renderWyrmwood({
       hits: [{ event_type: 'inventory', source: 'wyrm-devices', host: 'h',
         timestamp: '2026-12-19T10:00:00Z',
         data: { device: { mac: 'aa:bb:cc:dd:ee:01', kind: 'ap', vendor: 'x',
-          stable: true, ssid: 'net', last_seen: '2026-12-19T10:00:00Z' } } }],
-      aggregations: { unique: { value: 1 } },
+          stable: true, ssid: 'net', last_seen: '2026-12-19T10:00:00Z' } } },
+      { event_type: 'inventory', source: 'wyrm-devices', host: 'h',
+        timestamp: '2026-12-19T10:05:00Z',
+        data: { device: { mac: 'aa:bb:cc:dd:ee:02', kind: 'phone', vendor: 'y',
+          stable: true, last_seen: '2026-12-19T10:05:00Z' } } }],
+      aggregations: { unique: { value: 2 } },
     },
   },
 });
 assert.ok(wyrmHtml.includes('Edge operations'));
 assert.ok(wyrmHtml.includes('Attention queue'));
-assert.ok(wyrmHtml.includes('Diagnostics'));
+assert.ok(wyrmHtml.includes('data-wyrm-tab="diagnostics"'));
+assert.ok(wyrmHtml.includes('No health heartbeat'),
+  'the diagnostics tab does not name missing telemetry');
 assert.ok(wyrmHtml.includes('Network &amp; NSM'));
 assert.ok(wyrmHtml.includes('wyrm-tab'));
 assert.ok(wyrmHtml.includes('No Wyrmwood heartbeat received'));
 assert.ok(!wyrmHtml.includes('wyrm-verdict ok'), 'missing heartbeat rendered healthy');
+assert.ok(!wyrmHtml.includes('<vid/v>'), 'device inventory contains stray markup');
+assert.equal((wyrmHtml.match(/<\/table>/g) || []).length,
+  (wyrmHtml.match(/<table/g) || []).length, 'a table is left unclosed');
 
 // Edge alert groups carry the server-side alert/case join into actions.
 const edgeHit = {
@@ -304,7 +324,13 @@ assert.ok(wyrmHtml.includes('vpn-table profiles'),
 assert.ok(wyrmHtml.includes('Verify VPN now'),
   'VPN verification is not next to the profiles');
 assert.ok(wyrmHtml.includes('router'), 'device label missing from the inventory');
-assert.ok(wyrmHtml.includes('unknown'), 'unlabelled devices are not marked');
+assert.ok(wyrmHtml.includes('unlabelled'), 'unlabelled devices are not marked');
+assert.ok(wyrmHtml.includes('data-device-export="clients"')
+  && wyrmHtml.includes('data-device-export="infrastructure"'),
+  'the two inventories do not export independently');
+assert.ok(wyrmHtml.includes('data-device-panel="clients"')
+  && wyrmHtml.includes('data-device-panel="infrastructure"'),
+  'sensors are not split from client devices');
 assert.ok(!renderSettings({ ...settingsState, settingsSub: 'sensors' })
   .includes('VPN profiles'), 'VPN profiles still sit under Settings');
 const protectionHtml = renderProtection(settingsState);

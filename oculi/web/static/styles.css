@@ -1512,3 +1512,13 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .vpn-table.profiles th:nth-child(4),.vpn-table.profiles td:nth-child(4){width:11%;}
 .vpn-table.profiles th:nth-child(5),.vpn-table.profiles td:nth-child(5){width:11%;}
 .vpn-table.profiles th:nth-child(6),.vpn-table.profiles td:nth-child(6){width:11%;}
+
+/* Wyrmwood presentation: honest trends, quiet verdicts, calmer diagnostics. */
+.wyrm-lane.no-spark{grid-template-columns:12px minmax(0,1fr) 42px;}
+.wyrm-reason-more{font-size:10.5px;color:var(--faint);align-self:center;padding:3px 2px;}
+.wyrm-verdict-quiet{margin-top:4px!important;color:var(--faint)!important;font-size:11px!important;}
+.wyrm-diag-summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;}
+.wyrm-diag-grid + details.wyrm-diag{margin-top:14px;}
+details.wyrm-diag .kv{padding:4px 0 10px;}
+.vpn-live{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin:0 0 4px;}
+.vpn-live b{font-variant-numeric:tabular-nums;}
