@@ -964,18 +964,18 @@ function wireFlowMap() {
       svg.querySelectorAll('.flow-edge.on').forEach((p) => p.classList.remove('on'));
     };
     panel.addEventListener('mouseover', (e) => {
-      const node = e.target.closest('[data-flow-node]');
+      const node = e.target.closest('[data-flow-node], [data-member]');
       if (!node) return;
-      const key = node.dataset.flowKey || '';
+      const key = node.dataset.flowKey || (node.dataset.member ? `s:${node.dataset.member}` : '');
       svg.classList.add('focus');
       svg.querySelectorAll('.flow-edge').forEach((p) => {
         p.classList.toggle('on', p.dataset.srcKey === key || p.dataset.dstKey === key);
       });
     });
     panel.addEventListener('mouseout', (e) => {
-      const node = e.target.closest('[data-flow-node]');
+      const node = e.target.closest('[data-flow-node], [data-member]');
       if (!node) return;
-      const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-flow-node]');
+      const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-flow-node], [data-member]');
       if (to === node) return;
       clear();
     });
@@ -991,6 +991,8 @@ function wireFlowMap() {
     if (!br.width || !br.height) return;
     const nodes = new Map();
     panel.querySelectorAll('[data-flow-node]').forEach((n) => nodes.set(n.dataset.flowKey, n));
+    // Address boxes inside the host are the real edge endpoints.
+    panel.querySelectorAll('[data-member]').forEach((m) => nodes.set(`s:${m.dataset.member}`, m));
     const bundled = [...panel.querySelectorAll('[data-flow-edge]')];
     const rows = bundled.length ? bundled : [...panel.querySelectorAll('[data-flow-pair]')];
     if (!rows.length) { svg.innerHTML = ''; return; }

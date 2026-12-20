@@ -1557,7 +1557,16 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .flow-edge.internal{stroke-dasharray:2.5 4;opacity:.5;}
 .flow-edge.internal.on{opacity:.9;}
 
-/* The host card holds one block per internal address, like a chassis. */
-.host-blocks{display:inline-flex;align-items:center;gap:3px;margin-top:3px;}
-.host-blocks i{width:14px;height:7px;border-radius:2px;background:#1b3352;border:1px solid #33557f;}
-.host-blocks i.more{width:auto;height:auto;padding:0 3px;border:0;background:none;color:#7d93b1;font-size:8px;font-style:normal;}
+/* One workstation box holding a readable text box per internal address;
+   each box is an edge endpoint, so arrows leave the blocks themselves. */
+.flow-host{display:flex;flex-direction:column;gap:5px;padding:7px;border:1px solid #33557f;
+  border-radius:10px;background:#0b1628;box-shadow:0 10px 30px rgba(0,0,0,.35);}
+.flow-host-head{display:flex;align-items:center;gap:6px;color:#9fc0ea;font-size:9px;
+  letter-spacing:.06em;text-transform:uppercase;}
+.flow-host-head b{font-size:9px;font-weight:600;}
+.flow-host-head .flow-node-count{margin-left:auto;}
+.flow-host-blocks{display:flex;flex-direction:column;gap:3px;}
+.host-block{font-family:var(--mono);font-size:8.5px;line-height:1.5;color:#b8cfea;background:#10243c;
+  border:1px solid #264668;border-radius:4px;padding:2px 5px;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;cursor:pointer;}
+.host-block:hover{border-color:#4b8dff;color:#eaf4ff;}

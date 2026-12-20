@@ -107,25 +107,14 @@ function buildFlowModel(hits, alertHits) {
   const top = (map, n) => [...map.values()].sort((a, b) => b.count - a.count).slice(0, n);
   const allPairs = [...pairs.values()].sort((a, b) => b.count - a.count);
   const topPairs = allPairs.slice(0, 10);
-  // Internal sources are one host block: the topology answers "what leaves
-  // this network", while the pair table keeps the exact address.
-  const srcKey = (ip) => (internal(ip) ? 'internal' : ip);
-  const grouped = new Map();
-  sources.forEach((x) => {
-    const key = srcKey(x.key);
-    const g = grouped.get(key) || { key, count: 0, members: [] };
-    g.count += x.count;
-    if (key === 'internal') g.members.push(x.key);
-    grouped.set(key, g);
-  });
-  const srcTop = top(grouped, 6);
+  const srcTop = top(sources, 6);
   const dstTop = top(dests, 8);
   const srcKeys = new Set(srcTop.map((x) => x.key));
   const dstKeys = new Set(dstTop.map((x) => x.key));
-  const shownPairs = topPairs.filter((p) => srcKeys.has(srcKey(p.src)) && dstKeys.has(p.dst));
+  const shownPairs = topPairs.filter((p) => srcKeys.has(p.src) && dstKeys.has(p.dst));
 
   const displayed = shownPairs.slice(0, 8);
-  const usedSources = new Set(displayed.map((p) => srcKey(p.src)));
+  const usedSources = new Set(displayed.map((p) => p.src));
   const usedDests = new Set(displayed.map((p) => p.dst));
   // The topology answers "which services?" while the table keeps pair
   // detail: group destinations by service and bundle their edges.
@@ -142,9 +131,9 @@ function buildFlowModel(hits, alertHits) {
     g.hosts.add(p.dst);
     g.attack = g.attack || p.attack;
     serviceDests.set(key, g);
-    const bkey = `${srcKey(p.src)}\u0000${key}`;
+    const bkey = `${p.src}\u0000${key}`;
     const b = bundles.get(bkey) || {
-      src: srcKey(p.src), dst: key, label: svc.text, app: svc.app, count: 0,
+      src: p.src, dst: key, label: svc.text, app: svc.app, count: 0,
       attack: false, internal: false,
     };
     b.count += p.count;
@@ -195,14 +184,10 @@ function destSub(d) {
 function flowNode(n, side) {
   const kind = side === 'src' ? 'source' : 'dest';
   const key = `${side === 'src' ? 's' : 'd'}:${n.key}`;
-  const isGroup = side === 'src' && n.key === 'internal';
-  const members = (n.members || []);
   const display = {
-    label: isGroup ? (members.length === 1 ? members[0] : 'Internal') : n.key,
+    label: n.key,
     sub: side === 'src'
-      ? (isGroup
-        ? (members.length === 1 ? 'internal · source' : `${members.length} addresses · internal`)
-        : `${internal(n.key) ? 'internal' : 'external'} · source`)
+      ? `${internal(n.key) ? 'internal' : 'external'} · source`
       : destSub(n),
   };
   return `<button type="button" class="flow-node ${kind}"
@@ -210,11 +195,9 @@ function flowNode(n, side) {
     data-net-node="1" data-net-kind="${side === 'src' ? 'endpoint' : 'service'}"
     data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(display.label)}"
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(display.sub)}"
-    aria-label="${C.esc(display.label)}, ${C.esc(n.count)} events${members.length > 1 ? ` from ${C.esc(members.join(', '))}` : ''}">
-    <span class="flow-node-art">${kind === 'source' ? C.icon('host', { size: 17 }) : C.icon(SERVICE_ICON[String(n.app || '').toLowerCase()] || 'globe', { size: 17 })}</span>
-    <span class="flow-node-copy"><b title="${C.esc(display.label)}">${C.esc(clip(display.label, 26))}</b>${isGroup && members.length > 1
-      ? `<span class="host-blocks" aria-hidden="true">${members.slice(0, 6).map((ip) => `<i title="${C.esc(ip)}"></i>`).join('')}${members.length > 6 ? `<i class="more" title="${C.esc(members.slice(6).join(', '))}">+${members.length - 6}</i>` : ''}</span>`
-      : `<span>${C.esc(display.sub)}</span>`}</span>
+    aria-label="${C.esc(display.label)}, ${C.esc(n.count)} events">
+    <span class="flow-node-art">${kind === 'source' ? C.icon(internal(n.key) ? 'host' : 'globe', { size: 17 }) : C.icon(SERVICE_ICON[String(n.app || '').toLowerCase()] || 'globe', { size: 17 })}</span>
+    <span class="flow-node-copy"><b title="${C.esc(display.label)}">${C.esc(clip(display.label, 26))}</b><span>${C.esc(display.sub)}</span></span>
     <span class="flow-node-count">${C.esc(n.count)}</span>
   </button>`;
 }
@@ -316,7 +299,13 @@ export function renderNetwork(state) {
   const sni = sampleTop((ev) => ev.data && ev.data.tls && ev.data.tls.sni, 10);
   const ports = sampleTop((ev) => ev.data && ev.data.dest_port, 10);
 
-  const sourceNodes = model.sources.map((s) => flowNode(s, 'src')).join('');
+  const internalSrcs = model.sources.filter((x) => internal(x.key));
+  const externalSrcs = model.sources.filter((x) => !internal(x.key));
+  const hostBox = internalSrcs.length ? `<div class="flow-host" role="group" aria-label="Internal source host">
+      <div class="flow-host-head">${C.icon('host', { size: 14 })}<b>Internal</b><span class="flow-node-count">${C.esc(C.fmtCount(internalSrcs.reduce((sum, x) => sum + x.count, 0)))}</span></div>
+      <div class="flow-host-blocks">${internalSrcs.map((x) => `<span class="host-block" data-member="${C.esc(x.key)}" title="${C.esc(x.key)} · ${C.esc(C.fmtCount(x.count))} events">${C.esc(x.key)}</span>`).join('')}</div>
+    </div>` : '';
+  const sourceNodes = hostBox + externalSrcs.map((x) => flowNode(x, 'src')).join('');
   const destNodes = (model.destServices || []).map(serviceNode).join('');
   const bundleData = (model.bundles || []).map((b) => `<span data-flow-edge data-flow-src-key="s:${C.esc(b.src)}" data-flow-dst-key="d:${C.esc(b.dst)}" data-flow-count="${b.count}" data-flow-attack="${b.attack ? '1' : '0'}" data-flow-internal="${b.internal ? '1' : '0'}" data-flow-app="${C.esc(b.app)}" title="${C.esc(b.src)} ${C.esc(b.label)} · ${b.count} events"></span>`).join('');
   const rows = pairRows({ pairs: model.tablePairs || model.pairs }, sampled || 1);
