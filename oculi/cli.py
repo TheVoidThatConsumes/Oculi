@@ -876,6 +876,21 @@ def _cmd_doctor(args) -> int:
                     else:
                         print(f"oidc credential: FAILED — {cp} is missing")
                         failed = True
+                # A LAN issuer that this host cannot resolve stalls browser
+                # sign-in at the redirect. It is a warning, not a failure: the
+                # server itself can use explicit loopback endpoints.
+                from urllib.parse import urlparse
+                issuer_host = urlparse(
+                    str(oidc_cfg.get("issuer") or "")).hostname or ""
+                if issuer_host and issuer_host not in (
+                        "localhost", "127.0.0.1", "::1"):
+                    import socket
+                    try:
+                        socket.getaddrinfo(issuer_host, 443)
+                    except OSError:
+                        print(f"oidc name: WARNING — {issuer_host} does not "
+                              "resolve on this host; a browser here needs it "
+                              "in /etc/hosts or DNS")
 
             ca = tls.get("ca")
             if ca and tls.get("ca_sha256"):
