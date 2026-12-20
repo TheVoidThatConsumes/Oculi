@@ -525,3 +525,13 @@ def test_action_proxy_negotiates_capabilities_and_keeps_step_truth(proxy):
     status, body = _request(base, "GET", "/api/wyrm/actions/act-1",
                             token=admin)
     assert status == 200 and body["action_id"] == "act-1"
+
+
+def test_cafile_must_exist(tmp_path):
+    token = tmp_path / "t"
+    token.write_text("x")
+    token.chmod(0o600)
+    with pytest.raises(ValueError, match="cafile"):
+        WyrmControl({"base_url": "https://192.168.1.1/cgi-bin/x",
+                     "token_file": str(token),
+                     "cafile": str(tmp_path / "missing.pem")})

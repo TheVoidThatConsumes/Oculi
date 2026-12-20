@@ -214,6 +214,7 @@ Add this to `server.json`:
   "enabled": true,
   "base_url": "http://127.0.0.1:6666/api/v1",
   "token_file": "/etc/oculi/wyrm-control.token",
+  "cafile": "/etc/oculi/wyrm-router-ca.pem",
   "timeout": 10
 }
 ```
@@ -223,6 +224,8 @@ Add this to `server.json`:
 - `token_file` is mode `0600`. The token is write-only configuration: it is
   never returned by the API and never written to logs. Restart Oculi after
   changing the token file.
+- `cafile` is the private CA for an HTTPS edge API (for example the router
+  agent). Certificate verification stays enabled; never disable it.
 - For a split private-LAN deployment, bind Wyrmwood to a private address and
   firewall it to the Oculi host. No public ingress, relay, or cloud dependency
   is supported.

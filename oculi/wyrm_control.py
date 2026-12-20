@@ -125,7 +125,18 @@ class WyrmControl:
                 except OSError:
                     self.token = ""
         self.configured = bool(self.enabled and self.token)
-        self.opener = urllib.request.build_opener(_NoRedirect)
+        handlers: list = [_NoRedirect]
+        cafile = str(cfg.get("cafile") or "").strip()
+        if cafile:
+            # A private CA (for example the router agent's) is explicit
+            # configuration, never a disabled certificate check.
+            ca_path = Path(cafile).expanduser()
+            if not ca_path.is_file():
+                raise ValueError(f"wyrm.cafile not found: {ca_path}")
+            import ssl
+            handlers.append(urllib.request.HTTPSHandler(
+                context=ssl.create_default_context(cafile=str(ca_path))))
+        self.opener = urllib.request.build_opener(*handlers)
 
     def _validate_base(self) -> None:
         parts = urlsplit(self.base_url)
