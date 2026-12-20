@@ -89,7 +89,7 @@
   --surface-inverse:#070c14;
   --border:#263447;
   --border-soft:#1b2635;
-  --border-strong:#3a4b61;
+  --border-strong:#607086;
   --text:#e8eef7;
   --text-2:#c3ccd9;
   --muted:#95a4b8;
@@ -1564,4 +1564,21 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
   .bar.pivot{min-height:44px;}
   .flow-open,.pg{min-height:44px;min-width:44px;}
   .flow-row td{padding-top:12px;padding-bottom:12px;}
+}
+
+/* The boundary that identifies a control needs 3:1 (WCAG 1.4.11). */
+.search,input.search,select.sel,textarea.search{border-color:var(--border-strong);}
+
+/* Keyboard focus is always visible, and separate from selection. */
+a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
+[tabindex]:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+/* Notches and gesture bars: pad the fixed edges instead of hiding content. */
+.sidenav{padding-bottom:calc(10px + env(safe-area-inset-bottom));}
+.toasts{bottom:calc(18px + env(safe-area-inset-bottom));}
+.login{padding:calc(28px + env(safe-area-inset-top)) calc(28px + env(safe-area-inset-right))
+  calc(28px + env(safe-area-inset-bottom)) calc(28px + env(safe-area-inset-left));}
+/* Fingers are not mice: grow the hit areas of every everyday control. */
+@media (pointer: coarse){
+  .btn,.pill,.pg,.tab{min-height:44px;}
+  .nav{min-height:48px;}
 }
