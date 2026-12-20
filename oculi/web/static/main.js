@@ -1175,6 +1175,18 @@ function setWyrmTab(id) {
   });
 }
 
+// Defence in depth: a gated control refuses its action even if the
+// disabling pass never reached it. Runs in capture, before the app handler.
+document.addEventListener('click', (e) => {
+  const el = e.target.closest && e.target.closest('[data-requires], [data-requires-scope]');
+  if (!el) return;
+  const action = el.dataset.requires || el.dataset.requiresScope;
+  if (can(action)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  C.toast(`Your role (${currentUser ? currentUser.role : 'unknown'}) cannot do that.`, 'warn');
+}, true);
+
 // Alert queue keyboard flow: j/k move, Enter opens, Esc leaves the detail.
 // Never while the operator is typing.
 document.addEventListener('keydown', (e) => {
