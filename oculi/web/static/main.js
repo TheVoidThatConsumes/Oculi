@@ -2845,14 +2845,14 @@ async function boot() {
     safeUi('sso links', () => providers.forEach(([key, href]) => {
       const p = authCfg[key];
       if (!p || !p.enabled) return;
-      // Direct Grant keeps the operator on the Oculi form, but it cannot
-      // satisfy required actions (a temporary password, for example), so the
-      // browser flow stays available as the escape hatch.
-      const secondary = key === 'oidc' && directOidc;
+      // The password form already authenticates against the IdP, so a
+      // second SSO button is noise. Keep the browser redirect only when
+      // there is no direct-grant form to use.
+      if (key === 'oidc' && directOidc) return;
       const sso = document.createElement('a');
-      sso.className = secondary ? 'btn' : 'btn pri';
+      sso.className = 'btn pri';
       sso.style.cssText = 'display:block;text-align:center;text-decoration:none';
-      sso.textContent = secondary ? 'SIGN IN WITH SSO INSTEAD' : 'SIGN IN';
+      sso.textContent = 'SIGN IN';
       sso.href = href + '?next=' + encodeURIComponent('/');
       const ssoBox = document.getElementById('loginSso');
       if (ssoBox) ssoBox.appendChild(sso);
@@ -2875,7 +2875,7 @@ async function boot() {
   if (loginForm && authCfg && authCfg.local === false && directOidc) safeUi('sso hint', () => {
     const hint = document.createElement('div');
     hint.className = 'login-hint';
-    hint.textContent = 'Use your SSO account credentials.';
+    hint.textContent = 'Use your account credentials.';
     const err = document.getElementById('loginErr');
     if (err && err.parentElement) err.parentElement.insertBefore(hint, err);
     else loginForm.appendChild(hint);
@@ -2947,7 +2947,7 @@ async function boot() {
         : 'Oculi server is unreachable. Check that the service is running.';
       return;
     }
-    if (res.status === 403) { if (err) err.textContent = 'Sign-in is handled by your identity provider.'; return; }
+    if (res.status === 403) { if (err) err.textContent = 'The identity provider rejected the sign-in. Check your username and password.'; return; }
     if (res.status >= 500) {
       if (err) err.textContent = 'The identity service is temporarily unavailable. Try again.';
       return;
