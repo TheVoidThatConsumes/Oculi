@@ -68,18 +68,22 @@ export function drawTopology(panel) {
     node.style.left = '20px';
     node.style.top = `${22 + i * 62}px`;
   });
-  const rx = Math.max(170, br.width / 2 - 120);
-  const ry = Math.max(130, br.height / 2 - 110);
+  const hostSize = hostBox
+    ? hostBox.getBoundingClientRect()
+    : { width: 180, height: 110 };
+  // The ring clears the chassis by an icon's own size.
+  const rx = Math.max(hostSize.width / 2 + 110, br.width / 2 - 120);
+  const ry = Math.max(hostSize.height / 2 + 100, br.height / 2 - 130);
   const maxCount = Math.max(1, ...dstOrder.map((n) => Number(n.dataset.netCount || 0)));
   dstOrder.forEach((node, i) => {
     const angle = -Math.PI / 2 + (i * 2 * Math.PI) / Math.max(1, dstOrder.length);
     const w = node.getBoundingClientRect().width;
     const h = node.getBoundingClientRect().height;
-    // Busier services sit further out: the length means something.
-    const depth = 0.78 + 0.28 * (Number(node.dataset.netCount || 0) / maxCount);
+    // Busier services sit further out; never closer than the base ring.
+    const depth = 0.95 + 0.2 * (Number(node.dataset.netCount || 0) / maxCount);
     node.style.position = 'absolute';
-    node.style.left = `${cx + rx * depth * Math.cos(angle) - w / 2}px`;
-    node.style.top = `${cy + ry * depth * Math.sin(angle) - h / 2}px`;
+    node.style.left = `${Math.min(br.width - w - 16, Math.max(16, cx + rx * depth * Math.cos(angle) - w / 2))}px`;
+    node.style.top = `${Math.min(br.height - h - 16, Math.max(44, cy + 10 + ry * depth * Math.sin(angle) - h / 2))}px`;
   });
   const max = Math.max(1, ...rows.map((r) => parseInt(r.dataset.flowCount || '1', 10)));
   const colors = { flow: '#6f8fb8', dns: '#4b8dff', tls: '#2ecdb6', http: '#a67cff', ssh: '#2ecdb6', attack: '#ff5c7a' };

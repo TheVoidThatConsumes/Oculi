@@ -1644,3 +1644,9 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .flow-dst .icon-node .flow-node-count{font-size:11px;min-width:22px;height:22px;top:-10px;right:-18px;}
 .flow-node-caption{font-size:9.5px;}
 .flow-host{max-width:260px;}
+/* The glyph and the chassis carry equal weight. */
+.flow-dst .icon-node .flow-node-art svg{width:96px;height:96px;}
+.flow-dst .icon-node .flow-node-count{font-size:13px;min-width:26px;height:26px;top:-12px;right:-24px;}
+.flow-node-caption{font-size:11px;letter-spacing:.06em;}
+.flow-host{padding:12px 11px 15px;}
+.host-block{font-size:9.5px;padding:3px 7px;}

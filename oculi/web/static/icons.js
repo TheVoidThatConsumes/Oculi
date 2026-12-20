@@ -40,6 +40,17 @@ const ICONS = {
   host: '<rect x="5.5" y="2.5" width="13" height="19" rx="2"/><rect x="8" y="5.5" width="8" height="2.6" rx=".6"/><rect x="8" y="9.6" width="8" height="2.6" rx=".6"/><rect x="8" y="13.7" width="8" height="2.6" rx=".6"/><path d="M9 19h6"/><path d="M18.5 7h3M18.5 11h3M18.5 15h3"/>',
 };
 
+// Service icons are the host's family: the same machine face, with the
+// service motif drawn inside it at one scale.
+const BOXED = new Set(['dns', 'globe', 'lock', 'terminal', 'clock', 'database']);
+// Exactly the host's chassis, so every node is the same machine; only the
+// motif inside differs.
+const machineFace = (body) =>
+  `<rect x="5.5" y="2.5" width="13" height="19" rx="2"/>`
+  + `<g transform="translate(7.5 5.5) scale(.375)">${body}</g>`
+  + `<path d="M9 19h6"/>`;
+for (const name of BOXED) ICONS[name] = machineFace(ICONS[name]);
+
 function attr(value) {
   return String(value == null ? '' : value)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
