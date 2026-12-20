@@ -1535,6 +1535,7 @@ function openAlert(ev) {
     <details class="detail-raw"><summary>Raw alert JSON</summary><pre>${esc(JSON.stringify(ev, null, 2))}</pre></details>`;
   body.querySelectorAll('[data-close-modal]').forEach((a) => a.addEventListener('click', () => { f.hidden = true; }));
   f.hidden = false;
+  applyRoleGates(body);
   document.getElementById('alertSave').addEventListener('click', async () => {
     const status = document.getElementById('alertStatus').value;
     const payload = {
