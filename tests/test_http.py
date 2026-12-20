@@ -227,6 +227,7 @@ def test_tenant_isolation_ingest_query_and_cases(tenant_server: str):
                               {"event_types": ["alert"], "size": 10}, alice)
     hit = next(h for h in json.loads(body)["hits"] if h["_eid"] == alice_eid)
     assert hit["ack_reason"] == "false_positive"
+    assert hit["ack_assignee"] == "alice", "acknowledging did not claim the alert"
 
     a_cases = [c for c in json.loads(request(
         base, "/api/cases?window_seconds=0", token=alice)[1])["cases"]

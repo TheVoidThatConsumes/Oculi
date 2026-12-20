@@ -1931,8 +1931,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             except json.JSONDecodeError:
                 self._json(400, {"error": "invalid JSON"}); return
             try:
+                assignee = body.get("assignee")
+                if assignee is None and str(body.get("status") or "").lower() == "ack":
+                    # Acknowledging claims the alert for the person doing it.
+                    assignee = self._actor()
                 state = self.storage.set_alert_state(
-                    eid, body.get("status"), body.get("assignee"),
+                    eid, body.get("status"), assignee,
                     body.get("note"), reason=body.get("reason"),
                     tenant=self._tenant_filter())
             except ValueError as exc:
@@ -2961,12 +2965,13 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             if not self._ok("alert_ack"):
                 self._json(401, {"error": "unauthorized"}); return
             try:
+                ack_status = str(body.get("status") or "ack").strip().lower()
+                assignee = body.get("assignee")
+                if assignee is None and ack_status == "ack":
+                    assignee = self._actor()
                 result = self.storage.set_alert_states(
-                    body.get("ids"),
-                    status=str(body.get("status") or "ack").strip().lower(),
-                    assignee=body.get("assignee"),
-                    note=body.get("note"),
-                    reason=body.get("reason"),
+                    body.get("ids"), status=ack_status, assignee=assignee,
+                    note=body.get("note"), reason=body.get("reason"),
                     tenant=self._tenant_filter())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
