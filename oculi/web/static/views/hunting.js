@@ -17,7 +17,7 @@ export function renderHunting(state) {
   const pageHead = () => C.pagehead(
     'Analyze',
     'Threat hunting',
-    'Build a field-level query over retained events. Saving a hunt stores the query, not the results.',
+    '',
     '<a class="btn" href="#/events">Open event explorer</a>',
   );
   if (!h.data) {
@@ -70,9 +70,8 @@ export function renderHunting(state) {
         <button class="btn" data-hunt="clear">Clear</button>
       </div>
       <datalist id="huntFieldList">${fieldNames.map((f) => `<option value="${C.esc(f)}"></option>`).join('')}</datalist>
-      <div class="mnote huntfieldhint">${fieldNames.length} observed field${fieldNames.length === 1 ? '' : 's'} autocomplete in the free-text box; conditions use the same list.</div>
       <div class="huntfilters">${filters || '<div class="empty">No field conditions — use free-text or add one.</div>'}</div>
-      <div class="huntbar" style="margin-top:10px"><button class="btn" data-hunt-save="1">Save hunt</button><span class="dim">${(h.saved || []).length} saved hunt(s)</span></div>
+      <div class="huntbar" style="margin-top:10px"><button class="btn" data-hunt-save="1" title="Saved hunts store the query, not the results">Save hunt</button><span class="dim">${(h.saved || []).length} saved hunt(s)</span></div>
       <div class="savedhunts">${(h.saved || []).map((o) => `<div class="savedrow"><span class="sn">${C.esc(o.name)}</span><span class="st">hunt</span><button class="btn" data-hunt-load="${o.id}">Load</button><button class="btn" data-hunt-del="${o.id}" title="Delete">✕</button></div>`).join('') || '<div class="empty">No saved hunts yet.</div>'}</div>
     </div>
     <div class="panel panel-flush">

@@ -6,7 +6,7 @@ const B = (a) => (a && a.buckets) || [];
 const pageHead = () => C.pagehead(
   'Monitor',
   'Events',
-  'Every normalized event in the selected window. Open a row to inspect it in place.',
+  '',
   '<a class="btn" href="#/hunting">Open threat hunting</a>',
 );
 

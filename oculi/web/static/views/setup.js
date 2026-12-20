@@ -487,7 +487,6 @@ function tlsDraftForm(state) {
       <div class="setup-draft-strip">${C.statusPill('warn', 'draft only')}<span>Draft saved, not applied. The listener and certificate stay unchanged until the installer/Oculi service applies them and the control plane reports the result.</span></div>
       <div id="setupTlsDraftError" class="form-error" role="alert"></div>
       <div class="setup-actions"><button type="submit" class="btn pri" id="setupTlsDraftSave">Save draft</button>${draftStatusLine(state, 'tls')}</div>
-      <div class="mnote">This form never writes to <span class="mono">POST /api/v1/system/setup</span>. The administrator bootstrap call remains unchanged and submits only the username and password.</div>
     </div>
   </form>`;
 }
@@ -532,7 +531,7 @@ function dataDraftForm(state) {
       <div class="setup-draft-strip">${C.statusPill('warn', 'draft only')}<span>Draft saved, not applied. Retention, storage, and protection state stay exactly as the control plane reports them.</span></div>
       <div id="setupDataDraftError" class="form-error" role="alert"></div>
       <div class="setup-actions"><button type="submit" class="btn pri" id="setupDataDraftSave">Save draft</button>${draftStatusLine(state, 'data')}</div>
-      <div class="mnote">The draft endpoint stores non-secret fields only. It never changes the administrator bootstrap call or applies a network, TLS, retention, or protection change.</div>
+      <div class="mnote">Drafts store non-secret fields only; applying them is a separate, explicit step.</div>
     </div>
   </form>`;
 }
@@ -607,7 +606,6 @@ function draftReviewPanel(state) {
   return `<div class="panel setup-draft-summary"><h3>Saved drafts · not applied</h3>
     ${tls ? '<div class="kv"><span>Network &amp; TLS</span><b>draft saved, not applied</b></div>' : ''}
     ${data ? '<div class="kv"><span>Data &amp; protection</span><b>draft saved, not applied</b></div>' : ''}
-    <div class="mnote">A saved draft is intent only. It is not a listener change, certificate reload, retention policy, or protection target. Apply it through the installer/Oculi service and re-check the control plane.</div>
   </div>`;
 }
 
@@ -705,7 +703,7 @@ function reviewStage(state, data) {
       'No bootstrap administrator is recorded. Oculi will keep the setup surface available, but administrative pages remain unavailable until an administrator exists. You can go back or continue to Supply Chain without pretending setup finished.',
       '<button type="button" class="btn" data-setup-step="1">Return to admin identity</button>') : ''}
     <div class="panel setup-review"><h3>Stage summary</h3>${summaryRows(state, data)}
-      <div class="mnote">Skipped optional stages remain available in Settings. No skipped stage is reported as complete, and a saved draft is not applied state.</div>
+      <div class="mnote">Skipped optional stages stay available in Settings; none is reported as complete.</div>
     </div>
     ${draftReviewPanel(state)}
     <div class="panel"><h3>Finish</h3>
@@ -732,7 +730,6 @@ function firstRunChecklist(state) {
       <div><b>${C.esc(title)}</b><span>${C.esc(copy)}</span></div>
       <a class="btn" href="${C.esc(href)}">${C.esc(label)}</a>
     </div>`).join('')}</div>
-    <div class="mnote">These are the operational steps that turn a working server into a usable security workflow. Optional steps stay available in Settings.</div>
   </div>`;
 }
 

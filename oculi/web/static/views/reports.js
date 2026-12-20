@@ -8,7 +8,7 @@ export function renderReports(state) {
   const pageHead = C.pagehead(
     'Gossamer · Supply chain',
     'Reports',
-    'The report library behind Findings and Dependencies. Import report JSON or an SBOM; nothing leaves this node.',
+    'Nothing leaves this node.',
     '<button type="button" class="btn pri" data-act="load-report">Upload report</button><a class="btn" href="#/findings">Open findings</a>',
   );
   if (!Array.isArray(state.reports)) {
@@ -71,7 +71,7 @@ vsac scan --json &gt; vs.json
 vsac sbom --format cyclonedx &gt; sbom.json
 
 oculi report import --file audit.json --config server.json</pre>
-        <p class="mnote">Reports are stored by Oculi and shared by both Web tabs. The Web UI never runs the scanners itself.</p>
+        <p class="mnote">The Web UI never runs the scanners; it reads stored reports.</p>
       </details>
     </div>`;
 }

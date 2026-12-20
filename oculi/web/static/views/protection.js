@@ -339,7 +339,7 @@ function credentialsPanel(p) {
       </div>
     </fieldset>
     <div class="prot-actions"><button type="button" class="btn pri" data-protection-store-credentials id="protectionStoreCredentials"${applies ? '' : ' disabled'}>Store credentials</button><span id="protectionCredMsg" class="action-msg ${C.esc(credNoticeKind)}" role="status" aria-live="polite" tabindex="-1">${C.esc(credNotice)}</span></div>
-    <div class="mnote">If the credentials endpoint is unavailable, the page says so explicitly and the local-only warning above remains in force. A blank secret is never sent and never erases a stored credential.</div>
+    <div class="mnote">If the credentials endpoint is unavailable the page says so. A blank secret is never sent and never erases a stored credential.</div>
   </div>`;
 }
 
@@ -352,7 +352,7 @@ function actionsPanel() {
     </div>
     <div id="protectionActionMsg" class="action-msg" role="status" aria-live="polite"></div>
     <div id="protectionJob" class="job-slot" aria-live="polite">${activeJob ? C.jobProgress(activeJob) : ''}${progressDegraded ? C.callout('warn', 'Job progress unavailable', C.esc(progressDegraded)) : ''}</div>
-    <div class="mnote">Job state comes from <span class="mono">GET /api/v1/admin/jobs/{id}</span>. If that endpoint is missing, the page says so rather than assuming the job succeeded. Backup and verify do not overwrite live data; restore is staged separately.</div>
+    <div class="mnote">Job state comes from <span class="mono">GET /api/v1/admin/jobs/{id}</span>; a missing endpoint is reported, never assumed successful. Backup and verify do not overwrite live data.</div>
   </div>`;
 }
 

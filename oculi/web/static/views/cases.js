@@ -163,7 +163,7 @@ export function renderCases(state) {
   return C.pagehead(
     'Investigations',
     'Cases',
-    'First-class investigations with linked alerts, observables, and SLA tracking. The grouped queue below remains the alert triage surface.',
+    'First-class investigations with linked alerts, observables, and SLA tracking.',
     '<button class="btn pri" type="button" data-case-new>New case</button><a class="btn" href="#/alerts">Open alert queue</a>',
   ) + `<div class="kpis">
       ${C.stat('Open', open, { accent: true })}

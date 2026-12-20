@@ -31,7 +31,7 @@ export function renderSupply(state) {
   const pageHead = C.pagehead(
     'Gossamer · Supply chain',
     'Findings',
-    'The loaded report, broken down by tool, severity, location, and evidence.',
+    '',
     rep
       ? '<a class="btn" href="#/reports">Report library</a>'
       : '<a class="btn" href="#/reports">Report library</a><button type="button" class="btn pri" data-act="load-report">Upload report</button>',

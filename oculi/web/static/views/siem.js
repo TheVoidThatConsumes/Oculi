@@ -517,7 +517,7 @@ export function renderWyrmwood(state) {
   const head = C.pagehead(
     'Wyrmwood',
     'Edge operations',
-    'Wireless, network, deception, remote access, delivery, and fleet state for the local sensor.',
+    '',
     `<span class="table-hint mono">${C.esc(sensor)}</span><a class="btn" href="#/network">Network map</a><a class="btn" href="#/hunting">Hunt edge events</a>`);
   if (edge.error) {
     return head + C.callout('bad', 'Wyrmwood telemetry could not be loaded',
@@ -534,7 +534,7 @@ export function renderSiem(state, res, geo) {
     const title = /unreachable/i.test(state.error || '')
       ? 'Oculi server is unreachable'
       : 'Overview could not be loaded';
-    return C.pagehead('Security operations', 'Security overview', 'Live event volume, alert pressure, source geography, and the newest telemetry across the monitored estate.')
+    return C.pagehead('Security operations', 'Security overview')
       + (state.error ? C.callout('bad', title, C.esc(state.error)) : C.loading('Loading the security overview…'));
   }
   const agg = (res && res.aggregations) || {};
@@ -588,7 +588,7 @@ export function renderSiem(state, res, geo) {
   const eventSpark = hist.map((b) => b.count || 0);
   const alertSpark = hist.map((b) => (b.series && b.series.alert) || 0);
   return `
-    ${C.pagehead('Security operations', 'Security overview', 'Live volume, alert pressure, source geography, and the newest telemetry.', `<span class="table-hint" title="Last successful refresh">Updated ${C.esc(updated || 'not yet')}</span><a class="btn" href="#/events">Open event explorer</a><a class="btn" href="#/alerts">Review alerts</a>`)}
+    ${C.pagehead('Security operations', 'Security overview', '', `<span class="table-hint" title="Last successful refresh">Updated ${C.esc(updated || 'not yet')}</span><a class="btn" href="#/events">Open event explorer</a><a class="btn" href="#/alerts">Review alerts</a>`)}
     ${state.error || state.refreshError ? C.callout('warn', 'Live data may be stale', C.esc(state.error || state.refreshError)) : ''}
     ${state.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
     <div class="kpis">

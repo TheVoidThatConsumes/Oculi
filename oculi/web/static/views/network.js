@@ -267,7 +267,7 @@ export function renderNetwork(state) {
   const pageHead = () => C.pagehead(
     'Monitor',
     'Network',
-    'Observed connections between devices and services. Direction is source to destination; DNS responses are normalized to the query direction.',
+    'Direction is source → destination; DNS responses are normalized to the query direction.',
     '<a class="btn" href="#/events">Open event explorer</a><a class="btn" href="#/hunting?type=flow">Hunt flows</a>',
   );
   const res = state.network && state.network.data;

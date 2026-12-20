@@ -102,6 +102,6 @@ export function renderHealthPanels(state, opts = {}) {
 }
 
 export function renderStatus(state) {
-  return `${C.pagehead('Operations', 'System health', 'Collector liveness, ingest quality, detection coverage, and the audited operational trail.')}
+  return `${C.pagehead('Operations', 'System health')}
     ${renderHealthPanels(state)}`;
 }

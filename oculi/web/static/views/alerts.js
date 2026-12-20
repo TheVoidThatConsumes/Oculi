@@ -19,7 +19,7 @@ export function renderAlerts(state) {
   const pageHead = () => C.pagehead(
     'Triage',
     'Alerts',
-    'Detector and Sigma alerts ordered by severity. Open a row to triage it in place.',
+    '',
     '<a class="btn" href="#/cases">Open cases</a>',
   );
   const summary = a.summary || {};
@@ -80,7 +80,7 @@ export function renderAlerts(state) {
     ${a.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
     ${a.error ? C.callout('bad', 'Search failed', C.esc(a.error)) : ''}
     <div class="panel panel-flush">
-      <div class="panel-head"><h2>Alert queue</h2><div class="panel-action"><span class="table-hint">Select rows for bulk actions, or open a row to triage</span></div></div>
+      <div class="panel-head"><h2>Alert queue</h2></div>
       <div class="pills queuefilters">${statusPills}</div>
       ${bulkbar}
       <table><thead><tr><th class="pick"><input type="checkbox" data-alert-selectall="1" aria-label="Select all alerts on this page"${allSelected ? ' checked' : ''}></th><th>Severity</th><th>Alert</th><th>When</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
@@ -92,7 +92,6 @@ export function renderAlerts(state) {
       ${C.panel('Top signatures', top, '', '<a href="#/hunting?type=alert">Hunt signatures</a>')}
       ${C.panel('Filter', `<div class="pills">${pills}</div>
         <div class="activefilters"><button class="btn" type="button" data-alert-clear="1">Clear filters</button></div>
-        <div class="mnote">Severity comes from the detector (Suricata metadata or Sigma level). A row opens triage; a signature link starts an explicit hunt. Use the search box above for free text.</div>
         ${summary.sampled && summary.sampled < summary.total ? `<div class="mnote">Severity/signature counts sample the latest <b>${summary.sampled}</b> of <b>${summary.total}</b> alerts.</div>` : ''}
         <div class="mnote">Open: <b>${openCount}</b> · Acknowledged: <b>${ackCounts.ack || 0}</b> · Closed: <b>${ackCounts.closed || 0}</b></div>`)}
     </div>`;

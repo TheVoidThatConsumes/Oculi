@@ -8,7 +8,7 @@ export function renderScOverview(state) {
   const pageHead = C.pagehead(
     'Gossamer · Supply chain',
     'Supply chain overview',
-    'Stored reports, findings, dependency risk, and release gates across the suite.',
+    '',
     '<a class="btn" href="#/reports">Report library</a><button type="button" class="btn pri" data-act="load-report">Upload report</button>',
   );
   if (!Array.isArray(state.reports)) {

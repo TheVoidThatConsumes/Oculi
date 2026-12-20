@@ -11,7 +11,7 @@ export function renderDependencies(state) {
   const pageHead = C.pagehead(
     'Gossamer · Supply chain',
     'Dependencies',
-    'Package inventory and risk from the loaded report, with SBOM comparison.',
+    '',
     rep
       ? '<a class="btn" href="#/reports">Report library</a>'
       : '<a class="btn" href="#/reports">Report library</a><button type="button" class="btn pri" data-act="load-report">Upload report</button>',
