@@ -1113,6 +1113,14 @@ function setWyrmTab(id) {
   });
 }
 
+// A pivot row is a button in disguise; Enter and Space must work like a click.
+document.addEventListener('keydown', (e) => {
+  const pivot = e.target.closest && e.target.closest('[data-pivot-field]');
+  if (!pivot || (e.key !== 'Enter' && e.key !== ' ')) return;
+  e.preventDefault();
+  pivot.click();
+});
+
 // ARIA tabs: arrows move and activate, Home/End jump to the ends.
 document.addEventListener('keydown', (e) => {
   const tab = e.target.closest && e.target.closest('.wyrm-tab');

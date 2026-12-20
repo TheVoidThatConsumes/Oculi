@@ -378,18 +378,18 @@ export function renderNetwork(state) {
       <div class="flow-table-wrap">
         <div class="flow-table-head">
           <h3>Observed connections</h3>
-          <span>${model.tablePairs.length} pairs · map shows ${model.pairs.length} · top by event count</span>
+          <span>${model.tablePairs.length} of ${model.totalPairs} pairs · map shows ${model.pairs.length}</span>
         </div>
         <div class="flow-table-scroll">
           <table class="flow-table">
-            <thead><tr><th>Source</th><th></th><th>Destination</th><th>Service</th><th class="num">Events</th><th class="num">Share</th><th></th></tr></thead>
+            <thead><tr><th>Source</th><th></th><th>Destination</th><th>Service</th><th class="num">Events</th><th class="num">Share</th><th><span class="sr-only">Inspect</span></th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
         </div>
       </div>
       <div class="topology-foot">
         <span>Every line is an observed source to destination pair; DNS responses are mapped back to the query direction.</span>
-        <span>${sampled} events · ${destCard} destinations · ${model.totalPairs} pairs</span>
+        <span>${sampled} events · ${destCard} destinations</span>
       </div>
     </section>
 
@@ -404,8 +404,8 @@ export function renderNetwork(state) {
       ${C.panel('Services and destinations', serviceBars.length ? C.bars(serviceBars, (i) => i.key && /^port /.test(i.key) ? 'var(--v2)' : 'var(--sc-accent)') : C.empty('no service labels'), '', '<a href="#/hunting?type=tls">Hunt services</a>')}
     </div>
     <div class="grid">
-      ${C.panel('DNS queries', C.bars(dnsBars, 'var(--primary)'), '', '<a href="#/hunting?type=dns">Hunt DNS</a>')}
-      ${C.panel('TLS SNI', C.bars(tlsBars, 'var(--sc-accent)'), '', '<a href="#/hunting?type=tls">Hunt TLS</a>')}
+      ${C.panel('DNS queries', dns.length ? C.pivotBars(dns, 'data.dns.query') : C.bars(dnsBars, 'var(--primary)'), '', '<a href="#/hunting?type=dns">Hunt DNS</a>')}
+      ${C.panel('TLS SNI', sni.length ? C.pivotBars(sni, 'data.tls.sni') : C.bars(tlsBars, 'var(--sc-accent)'), '', '<a href="#/hunting?type=tls">Hunt TLS</a>')}
       ${C.panel('Traffic mix', C.donut(types))}
     </div>`;
 }

@@ -499,15 +499,6 @@ function edgeSection(state) {
 
 }
 
-function pivotBars(items, field) {
-  if (!items || !items.length) return C.empty('no data');
-  const max = Math.max(1, ...items.map((i) => i.count));
-  return items.map((i) => `<div class="bar pivot" data-pivot-field="${C.esc(field)}" data-pivot-value="${C.esc(i.key)}" title="Hunt ${C.esc(field)} = ${C.esc(i.key)}">
-    <span class="nm">${C.esc(i.key)}</span>
-    <span class="tk"><span class="fl" style="width:${Math.round((i.count / max) * 100)}%"></span></span>
-    <span class="vl">${i.count}</span>
-  </div>`).join('');
-}
 
 export function renderWyrmwood(state) {
   const edge = state.wyrm || {};
@@ -601,7 +592,7 @@ export function renderSiem(state, res, geo) {
     <div class="grid">
       ${C.panel('Events over time', C.histStacked(hist), '', '<a href="#/events">View events</a>')}
       ${C.panel('Event types', C.bars(types), '', '<a href="#/events">Filter events</a>')}
-      ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `${filtered ? '<div class="mnote">Source-IP grouping is paused while a type/search filter is active.</div>' : sampledSources ? '<div class="mnote">Source IPs are sampled from the most recent 10,000 events.</div>' : ''}`, '', '<a href="#/hunting">Hunt a field</a>')}
+      ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), C.pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `${filtered ? '<div class="mnote">Source-IP grouping is paused while a type/search filter is active.</div>' : sampledSources ? '<div class="mnote">Source IPs are sampled from the most recent 10,000 events.</div>' : ''}`, '', '<a href="#/hunting">Hunt a field</a>')}
     </div>
     ${hasGeo ? `<section class="panel map-panel">
       <div class="panel-head"><h2>Attack origins: world map</h2><div class="panel-controls"><div class="panel-action"><span class="table-hint">${sampledCountries ? 'sampled recent' : 'source and destination'} countries</span></div></div></div>

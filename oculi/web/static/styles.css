@@ -1552,3 +1552,16 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .detail-group{margin:0 0 4px;}
 .detail-group h4{margin:14px 0 2px;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);}
 .detail-group .detail-grid{margin-bottom:0;}
+
+/* Clickability: actions look like actions without hover-scrubbing. */
+.bar.pivot{cursor:pointer;border-radius:6px;padding:5px 6px;margin-left:-6px;margin-right:-6px;min-height:32px;}
+.bar.pivot:hover{background:var(--surface-2);}
+.bar.pivot:hover .nm{color:var(--primary-text);text-decoration:underline;}
+.bar.pivot:focus-visible{outline:2px solid var(--primary);outline-offset:1px;}
+.flow-share b{min-width:3.4ch;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;}
+/* Fingers are not mice: grow the hit areas, not just the visuals. */
+@media (pointer: coarse){
+  .bar.pivot{min-height:44px;}
+  .flow-open,.pg{min-height:44px;min-width:44px;}
+  .flow-row td{padding-top:12px;padding-bottom:12px;}
+}

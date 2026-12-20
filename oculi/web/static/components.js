@@ -98,6 +98,20 @@ export function bars(items, color) {
   }).join('');
 }
 
+// A ranked value that is also an action: one row, one target, keyboard
+// operable, with the same shape as a static bar so only real actions move.
+export function pivotBars(items, field, opts = {}) {
+  if (!items || !items.length) return empty(opts.empty || 'no data');
+  const max = Math.max(1, ...items.map((i) => Number(i.count) || 0));
+  return items.map((i) => `<div class="bar pivot" role="button" tabindex="0"
+    data-pivot-field="${esc(field)}" data-pivot-value="${esc(i.key)}"
+    title="Hunt ${esc(field)} = ${esc(i.key)}">
+    <span class="nm">${esc(i.key)}</span>
+    <span class="tk"><span class="fl" style="width:${Math.round(((Number(i.count) || 0) / max) * 100)}%"></span></span>
+    <span class="vl">${esc(fmtCount(i.count))}</span>
+  </div>`).join('');
+}
+
 export function donut(items) {
   const total = items.reduce((s, i) => s + i.count, 0) || 1;
   const R = 56, r = 36, cx = 66, cy = 66; let a = -Math.PI / 2, arcs = '';
