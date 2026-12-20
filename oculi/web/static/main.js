@@ -28,8 +28,8 @@ let mapView = { s: 1, cx: 380, cy: 180 }, reloadTimer = null, alertTimer = null,
 // API will refuse.
 const ROLE_ACTIONS = {
   admin: ['*'],
-  analyst: ['read', 'search', 'alert_ack', 'case_edit', 'save_search'],
-  viewer: ['read', 'search'],
+  analyst: ['read', 'alert_ack', 'case_edit', 'save_search'],
+  viewer: ['read'],
   agent: ['ingest'],
 };
 function can(action) {
