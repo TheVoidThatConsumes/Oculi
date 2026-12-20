@@ -1,5 +1,5 @@
 // components.js — shared render primitives (EUI-inspired)
-import { fmtBytes, fmtDuration } from './lib/format.js';
+import { clipMiddle, fmtBytes, fmtDuration } from './lib/format.js';
 import { icon } from './icons.js';
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const SEV = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
@@ -94,7 +94,7 @@ export function bars(items, color) {
     const c = typeof color === 'function' ? color(i) : (color || 'var(--sc-accent)');
     const count = Number(i.count) || 0;
     const share = Math.round((count / total) * 100);
-    return `<div class="bar" title="${esc(i.key)}: ${esc(fmtCount(count))} (${share}%)"><span class="nm">${esc(i.key)}</span><span class="tk"><span class="fl" style="width:${Math.round((count / max) * 100)}%;background:${c}"></span></span><span class="vl">${esc(fmtCount(count))}</span></div>`;
+    return `<div class="bar" title="${esc(i.key)}: ${esc(fmtCount(count))} (${share}%)"><span class="nm">${esc(clipMiddle(i.key))}</span><span class="tk"><span class="fl" style="width:${Math.round((count / max) * 100)}%;background:${c}"></span></span><span class="vl">${esc(fmtCount(count))}</span></div>`;
   }).join('');
 }
 
@@ -106,7 +106,7 @@ export function pivotBars(items, field, opts = {}) {
   return items.map((i) => `<div class="bar pivot" role="button" tabindex="0"
     data-pivot-field="${esc(field)}" data-pivot-value="${esc(i.key)}"
     title="Hunt ${esc(field)} = ${esc(i.key)}">
-    <span class="nm">${esc(i.key)}</span>
+    <span class="nm">${esc(clipMiddle(i.key))}</span>
     <span class="tk"><span class="fl" style="width:${Math.round(((Number(i.count) || 0) / max) * 100)}%"></span></span>
     <span class="vl">${esc(fmtCount(i.count))}</span>
   </div>`).join('');

@@ -46,6 +46,17 @@ export function fmtDate(iso, fallback = '—') {
   });
 }
 
+// Long identifiers (IPv6, hashes, domains) share a prefix, so an
+// end-truncated label makes them look identical; keep both ends.
+export function clipMiddle(value, max = 22) {
+  const text = String(value ?? '');
+  const limit = Math.max(4, Number(max) || 22);
+  if (text.length <= limit) return text;
+  const head = Math.ceil((limit - 1) / 2);
+  const tail = Math.floor((limit - 1) / 2);
+  return text.slice(0, head) + '\u2026' + text.slice(-tail);
+}
+
 export function timeAgo(iso) {
   if (!iso) return 'never';
   const t = new Date(iso).getTime();
