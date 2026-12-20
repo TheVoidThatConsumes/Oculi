@@ -1634,3 +1634,13 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .flow-node-caption{font-size:8px;letter-spacing:.05em;text-transform:uppercase;
   color:#7d93b1;text-align:center;line-height:1;}
 .flow-host-head b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* The glyph is the node: big enough to carry the meaning on its own. */
+.flow-dst .icon-node .flow-node-art svg{width:46px;height:46px;}
+.flow-dst .icon-node .flow-node-count{font-size:10px;min-width:19px;height:19px;top:-8px;right:-14px;}
+.flow-dst .icon-node{gap:6px;}
+.flow-node-caption{font-size:8.5px;}
+/* The service glyphs are the diagram; the chassis is just the anchor. */
+.flow-dst .icon-node .flow-node-art svg{width:64px;height:64px;}
+.flow-dst .icon-node .flow-node-count{font-size:11px;min-width:22px;height:22px;top:-10px;right:-18px;}
+.flow-node-caption{font-size:9.5px;}
+.flow-host{max-width:260px;}

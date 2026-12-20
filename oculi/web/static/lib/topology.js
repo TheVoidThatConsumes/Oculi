@@ -52,84 +52,35 @@ export function drawTopology(panel) {
     const dBary = barycenter(dstOrder, links.map((l) => ({ side: l.d, other: l.s, n: l.n })), srcRank);
     dstOrder.sort((a, b) => (dBary.get(a.dataset.flowKey) ?? 0) - (dBary.get(b.dataset.flowKey) ?? 0));
   }
-  // Left to right, as sketched: the workstation on the left, its edges
-  // fanning right into the service icons.
-  const place = (items, align) => {
-    if (!items.length) return;
-    const heights = items.map((n) => n.getBoundingClientRect().height || 54);
-    const used = heights.reduce((a, h) => a + h, 0);
-    // Shrink the gaps before letting the column spill past the panel.
-    const gap = items.length > 1
-      ? Math.max(0, Math.min(10, (br.height - used - 16) / (items.length - 1))) : 0;
-    const total = used + gap * (items.length - 1);
-    let y = Math.max(8, (br.height - total) / 2);
-    items.forEach((node, i) => {
-      const w = node.getBoundingClientRect().width;
-      node.style.position = 'absolute';
-      node.style.left = align === 'left' ? '20px'
-        : `${Math.max(20, br.width - w - 20)}px`;
-      node.style.top = `${y}px`;
-      y += heights[i] + gap;
-    });
-  };
+  // The host is the hub: centre the workstation and let the services
+  // radiate around it, each at its own distance so arrow lengths vary.
   const hostBox = panel.querySelector('.flow-host');
-  const srcItems = [...(hostBox ? [hostBox] : []), ...srcOrder];
-  place(srcItems, 'left');
-
-  // Services follow their lines instead of a rigid column: each icon sits at
-  // the weighted centre of the address blocks that talk to it.
-  const blockY = new Map();
-  panel.querySelectorAll('[data-member]').forEach((m) => {
-    const r = m.getBoundingClientRect();
-    blockY.set(`s:${m.dataset.member}`, r.top + r.height / 2 - br.top);
-  });
-  srcOrder.forEach((node) => {
-    const r = node.getBoundingClientRect();
-    blockY.set(node.dataset.flowKey, r.top + r.height / 2 - br.top);
-  });
-  const pull = new Map();
-  rows.forEach((row) => {
-    const y = blockY.get(row.dataset.flowSrcKey);
-    if (y === undefined) return;
-    const n = parseInt(row.dataset.flowCount || '1', 10) || 1;
-    const entry = pull.get(row.dataset.flowDstKey) || { sum: 0, n: 0 };
-    entry.sum += y * n; entry.n += n;
-    pull.set(row.dataset.flowDstKey, entry);
-  });
-  const previous = panel._flowPos || new Map();
-  const wanted = dstOrder.map((node) => {
-    const entry = pull.get(node.dataset.flowKey);
-    const target = entry ? entry.sum / entry.n : br.height / 2;
-    const prev = previous.get(node.dataset.flowKey);
-    // Hysteresis: follow the data, but don't jump on every refresh.
-    return { node, y: prev === undefined ? target : prev + (target - prev) * 0.35 };
-  }).sort((a, b) => a.y - b.y);
-  const gap = 22;
-  let cursor = 8;
-  wanted.forEach((item) => {
-    const h = item.node.getBoundingClientRect().height || 30;
-    item.h = h;
-    item.top = Math.max(cursor, item.y - h / 2);
-    cursor = item.top + h + gap;
-  });
-  const overflow = Math.max(0, cursor - gap - (br.height - 8));
-  const hostRect = hostBox ? hostBox.getBoundingClientRect() : null;
-  const hostMid = hostRect ? hostRect.top + hostRect.height / 2 - br.top : br.height / 2;
-  const maxDy = Math.max(1, ...wanted.map((i) => Math.abs(i.top + i.h / 2 - hostMid)));
-  const nextPos = new Map();
-  wanted.forEach((item) => {
-    const node = item.node;
-    const w = node.getBoundingClientRect().width;
-    const dy = Math.abs(item.top + item.h / 2 - hostMid);
-    // A fan, not a column: the further a service sits from the host's
-    // midline, the closer it lands, so the arrows end unevenly.
-    const inset = (dy / maxDy) * Math.min(90, br.width * 0.09);
+  const cx = br.width / 2;
+  const cy = br.height / 2;
+  if (hostBox) {
+    const hw = hostBox.getBoundingClientRect().width;
+    hostBox.style.position = 'absolute';
+    hostBox.style.left = `${cx - hw / 2}px`;
+    hostBox.style.top = `${cy - hostBox.getBoundingClientRect().height / 2}px`;
+  }
+  srcOrder.forEach((node, i) => {
     node.style.position = 'absolute';
-    node.style.left = `${Math.max(20, br.width - w - 20 - inset)}px`;
-    node.style.top = `${Math.max(8, item.top - overflow)}px`;
-    nextPos.set(node.dataset.flowKey, Math.max(8, item.top - overflow) + item.h / 2);
+    node.style.left = '20px';
+    node.style.top = `${22 + i * 62}px`;
   });
-  panel._flowPos = nextPos;
+  const rx = Math.max(170, br.width / 2 - 120);
+  const ry = Math.max(130, br.height / 2 - 110);
+  const maxCount = Math.max(1, ...dstOrder.map((n) => Number(n.dataset.netCount || 0)));
+  dstOrder.forEach((node, i) => {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / Math.max(1, dstOrder.length);
+    const w = node.getBoundingClientRect().width;
+    const h = node.getBoundingClientRect().height;
+    // Busier services sit further out: the length means something.
+    const depth = 0.78 + 0.28 * (Number(node.dataset.netCount || 0) / maxCount);
+    node.style.position = 'absolute';
+    node.style.left = `${cx + rx * depth * Math.cos(angle) - w / 2}px`;
+    node.style.top = `${cy + ry * depth * Math.sin(angle) - h / 2}px`;
+  });
   const max = Math.max(1, ...rows.map((r) => parseInt(r.dataset.flowCount || '1', 10)));
   const colors = { flow: '#6f8fb8', dns: '#4b8dff', tls: '#2ecdb6', http: '#a67cff', ssh: '#2ecdb6', attack: '#ff5c7a' };
   const defs = Object.entries(colors).map(([key, color]) =>
