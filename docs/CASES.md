@@ -40,8 +40,9 @@ UUID. The old `case_state` table remains for the grouped triage view.
 | `POST` | `/api/v1/cases/<uuid>/observables` | add an observable |
 | `POST` | `/api/v1/alerts/ack` | batch open/ack/close up to 500 alert ids |
 
-Analysts can use these routes through the `save_search` action; alert state
-uses `alert_ack`; viewers have read-only access. All mutations are audited.
+Analysts can use the case routes through the `case_edit` action and batch
+alert state through `alert_ack`; report uploads use `save_search`; viewers
+have read-only access. All mutations are audited.
 The batch route validates every id against the caller's tenant and returns the
 requested and updated counts.
 

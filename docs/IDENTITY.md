@@ -35,6 +35,24 @@ If a user exists in `users.json` (for example, provisioned by SCIM), its role,
 tenant, and disabled state are authoritative at login. Deprovisioning therefore
 takes effect even if the IdP still issues a token.
 
+`role_claim` may be a nested path (for example `realm_access.roles` for
+Keycloak) and its value may be a list. Each value is tried in order: a
+`role_map` entry wins, then a value that is already an Oculi role, otherwise
+`default_role` applies. A verified `admin_emails` address still grants `admin`.
+
+### Roles
+
+| Role | Can |
+|---|---|
+| `viewer` | read and search events, alerts, cases and reports |
+| `analyst` | viewer, plus alert triage (`alert_ack`), case work (`case_edit`) and saved hunts or report uploads (`save_search`) |
+| `admin` | everything: users, settings, setup, VPN profiles, enforcement, content, protection and backups |
+| `agent` | ingest only, for sensor accounts |
+
+Ingest belongs to agents; an analyst account cannot post events. The console
+mirrors the same map: a control the role cannot use is disabled with a reason,
+and the server answers 403 - 401 only when there is no session at all.
+
 ### In-console password changes
 
 The account menu (**Change password**) and **Settings → Identity** can manage
