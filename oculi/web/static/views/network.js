@@ -18,6 +18,16 @@ const SERVICE_PORTS = {
   5432: 'Postgres', 6379: 'Redis', 8080: 'HTTP', 8443: 'TLS',
 };
 
+const ICONS = {
+  source: '<rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/>',
+  dest: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 2.6 4 6.1 4 9s-1.2 6.4-4 9c-2.8-2.6-4-6.1-4-9s1.2-6.4 4-9Z"/>',
+  attack: '<path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5"/><circle cx="12" cy="17.5" r=".8" fill="currentColor" stroke="none"/>',
+};
+
+function iconSvg(kind) {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">${ICONS[kind] || ICONS.source}</svg>`;
+}
+
 function serviceName(port, fallback = '') {
   return SERVICE_PORTS[Number(port)] || fallback || 'flow';
 }
@@ -59,7 +69,7 @@ function canonical(ev) {
 
   return {
     src, dst, port, proto, app: String(app || type), type,
-    detail, attack, ts: ev.timestamp, host: String(ev.host || ''),
+    detail, attack, ts: ev.timestamp,
   };
 }
 
@@ -81,9 +91,8 @@ function buildFlowModel(hits, alertHits) {
     const f = canonical(ev);
     if (!f.src || !f.dst || f.src === f.dst) return;
     if (NON_UNICAST.test(f.src) || NON_UNICAST.test(f.dst)) return;
-    const s = sources.get(f.src) || { key: f.src, count: 0, hosts: new Map() };
+    const s = sources.get(f.src) || { key: f.src, count: 0 };
     s.count += 1;
-    if (f.host) s.hosts.set(f.host, (s.hosts.get(f.host) || 0) + 1);
     sources.set(f.src, s);
     const d = dests.get(f.dst) || { key: f.dst, count: 0, ports: new Map(), apps: new Map(), details: new Map() };
     d.count += 1;
@@ -135,12 +144,10 @@ function buildFlowModel(hits, alertHits) {
     const bkey = `${p.src}\u0000${key}`;
     const b = bundles.get(bkey) || {
       src: p.src, dst: key, label: svc.text, app: svc.app, count: 0,
-      attack: false, internal: false,
+      attack: false,
     };
     b.count += p.count;
     b.attack = b.attack || p.attack;
-    // Both ends inside the LAN reads differently from traffic leaving it.
-    b.internal = b.internal || (internal(p.src) && internal(p.dst));
     bundles.set(bkey, b);
   });
   return {
@@ -197,30 +204,23 @@ function flowNode(n, side) {
     data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(display.label)}"
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(display.sub)}"
     aria-label="${C.esc(display.label)}, ${C.esc(n.count)} events">
-    <span class="flow-node-art">${kind === 'source' ? C.icon(internal(n.key) ? 'host' : 'globe', { size: 17 }) : C.icon(SERVICE_ICON[String(n.app || '').toLowerCase()] || 'globe', { size: 17 })}</span>
+    <span class="flow-node-art">${iconSvg(kind)}</span>
     <span class="flow-node-copy"><b title="${C.esc(display.label)}">${C.esc(clip(display.label, 26))}</b><span>${C.esc(display.sub)}</span></span>
     <span class="flow-node-count">${C.esc(n.count)}</span>
   </button>`;
 }
 
-const SERVICE_ICON = { dns: 'dns', http: 'globe', tls: 'lock', ssh: 'terminal', ntp: 'clock', smb: 'database', flow: 'globe' };
-// When the detector only says "flow", the port still says what the service is.
-const PORT_ICON = { 22: 'terminal', 53: 'dns', 80: 'globe', 123: 'clock', 443: 'lock', 445: 'database', 5432: 'database', 8443: 'lock' };
-const serviceGlyph = (app, port) => {
-  const key = String(app || '').toLowerCase();
-  return (key && key !== 'flow' && SERVICE_ICON[key]) || PORT_ICON[String(port || '')] || 'globe';
-};
-
 function serviceNode(n) {
   const key = `d:${n.key}`;
-  return `<button type="button" class="flow-node dest icon-node"
+  return `<button type="button" class="flow-node dest"
     data-flow-node data-flow-key="${C.esc(key)}"
     data-net-node="1" data-net-kind="service"
     data-net-value="${C.esc(n.key)}" data-net-label="${C.esc(n.label)}"
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(n.sub)}"
-    aria-label="${C.esc(n.label)}, ${C.esc(n.count)} events" title="${C.esc(n.label)} · ${C.esc(n.sub)}">
-    <span class="flow-node-art">${C.icon(serviceGlyph(n.app, String(n.label || '').split(' · ')[1]), { size: 20 })}<i class="flow-node-count" title="${C.esc(n.sub)}">${C.esc(n.count)}</i></span>
-    <span class="flow-node-caption">${C.esc(String(n.label || '').split(' · ')[0])}</span>
+    aria-label="${C.esc(n.label)}, ${C.esc(n.count)} events">
+    <span class="flow-node-art">${iconSvg('dest')}</span>
+    <span class="flow-node-copy"><b title="${C.esc(n.label)}">${C.esc(clip(n.label, 26))}</b><span>${C.esc(n.sub)}</span></span>
+    <span class="flow-node-count">${C.esc(n.count)}</span>
   </button>`;
 }
 
@@ -305,19 +305,9 @@ export function renderNetwork(state) {
   const sni = sampleTop((ev) => ev.data && ev.data.tls && ev.data.tls.sni, 10);
   const ports = sampleTop((ev) => ev.data && ev.data.dest_port, 10);
 
-  const internalSrcs = model.sources.filter((x) => internal(x.key));
-  const externalSrcs = model.sources.filter((x) => !internal(x.key));
-  const hostNames = new Set();
-  internalSrcs.forEach((x) => [...((x.hosts) || new Map()).keys()]
-    .forEach((name) => hostNames.add(name)));
-  const hostLabel = hostNames.size === 1 ? [...hostNames][0] : 'Internal';
-  const hostBox = internalSrcs.length ? `<div class="flow-host" role="group" aria-label="Internal source host">
-      <div class="flow-host-head"><b title="${C.esc(hostLabel)}">${C.esc(hostLabel)}</b><span class="flow-node-count">${C.esc(C.fmtCount(internalSrcs.reduce((sum, x) => sum + x.count, 0)))}</span></div>
-      <div class="flow-host-blocks">${internalSrcs.map((x) => `<span class="host-block" data-member="${C.esc(x.key)}" data-net-node="1" data-net-kind="endpoint" data-net-value="${C.esc(x.key)}" data-net-label="${C.esc(x.key)}" data-net-count="${C.esc(x.count)}" data-net-sub="internal source" title="${C.esc(x.key)} · ${C.esc(C.fmtCount(x.count))} events · tap for details">${C.esc(x.key)}</span>`).join('')}</div>
-    </div>` : '';
-  const sourceNodes = hostBox + externalSrcs.map((x) => flowNode(x, 'src')).join('');
+  const sourceNodes = model.sources.map((s) => flowNode(s, 'src')).join('');
   const destNodes = (model.destServices || []).map(serviceNode).join('');
-  const bundleData = (model.bundles || []).map((b) => `<span data-flow-edge data-flow-src-key="s:${C.esc(b.src)}" data-flow-dst-key="d:${C.esc(b.dst)}" data-flow-count="${b.count}" data-flow-attack="${b.attack ? '1' : '0'}" data-flow-internal="${b.internal ? '1' : '0'}" data-flow-app="${C.esc(b.app)}" title="${C.esc(b.src)} ${C.esc(b.label)} · ${b.count} events"></span>`).join('');
+  const bundleData = (model.bundles || []).map((b) => `<span data-flow-edge data-flow-src-key="s:${C.esc(b.src)}" data-flow-dst-key="d:${C.esc(b.dst)}" data-flow-count="${b.count}" data-flow-attack="${b.attack ? '1' : '0'}" data-flow-app="${C.esc(b.app)}" title="${C.esc(b.src)} ${C.esc(b.label)} · ${b.count} events"></span>`).join('');
   const rows = pairRows({ pairs: model.tablePairs || model.pairs }, sampled || 1);
 
   const alertPair = model.pairs.find((p) => p.attack) || model.allPairs.find((p) => p.attack);

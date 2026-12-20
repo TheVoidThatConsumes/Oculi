@@ -28,28 +28,7 @@ const ICONS = {
   eye: '<path d="M2.5 12S6 5.6 12 5.6 21.5 12 21.5 12 18 18.4 12 18.4 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
   'eye-off': '<path d="M4 4l16 16"/><path d="M9.9 5.9A9.6 9.6 0 0 1 12 5.6c6 0 9.5 6.4 9.5 6.4a17 17 0 0 1-3 3.8M6.2 7.8A16.7 16.7 0 0 0 2.5 12S6 18.4 12 18.4a9.4 9.4 0 0 0 3.4-.6"/><path d="M10.2 10.3a2.4 2.4 0 0 0 3.4 3.4"/>',
   shield: '<path d="M12 3.2 20 6v6c0 4.8-3.4 7.8-8 8.8-4.6-1-8-4-8-8.8V6l8-2.8z"/>',
-  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.8 2.6 4 6.1 4 9s-1.2 6.4-4 9c-2.8-2.6-4-6.1-4-9s1.2-6.4 4-9Z"/>',
-  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
-  terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  dns: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/>',
-  database: '<ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6"/><path d="M5 11.5v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6"/>',
-  // A host is one machine holding several internal blocks, each pointing out
-  // to where it talks: the topology's source node in one glyph. Front-on it is
-  // a rectangular chassis, not a monitor.
-  host: '<rect x="5.5" y="2.5" width="13" height="19" rx="2"/><rect x="8" y="5.5" width="8" height="2.6" rx=".6"/><rect x="8" y="9.6" width="8" height="2.6" rx=".6"/><rect x="8" y="13.7" width="8" height="2.6" rx=".6"/><path d="M9 19h6"/><path d="M18.5 7h3M18.5 11h3M18.5 15h3"/>',
 };
-
-// Service icons are the host's family: the same machine face, with the
-// service motif drawn inside it at one scale.
-const BOXED = new Set(['dns', 'globe', 'lock', 'terminal', 'clock', 'database']);
-// Exactly the host's chassis, so every node is the same machine; only the
-// motif inside differs.
-const machineFace = (body) =>
-  `<rect x="5.5" y="2.5" width="13" height="19" rx="2"/>`
-  + `<g transform="translate(7.5 5.5) scale(.375)">${body}</g>`
-  + `<path d="M9 19h6"/>`;
-for (const name of BOXED) ICONS[name] = machineFace(ICONS[name]);
 
 function attr(value) {
   return String(value == null ? '' : value)

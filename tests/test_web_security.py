@@ -118,13 +118,9 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
     # interpolated data. The map country detail adds one: its country name and
     # counts are escaped and its hunt hrefs are built from the ISO code with
     # encodeURIComponent. Every other interpolation still goes through esc().
-    # The flow topology moved to lib/topology.js, carrying its two sinks with
-    # it (clearing and drawing the edge SVG). Path attributes there are numeric
-    # or go through esc(). The remaining counts are as reviewed.
     assert counts == {
         "components.js": 1,
-        "lib/topology.js": 2,
-        "main.js": 17,
+        "main.js": 19,
         "views/protection.js": 6,
         "views/settings.js": 12,
     }

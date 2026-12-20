@@ -18,7 +18,6 @@ import { renderScOverview } from './views/sc_overview.js';
 import { renderNetwork } from './views/network.js';
 import { renderDependencies } from './views/dependencies.js';
 import * as C from './components.js';
-import { drawTopology } from './lib/topology.js';
 import { summarizeEvent, flattenEventData, maskEventData, setMaskPolicy, fmtEndpoint } from './lib/format.js';
 import { chooseKpiColumns } from './lib/grid.js';
 
@@ -965,18 +964,18 @@ function wireFlowMap() {
       svg.querySelectorAll('.flow-edge.on').forEach((p) => p.classList.remove('on'));
     };
     panel.addEventListener('mouseover', (e) => {
-      const node = e.target.closest('[data-flow-node], [data-member]');
+      const node = e.target.closest('[data-flow-node]');
       if (!node) return;
-      const key = node.dataset.flowKey || (node.dataset.member ? `s:${node.dataset.member}` : '');
+      const key = node.dataset.flowKey || '';
       svg.classList.add('focus');
       svg.querySelectorAll('.flow-edge').forEach((p) => {
         p.classList.toggle('on', p.dataset.srcKey === key || p.dataset.dstKey === key);
       });
     });
     panel.addEventListener('mouseout', (e) => {
-      const node = e.target.closest('[data-flow-node], [data-member]');
+      const node = e.target.closest('[data-flow-node]');
       if (!node) return;
-      const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-flow-node], [data-member]');
+      const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-flow-node]');
       if (to === node) return;
       clear();
     });
@@ -987,7 +986,80 @@ function wireFlowMap() {
     });
   }
 
-  const draw = () => drawTopology(panel);
+  const draw = () => {
+    const br = body.getBoundingClientRect();
+    if (!br.width || !br.height) return;
+    const nodes = new Map();
+    panel.querySelectorAll('[data-flow-node]').forEach((n) => nodes.set(n.dataset.flowKey, n));
+    const bundled = [...panel.querySelectorAll('[data-flow-edge]')];
+    const rows = bundled.length ? bundled : [...panel.querySelectorAll('[data-flow-pair]')];
+    if (!rows.length) { svg.innerHTML = ''; return; }
+    // Radial topology: the host stays in the middle, services surround it.
+    const srcNodes = [...panel.querySelectorAll('.flow-src [data-flow-node]')];
+    const dstNodes = [...panel.querySelectorAll('.flow-dst [data-flow-node]')];
+    const cx = br.width / 2;
+    const cy = br.height / 2;
+    srcNodes.forEach((node, i) => {
+      node.style.left = `${cx}px`;
+      node.style.top = `${cy + (i - (srcNodes.length - 1) / 2) * 70}px`;
+    });
+    const nodeW = dstNodes.length ? dstNodes[0].getBoundingClientRect().width : 220;
+    const nodeH = dstNodes.length ? dstNodes[0].getBoundingClientRect().height : 54;
+    const rx = Math.max(120, br.width / 2 - nodeW / 2 - 24);
+    // Few services should cluster around the host, not stretch to the edges.
+    const ry = Math.min(
+      Math.max(110, br.height / 2 - nodeH / 2 - 16),
+      Math.max(90, (dstNodes.length - 1) * 95));
+    dstNodes.forEach((node, i) => {
+      const angle = -Math.PI / 2
+        + (i * 2 * Math.PI) / Math.max(1, dstNodes.length);
+      node.style.left = `${cx + rx * Math.cos(angle)}px`;
+      node.style.top = `${cy + ry * Math.sin(angle)}px`;
+    });
+    const max = Math.max(1, ...rows.map((r) => parseInt(r.dataset.flowCount || '1', 10)));
+    const colors = { flow: '#6f8fb8', dns: '#4b8dff', tls: '#2ecdb6', http: '#a67cff', ssh: '#2ecdb6', attack: '#ff5c7a' };
+    const defs = Object.entries(colors).map(([key, color]) =>
+      `<marker id="flowArrow-${key}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" fill="${color}"/></marker>`).join('');
+    const paths = [];
+    const inBody = (r) => ({ left: r.left - br.left, top: r.top - br.top,
+      width: r.width, height: r.height });
+    const border = (rect, dx, dy) => {
+      const x0 = rect.left + rect.width / 2;
+      const y0 = rect.top + rect.height / 2;
+      const tx = dx ? (rect.width / 2) / Math.abs(dx) : Infinity;
+      const ty = dy ? (rect.height / 2) / Math.abs(dy) : Infinity;
+      const t = Math.min(tx, ty);
+      return { x: x0 + dx * t, y: y0 + dy * t };
+    };
+    rows.forEach((row) => {
+      const a = nodes.get(row.dataset.flowSrcKey);
+      const b = nodes.get(row.dataset.flowDstKey);
+      if (!a || !b) return;
+      const ar = inBody(a.getBoundingClientRect());
+      const brr = inBody(b.getBoundingClientRect());
+      const dx = (brr.left + brr.width / 2) - (ar.left + ar.width / 2);
+      const dy = (brr.top + brr.height / 2) - (ar.top + ar.height / 2);
+      const p1 = border(ar, dx, dy);
+      const p2 = border(brr, -dx, -dy);
+      const len = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+      const bow = Math.min(46, len * 0.12);
+      const nx = -(p2.y - p1.y) / len;
+      const ny = (p2.x - p1.x) / len;
+      const mx = (p1.x + p2.x) / 2 + nx * bow;
+      const my = (p1.y + p2.y) / 2 + ny * bow;
+      const d = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+      const count = parseInt(row.dataset.flowCount || '1', 10);
+      const attack = row.dataset.flowAttack === '1';
+      const raw = String(row.dataset.flowApp || 'flow');
+      const kind = attack ? 'attack' : (colors[raw] ? raw : 'flow');
+      const width = (1.2 + (count / max) * 3.2).toFixed(2);
+      const title = row.getAttribute('title') || '';
+      paths.push(`<path class="flow-edge ${kind}" d="${d}" style="stroke-width:${width}" marker-end="url(#flowArrow-${kind})" data-src-key="${esc(row.dataset.flowSrcKey || '')}" data-dst-key="${esc(row.dataset.flowDstKey || '')}"/>`);
+      paths.push(`<path class="flow-edge-hit" d="${d}" data-src-key="${esc(row.dataset.flowSrcKey || '')}" data-dst-key="${esc(row.dataset.flowDstKey || '')}"><title>${esc(title)}</title></path>`);
+    });
+    svg.setAttribute('viewBox', `0 0 ${br.width.toFixed(1)} ${br.height.toFixed(1)}`);
+    svg.innerHTML = `<defs>${defs}</defs>${paths.join('')}`;
+  };
 
   draw();
   if (flowObserver) flowObserver.disconnect();
