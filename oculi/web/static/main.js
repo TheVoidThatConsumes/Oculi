@@ -3040,6 +3040,10 @@ async function boot() {
   store.subscribe(render);
   window.addEventListener('hashchange', applyHash);
   window.addEventListener('oculi:unauthorized', onUnauthorized);
+  // Installable console; the worker deliberately caches nothing.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/static/sw.js', { scope: '/' }).catch(() => {});
+  }
   window.addEventListener('oculi:change-password', openPasswordDialog);
   currentUser = await api.me();
   renderUser();

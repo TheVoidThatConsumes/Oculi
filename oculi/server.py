@@ -1084,6 +1084,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         self.send_response(200)
         self.send_header("Content-Type", _MIME.get(suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
+        if rel == "sw.js":
+            # The worker lives under /static but must control the whole app.
+            self.send_header("Service-Worker-Allowed", "/")
         self.send_header("Cache-Control", "no-cache, must-revalidate")
         self.send_header("ETag", etag)
         if suffix in _COMPRESSIBLE:
