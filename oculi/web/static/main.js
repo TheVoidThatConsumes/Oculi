@@ -1173,6 +1173,32 @@ function setWyrmTab(id) {
   });
 }
 
+// Alert queue keyboard flow: j/k move, Enter opens, Esc leaves the detail.
+// Never while the operator is typing.
+document.addEventListener('keydown', (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const tag = String((e.target.tagName || '')).toLowerCase();
+  if (tag === 'input' || tag === 'select' || tag === 'textarea' || e.target.isContentEditable) return;
+  const rows = [...document.querySelectorAll('#app tbody tr[data-aidx]')];
+  if (!rows.length) return;
+  const focused = document.activeElement && document.activeElement.closest
+    ? document.activeElement.closest('tr') : null;
+  const at = rows.indexOf(focused);
+  if (e.key === 'j' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    (rows[at + 1] || rows[0]).focus();
+  } else if (e.key === 'k' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    (rows[at - 1] || rows[rows.length - 1]).focus();
+  } else if (e.key === 'Enter' && at >= 0) {
+    e.preventDefault();
+    rows[at].click();
+  } else if (e.key === 'Escape') {
+    const fly = document.getElementById('flyout');
+    if (fly && !fly.hidden) { fly.hidden = true; e.preventDefault(); }
+  }
+});
+
 // Rows and pills with a click handler are buttons in disguise; Enter and
 // Space must work like a click.
 document.addEventListener('keydown', (e) => {
