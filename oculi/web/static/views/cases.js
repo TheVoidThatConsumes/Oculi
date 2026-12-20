@@ -164,7 +164,7 @@ export function renderCases(state) {
     'Investigations',
     'Cases',
     'First-class investigations with linked alerts, observables, and SLA tracking.',
-    '<button class="btn pri" type="button" data-case-new data-requires="alert_ack">New case</button><a class="btn" href="#/alerts">Open alert queue</a>',
+    '<button class="btn pri" type="button" data-case-new data-requires="case_edit">New case</button><a class="btn" href="#/alerts">Open alert queue</a>',
   ) + `<div class="kpis">
       ${C.stat('Open', open, { accent: true })}
       ${C.stat('Acknowledged', ack, { cls: 'high' })}

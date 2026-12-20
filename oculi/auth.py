@@ -30,7 +30,7 @@ ROLES = ("admin", "analyst", "viewer", "agent")
 # action sets per role. admin gets everything.
 ROLE_ACTIONS: dict[str, set[str]] = {
     "admin": {"*"},
-    "analyst": {"read", "ingest", "alert_ack", "save_search", "search"},
+    "analyst": {"read", "search", "alert_ack", "case_edit", "save_search"},
     "viewer": {"read", "search"},
     "agent": {"ingest"},
 }

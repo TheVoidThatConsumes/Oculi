@@ -34,7 +34,7 @@ export function renderSupply(state) {
     '',
     rep
       ? '<a class="btn" href="#/reports">Report library</a>'
-      : '<a class="btn" href="#/reports">Report library</a><button type="button" class="btn pri" data-act="load-report">Upload report</button>',
+      : '<a class="btn" href="#/reports">Report library</a><button type="button" class="btn pri" data-act="load-report" data-requires="save_search">Upload report</button>',
   );
 
   if (!rep && !Array.isArray(state.reports)) {
@@ -51,7 +51,7 @@ export function renderSupply(state) {
         <h3>No report is open</h3>
         <p>Choose a stored report or import a fresh JSON report. Findings are rendered only from real report data; an empty library never invents findings.</p>
         <div class="empty-action">
-          <button type="button" class="btn pri" data-act="load-report">Upload report</button>
+          <button type="button" class="btn pri" data-act="load-report" data-requires="save_search">Upload report</button>
           <a class="btn" href="#/reports">Open report library</a>
         </div>
       </div>
@@ -107,7 +107,7 @@ export function renderSupply(state) {
 
   const saved = state.reportId
     ? '<span class="cst st-closed">saved to server</span>'
-    : '<button type="button" class="btn pri" data-report-save="1">Save to server</button>';
+    : '<button type="button" class="btn pri" data-report-save="1" data-requires="save_search">Save to server</button>';
   const bar = `<div class="reportbar">
     <div class="reportbar-copy">
       <span class="reportbar-kicker">Loaded report</span>

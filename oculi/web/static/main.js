@@ -28,7 +28,7 @@ let mapView = { s: 1, cx: 380, cy: 180 }, reloadTimer = null, alertTimer = null,
 // API will refuse.
 const ROLE_ACTIONS = {
   admin: ['*'],
-  analyst: ['read', 'ingest', 'alert_ack', 'save_search', 'search'],
+  analyst: ['read', 'search', 'alert_ack', 'case_edit', 'save_search'],
   viewer: ['read', 'search'],
   agent: ['ingest'],
 };
@@ -1557,7 +1557,7 @@ function openDeviceDetail(dataset) {
     <div class="detail-grid">${facts.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v || '—')}</b></div>`).join('')}</div>
     <div id="deviceActions" class="detail-section"></div>
     <div class="detail-section"><h4>Device label</h4>
-      <form id="deviceLabelForm" class="caseform">
+      <form id="deviceLabelForm" class="caseform" data-requires-scope="admin">
         <div class="cfrow">
           <label>Label<input id="deviceLabelText" class="search" maxlength="64" value="${esc((currentLabel && currentLabel.label) || '')}" placeholder="e.g. living-room TV"></label>
           <label class="fldrow"><input type="checkbox" id="deviceAllow"${currentLabel && currentLabel.allow ? ' checked' : ''}> Allowlisted</label>
@@ -1575,6 +1575,7 @@ function openDeviceDetail(dataset) {
     }
   });
   body.querySelectorAll('[data-close-modal]').forEach((a) => a.addEventListener('click', () => { modal.hidden = true; }));
+  applyRoleGates(body);
   modal.hidden = false;
   const labelForm = document.getElementById('deviceLabelForm');
   if (labelForm && mac) {
@@ -2038,7 +2039,7 @@ function openCase(g) {
     });
     box.appendChild(list);
   };
-  body.innerHTML = `<div class="caseform" data-requires-scope="alert_ack">
+  body.innerHTML = `<div class="caseform" data-requires-scope="case_edit">
     <div class="cfrow">
       <label>Status<select id="caseStatus" class="sel">${opt('open')}${opt('ack')}${opt('closed')}</select></label>
       <label>Assignee<input id="caseAssignee" class="search" value="${esc(g.assignee || '')}" placeholder="analyst"></label>

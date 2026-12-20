@@ -76,7 +76,7 @@ export function renderHunting(state) {
       <datalist id="huntFieldList">${fieldNames.map((f) => `<option value="${C.esc(f)}"></option>`).join('')}</datalist>
       <div class="huntfilters">${filters || '<div class="empty">No field conditions — use free-text or add one.</div>'}</div>
       <div class="huntbar" style="margin-top:10px"><button class="btn" data-hunt-save="1" data-requires="save_search" title="Saved hunts store the query, not the results">Save hunt</button><span class="dim">${(h.saved || []).length} saved hunt(s)</span></div>
-      <div class="savedhunts">${(h.saved || []).map((o) => `<div class="savedrow"><span class="sn">${C.esc(o.name)}</span><span class="st">hunt</span><button class="btn" data-hunt-load="${o.id}">Load</button><button class="btn" data-hunt-del="${o.id}" title="Delete">${C.icon('close')}</button></div>`).join('') || '<div class="empty">No saved hunts yet.</div>'}</div>
+      <div class="savedhunts">${(h.saved || []).map((o) => `<div class="savedrow"><span class="sn">${C.esc(o.name)}</span><span class="st">hunt</span><button class="btn" data-hunt-load="${o.id}">Load</button><button class="btn" data-hunt-del="${o.id}" data-requires="save_search" title="Delete">${C.icon('close')}</button></div>`).join('') || '<div class="empty">No saved hunts yet.</div>'}</div>
     </div>
     <div class="panel panel-flush">
       <div class="pills"><span class="pill on">${total} match${total === 1 ? '' : 'es'}</span>${queryChips}${h.eventType ? `<span class="filter-tag">type ${C.esc(h.eventType)}</span>` : ''}${activeFilters.length || h.eventType ? '' : '<span class="pill">no field conditions</span>'}</div>

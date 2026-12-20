@@ -1789,7 +1789,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
 
         if path.startswith("/api/cases/") and path.endswith("/attachments"):
-            if not self._ok("alert_ack"):
+            if not self._ok("case_edit"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):-len("/attachments")][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
@@ -1823,7 +1823,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, attachment); return
 
         if path.startswith("/api/cases/") and path.endswith("/merge"):
-            if not self._ok("alert_ack"):
+            if not self._ok("case_edit"):
                 self._json(401, {"error": "unauthorized"}); return
             target = path[len("/api/cases/"):-len("/merge")][:64]
             if not target or "/" in target or not self._case_ok(target):
@@ -1852,7 +1852,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, merged); return
 
         if path.startswith("/api/cases/") and path.endswith("/evidence"):
-            if not self._ok("alert_ack"):
+            if not self._ok("case_edit"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):-len("/evidence")][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
@@ -1876,7 +1876,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, evidence); return
 
         if path.startswith("/api/cases/") and path.endswith("/comments"):
-            if not self._ok("alert_ack"):
+            if not self._ok("case_edit"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path[len("/api/cases/"):-len("/comments")][:64]
             if not case_id or "/" in case_id or not self._case_ok(case_id):
@@ -1897,7 +1897,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, comment); return
 
         if path.startswith("/api/cases/"):
-            if not self._ok("alert_ack"):
+            if not self._ok("case_edit"):
                 self._json(401, {"error": "unauthorized"}); return
             case_id = path.rsplit("/", 1)[1][:64]
             if not self._case_ok(case_id):

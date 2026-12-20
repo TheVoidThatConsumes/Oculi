@@ -31,6 +31,8 @@ def tenant_server(tmp_path: Path):
     auth.add_user("admin", "pw", role="admin")
     auth.add_user("alice", "pw", role="analyst", tenant="tenant-a")
     auth.add_user("bob", "pw", role="analyst", tenant="tenant-b")
+    auth.add_user("agent-a", "pw", role="agent", tenant="tenant-a")
+    auth.add_user("agent-b", "pw", role="agent", tenant="tenant-b")
     auth.save_users()
     storage = Storage(tmp_path / "events.db")
     handler = _build_handler(storage, auth, Correlator(), None, [], {},
@@ -54,6 +56,7 @@ def quota_server(tmp_path: Path):
     users = tmp_path / "users.json"
     auth = Auth(users, require_auth=True)
     auth.add_user("alice", "pw", role="analyst", tenant="tenant-a")
+    auth.add_user("agent-a", "pw", role="agent", tenant="tenant-a")
     auth.save_users()
     storage = Storage(tmp_path / "events.db")
     handler = _build_handler(storage, auth, Correlator(), None, [], {},
@@ -161,7 +164,7 @@ def test_suricata_dns_query_is_normalized_for_aggregations(http_server: str):
 
 def test_tenant_event_quota(quota_server: str):
     base = quota_server
-    token = login(base, "alice")
+    token = login(base, "agent-a")
     event = {"event_type": "flow", "timestamp": "2026-12-03T00:00:00Z",
              "source": "test", "host": "h", "data": {}}
     assert request(base, "/ingest", "POST", event, token)[0] == 200
@@ -175,13 +178,15 @@ def test_tenant_isolation_ingest_query_and_cases(tenant_server: str):
     alice = login(base, "alice")
     bob = login(base, "bob")
     admin = login(base, "admin")
+    agent_a = login(base, "agent-a")
+    agent_b = login(base, "agent-b")
 
     def event(host, etype="flow", **data):
         return {"event_type": etype, "timestamp": "2026-12-03T00:00:00Z",
                 "source": "test", "host": host, "data": data}
 
-    assert request(base, "/ingest", "POST", event("host-a"), alice)[0] == 200
-    assert request(base, "/ingest", "POST", event("host-b"), bob)[0] == 200
+    assert request(base, "/ingest", "POST", event("host-a"), agent_a)[0] == 200
+    assert request(base, "/ingest", "POST", event("host-b"), agent_b)[0] == 200
     assert request(base, "/events", token=alice)[0] == 200
     a_events = json.loads(request(base, "/events", token=alice)[1])["events"]
     b_events = json.loads(request(base, "/events", token=bob)[1])["events"]
@@ -191,11 +196,11 @@ def test_tenant_isolation_ingest_query_and_cases(tenant_server: str):
     assert {e["host"] for e in all_events} == {"host-a", "host-b"}
 
     mismatch = request(base, "/ingest", "POST",
-                       {**event("host-a"), "tenant": "tenant-b"}, alice)
+                       {**event("host-a"), "tenant": "tenant-b"}, agent_a)
     assert mismatch[0] == 200
     assert json.loads(mismatch[1])["accepted"] == 0
 
-    for token, host in ((alice, "host-a"), (bob, "host-b")):
+    for token, host in ((agent_a, "host-a"), (agent_b, "host-b")):
         alert = event(host, etype="alert",
                       alert={"signature": "Tenant alert", "severity": 2})
         assert request(base, "/ingest", "POST", alert, token)[0] == 200
