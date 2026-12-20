@@ -39,7 +39,10 @@ function can(action) {
 }
 function applyRoleGates(root = document) {
   root.querySelectorAll('[data-requires]').forEach((el) => {
-    if (can(el.dataset.requires)) return;
+    const allowed = can(el.dataset.requires);
+    // Navigation entries disappear; controls stay visible but disabled.
+    if (el.classList.contains('nav')) el.hidden = !allowed;
+    if (allowed) return;
     if ('disabled' in el) el.disabled = true;
     el.setAttribute('aria-disabled', 'true');
     if (!el.dataset.gateTitle) el.dataset.gateTitle = el.title || '';
@@ -232,11 +235,13 @@ async function loadRoute(background = false) {
     return;
   }
   if (s().view === 'settings') {
+    // Nothing to fetch (and nothing to fail) for a role without admin.
+    if (!can('admin')) return;
     await loadSettings();
     if (s().settingsSub === 'protection') await loadProtection();
     return;
   }
-  if (s().view === 'setup') { await loadSetup(); return; }
+  if (s().view === 'setup') { if (can('admin')) await loadSetup(); return; }
   if (s().view === 'headless') { await loadHeadless(); return; }
   if (s().view === 'events') { await loadEvents(); return; }
   if (s().view === 'alerts') { await loadAlerts(); return; }
@@ -765,6 +770,15 @@ function setNavOpen(open) {
 }
 
 let lastRenderKey = '';
+// A role without admin gets an explanation, not an API error.
+function permissionPage(view) {
+  const title = view === 'setup' ? 'Setup' : 'Settings';
+  return C.pagehead('Admin', title) + C.emptyState(
+    'Administrator access required',
+    `Your role (${currentUser ? currentUser.role : 'unknown'}) can read and triage, but ${title.toLowerCase()} changes this deployment's configuration.`,
+    '<a class="btn" href="#/alerts">Back to alerts</a><a class="btn" href="#/events">Open events</a>');
+}
+
 function render() {
   const renderKey = `${s().view || ''}:${s().sec || ''}`;
   const keepScroll = renderKey === lastRenderKey;
@@ -849,6 +863,8 @@ function render() {
         <div><h3>Connect Oculi</h3><p>Install the Oculi server, point its <span class="mono">web.dir</span> at the gossamer-web assets, and open the same origin. Oculi registers the SIEM tab automatically.</p><a class="btn" href="#/setup">Setup &amp; connection guidance</a></div>
       </div>
     </div>`
+    : (s().view === 'setup' || s().view === 'settings') && !can('admin')
+      ? permissionPage(s().view)
     : s().view === 'setup' ? renderSetup(s())
     : s().view === 'headless' ? renderHeadless(s())
     : s().view === 'cases' ? renderCases(s())
@@ -2897,6 +2913,7 @@ async function boot() {
   window.addEventListener('oculi:change-password', openPasswordDialog);
   currentUser = await api.me();
   renderUser();
+  applyRoleGates(document);
   if (currentUser) loadVpnProfiles().catch(() => {});
   const probe = await api.tabsProbe();
   const serverDown = !probe.ok && probe.status === 0;
