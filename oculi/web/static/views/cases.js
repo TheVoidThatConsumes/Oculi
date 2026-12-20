@@ -86,7 +86,7 @@ function firstClassBody(state) {
     </div>
     <table><thead><tr><th>Severity</th><th>Case</th><th>Status</th><th>Assignee</th><th>Alerts</th><th>Observables</th><th>SLA due</th><th>Updated</th></tr></thead><tbody>${firstClassRows(visible)}</tbody></table>
     <div class="count">${filtered.length} case(s)
-      <span class="pager"><button class="pg" data-case-object-pg="-1" aria-label="Previous cases page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${filtered.length ? `${page * PAGE_SIZE + 1}–${Math.min(filtered.length, (page + 1) * PAGE_SIZE)}` : '0'} of ${filtered.length} <button class="pg" data-case-object-pg="1" aria-label="Next cases page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>`;
+      <span class="pager"><button class="pg" data-case-object-pg="-1" aria-label="Previous cases page" ${page <= 0 ? 'disabled' : ''}>${C.icon('chevron-left')}</button> ${filtered.length ? `${page * PAGE_SIZE + 1}–${Math.min(filtered.length, (page + 1) * PAGE_SIZE)}` : '0'} of ${filtered.length} <button class="pg" data-case-object-pg="1" aria-label="Next cases page" ${page >= pages - 1 ? 'disabled' : ''}>${C.icon('chevron-right')}</button></span></div>`;
 }
 
 function groupedBody(state) {
@@ -127,7 +127,7 @@ function groupedBody(state) {
     </div>
     <table><thead><tr><th>Severity</th><th>Group</th><th>Host</th><th>Alerts</th><th>Status</th><th>Assignee</th><th>Due</th><th>Last seen</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="count">${filtered.length} grouped case(s) — grouped by signature + host. These remain the alert triage queue; first-class cases above carry the investigation identity.
-      <span class="pager"><button class="pg" data-case-pg="-1" aria-label="Previous grouped cases page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${filtered.length ? `${page * PAGE_SIZE + 1}–${Math.min(filtered.length, (page + 1) * PAGE_SIZE)}` : '0'} of ${filtered.length} <button class="pg" data-case-pg="1" aria-label="Next grouped cases page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>`;
+      <span class="pager"><button class="pg" data-case-pg="-1" aria-label="Previous grouped cases page" ${page <= 0 ? 'disabled' : ''}>${C.icon('chevron-left')}</button> ${filtered.length ? `${page * PAGE_SIZE + 1}–${Math.min(filtered.length, (page + 1) * PAGE_SIZE)}` : '0'} of ${filtered.length} <button class="pg" data-case-pg="1" aria-label="Next grouped cases page" ${page >= pages - 1 ? 'disabled' : ''}>${C.icon('chevron-right')}</button></span></div>`;
 }
 
 function newCaseDialog() {

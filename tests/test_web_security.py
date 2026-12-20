@@ -113,8 +113,12 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
     # capability-driven action list) add four sinks in main.js; every
     # interpolated case, alert, observable, activity, device and capability
     # value passes through esc().
+    # The icon set adds two constant-only sinks: the toast close button and
+    # the password reveal assign icon() output - fixed SVG strings with no
+    # interpolated data. Every other interpolation still goes through esc().
     assert counts == {
-        "main.js": 17,
+        "components.js": 1,
+        "main.js": 18,
         "views/protection.js": 6,
         "views/settings.js": 12,
     }

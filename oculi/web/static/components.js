@@ -1,5 +1,6 @@
 // components.js — shared render primitives (EUI-inspired)
 import { fmtBytes, fmtDuration } from './lib/format.js';
+import { icon } from './icons.js';
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const SEV = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 export const SEVC = { CRITICAL: 'var(--crit)', HIGH: 'var(--high)', MEDIUM: 'var(--med)', LOW: 'var(--low)', INFO: 'var(--info)' };
@@ -305,7 +306,8 @@ export function capabilityRow(label, state, detail = '', stateLabel = undefined)
 export function callout(kind, title, body = '', actions = '') {
   const cls = stateClass(kind);
   const role = cls === 'bad' ? 'alert' : 'status';
-  return `<div class="callout ${cls}" role="${role}"><div class="callout-body">${title ? `<div class="callout-title">${esc(title)}</div>` : ''}${body ? `<div class="callout-text">${body}</div>` : ''}</div>${actions ? `<div class="callout-actions">${actions}</div>` : ''}</div>`;
+  const glyph = { ok: 'check', warn: 'alert', bad: 'stop', off: 'off' }[cls] || 'info';
+  return `<div class="callout ${cls}" role="${role}"><div class="callout-body">${title ? `<div class="callout-title">${icon(glyph, { cls: 'callout-ic' })}<span>${esc(title)}</span></div>` : ''}${body ? `<div class="callout-text">${body}</div>` : ''}</div>${actions ? `<div class="callout-actions">${actions}</div>` : ''}</div>`;
 }
 
 export function emptyState(title, body = '', action = '') {
@@ -405,7 +407,7 @@ export function dialog(opts = {}) {
   return `<dialog id="${esc(id)}" class="dialog${opts.wide ? ' dialog-wide' : ''}" aria-labelledby="${esc(id)}-title"${opts.labelledby ? ` aria-describedby="${esc(opts.labelledby)}"` : ''}>
     <div class="dialog-head">
       <div>${opts.eyebrow ? `<div class="eyebrow">${esc(opts.eyebrow)}</div>` : ''}<h2 id="${esc(id)}-title">${esc(opts.title || 'Confirm')}</h2></div>
-      <button type="button" class="btn dialog-x" data-dialog-close aria-label="Close dialog">✕</button>
+      <button type="button" class="btn dialog-x" data-dialog-close aria-label="Close dialog">${icon('close')}</button>
     </div>
     <div class="dialog-body">${opts.body || ''}</div>
     ${opts.actions ? `<div class="dialog-actions">${opts.actions}</div>` : ''}
@@ -472,7 +474,7 @@ export function toast(message, kind = 'info', timeout = 6000) {
   close.type = 'button';
   close.className = 'toast-x';
   close.setAttribute('aria-label', 'Dismiss notification');
-  close.textContent = '✕';
+  close.innerHTML = icon('close');
   const remove = () => { if (el.parentNode) el.parentNode.removeChild(el); };
   close.addEventListener('click', remove);
   el.appendChild(text);
@@ -520,3 +522,5 @@ export function sampleNote(aggs) {
     ? `the newest ${size.toLocaleString()} matching events` : 'a bounded window';
   return `<div class="mnote sample-note" role="note">Breakdowns and charts are sampled from ${label}.</div>`;
 }
+
+export { icon };

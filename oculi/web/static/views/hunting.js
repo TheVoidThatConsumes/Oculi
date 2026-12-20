@@ -39,7 +39,7 @@ export function renderHunting(state) {
       <select class="sel" data-hf="field" data-i="${i}">${fieldOpts(f.field)}</select>
       <select class="sel" data-hf="op" data-i="${i}">${OPS.map(([v, l]) => `<option value="${v}"${(f.op || 'contains') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
       <input class="search" data-hf="value" data-i="${i}" value="${C.esc(f.value ?? '')}" placeholder="value">
-      <button class="btn" data-hunt-del="${i}" title="Remove">✕</button>
+      <button class="btn" data-hunt-del="${i}" title="Remove">${C.icon('close')}</button>
     </div>`).join('');
 
   const typeNames = h.typeNames || ['alert', 'dns', 'flow', 'http', 'ssh', 'tls', 'syslog', 'journald', 'fim', 'auditd', 'nft', 'sca', 'inventory', 'malware'];
@@ -72,11 +72,11 @@ export function renderHunting(state) {
       <datalist id="huntFieldList">${fieldNames.map((f) => `<option value="${C.esc(f)}"></option>`).join('')}</datalist>
       <div class="huntfilters">${filters || '<div class="empty">No field conditions — use free-text or add one.</div>'}</div>
       <div class="huntbar" style="margin-top:10px"><button class="btn" data-hunt-save="1" title="Saved hunts store the query, not the results">Save hunt</button><span class="dim">${(h.saved || []).length} saved hunt(s)</span></div>
-      <div class="savedhunts">${(h.saved || []).map((o) => `<div class="savedrow"><span class="sn">${C.esc(o.name)}</span><span class="st">hunt</span><button class="btn" data-hunt-load="${o.id}">Load</button><button class="btn" data-hunt-del="${o.id}" title="Delete">✕</button></div>`).join('') || '<div class="empty">No saved hunts yet.</div>'}</div>
+      <div class="savedhunts">${(h.saved || []).map((o) => `<div class="savedrow"><span class="sn">${C.esc(o.name)}</span><span class="st">hunt</span><button class="btn" data-hunt-load="${o.id}">Load</button><button class="btn" data-hunt-del="${o.id}" title="Delete">${C.icon('close')}</button></div>`).join('') || '<div class="empty">No saved hunts yet.</div>'}</div>
     </div>
     <div class="panel panel-flush">
       <div class="pills"><span class="pill on">${total} match${total === 1 ? '' : 'es'}</span></div>
       <table><thead><tr><th>Time</th><th>Type</th><th>Collector</th><th>Host</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="count"><span class="pager"><button class="pg" data-hunt-pg="-1" aria-label="Previous hunt page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-hunt-pg="1" aria-label="Next hunt page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
+      <div class="count"><span class="pager"><button class="pg" data-hunt-pg="-1" aria-label="Previous hunt page" ${page <= 0 ? 'disabled' : ''}>${C.icon('chevron-left')}</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-hunt-pg="1" aria-label="Next hunt page" ${page >= pages - 1 ? 'disabled' : ''}>${C.icon('chevron-right')}</button></span></div>
     </div>`;
 }

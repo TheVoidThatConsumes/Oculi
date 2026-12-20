@@ -2,6 +2,7 @@
 // Run with: node --experimental-default-type=module tests/web_render_checks.mjs
 import assert from 'node:assert/strict';
 import { esc, panel, sparkline, metric, kvRows, fmtCount } from '../oculi/web/static/components.js';
+import { icon, iconNames } from '../oculi/web/static/icons.js';
 import { chooseKpiColumns } from '../oculi/web/static/lib/grid.js';
 import { errorText } from '../oculi/web/static/api.js';
 import { renderDependencies } from '../oculi/web/static/views/dependencies.js';
@@ -50,6 +51,15 @@ assert.match(kvRows([['Disk free', 12.5, { unit: '%' }]]), /12\.5%/);
 // One point is not a trend: no sparkline is drawn for it.
 assert.equal(sparkline([7]), '', 'a single value was drawn as a trend');
 assert.ok(sparkline([1, 3, 2]).includes('<svg'), 'a real series lost its sparkline');
+
+// Icons are decorative by default, labelled only when they stand alone, and
+// an unknown name renders nothing rather than a broken box.
+assert.match(icon('search'), /aria-hidden="true"/);
+assert.match(icon('search', { label: 'Search' }), /aria-label="Search"/);
+assert.equal(icon('does-not-exist'), '');
+for (const name of iconNames) {
+  assert.ok(icon(name).includes('<svg'), `icon ${name} did not render`);
+}
 
 // Panel actions must be emitted inside .panel-action, not merged into the
 // opening <section> tag. A misplaced action becomes a section-level handler.

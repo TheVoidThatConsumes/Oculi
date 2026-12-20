@@ -84,7 +84,7 @@ export function renderAlerts(state) {
       <div class="pills queuefilters">${statusPills}</div>
       ${bulkbar}
       <table><thead><tr><th class="pick"><input type="checkbox" data-alert-selectall="1" aria-label="Select all alerts on this page"${allSelected ? ' checked' : ''}></th><th>Severity</th><th>Alert</th><th>When</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="count"><span class="pager"><button class="pg" data-alert-pg="-1" aria-label="Previous alerts page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-alert-pg="1" aria-label="Next alerts page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
+      <div class="count"><span class="pager"><button class="pg" data-alert-pg="-1" aria-label="Previous alerts page" ${page <= 0 ? 'disabled' : ''}>${C.icon('chevron-left')}</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-alert-pg="1" aria-label="Next alerts page" ${page >= pages - 1 ? 'disabled' : ''}>${C.icon('chevron-right')}</button></span></div>
     </div>
     <div class="kpis">${C.stat('Alerts', summary.total || 0, { accent: true, href: '#/alerts' })}${kpis}</div>
     <div class="grid">

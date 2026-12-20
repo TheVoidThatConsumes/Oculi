@@ -61,6 +61,6 @@ export function renderEvents(state) {
     <div class="panel panel-flush">
       <div class="panel-head"><h2>Event stream</h2><div class="panel-action"><span class="table-hint">Click any row to inspect it in place</span></div></div>
       <table><thead><tr><th data-k="ts">Time</th><th data-k="event_type">Type</th><th data-k="source">Collector</th><th data-k="host">Host</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="count"><span class="pager"><button class="pg" data-event-pg="-1" aria-label="Previous events page" ${page <= 0 ? 'disabled' : ''}>‹</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-event-pg="1" aria-label="Next events page" ${page >= pages - 1 ? 'disabled' : ''}>›</button></span></div>
+      <div class="count"><span class="pager"><button class="pg" data-event-pg="-1" aria-label="Previous events page" ${page <= 0 ? 'disabled' : ''}>${C.icon('chevron-left')}</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-event-pg="1" aria-label="Next events page" ${page >= pages - 1 ? 'disabled' : ''}>${C.icon('chevron-right')}</button></span></div>
     </div>`;
 }

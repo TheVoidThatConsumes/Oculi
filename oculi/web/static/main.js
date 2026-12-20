@@ -2349,6 +2349,7 @@ function onClick(e) {
       reveal.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
       reveal.setAttribute('title', show ? 'Hide password' : 'Show password');
       reveal.setAttribute('aria-pressed', show ? 'true' : 'false');
+      reveal.innerHTML = C.icon(show ? 'eye-off' : 'eye');
       input.focus();
     }
     return;

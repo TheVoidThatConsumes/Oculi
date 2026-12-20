@@ -1530,3 +1530,9 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .row-actions{align-items:center;justify-content:flex-end;}
 .panel-action .btn{height:30px;padding:0 10px;font-size:11.5px;}
 .count>.pager:only-child{margin:0 auto;}
+
+/* Icons render at the text baseline inside controls, never as the only label. */
+.callout-title{display:flex;align-items:center;gap:7px;}
+.callout-ic{flex:none;opacity:.9;}
+.btn svg,.pg svg,.dialog-x svg{display:block;flex:none;}
+.pg svg{width:14px;height:14px;}
