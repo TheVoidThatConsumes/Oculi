@@ -1080,7 +1080,9 @@ function wireMap() {
 let wyrmActiveTab = 'overview';
 
 function setWyrmTab(id) {
-  wyrmActiveTab = id || 'overview';
+  // A remembered tab can disappear when sections are consolidated.
+  wyrmActiveTab = (id && document.querySelector(`.wyrm-tab[data-wyrm-tab="${id}"]`))
+    ? id : 'overview';
   document.querySelectorAll('[data-wyrm-tab]').forEach((tab) => {
     const on = tab.dataset.wyrmTab === wyrmActiveTab && tab.classList.contains('wyrm-tab');
     tab.classList.toggle('active', on);
