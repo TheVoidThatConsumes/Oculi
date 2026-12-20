@@ -387,7 +387,7 @@ function vpnProfileRows(profiles, peers = []) {
     ].filter(Boolean).join(' · ');
     const connected = active && peers.includes(p.name);
     return `<tr>
-      <td class="ti">${C.esc(p.name || 'unnamed')}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}${rotation ? ` · ${C.esc(rotation)}` : ''}</div></td>
+      <td class="ti">${C.esc(p.name || 'unnamed')}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}${rotation ? ` · ${C.esc(rotation)}` : ''}</div><div class="row-sub vpn-sub">${C.esc(kind)} · ${C.esc(p.endpoint || 'no endpoint')} · issued ${C.esc(fmtDate(p.created_at, 'not reported'))} → ${C.esc(fmtDate(p.expires_at, 'not reported'))}</div></td>
       <td>${C.esc(kind)}</td>
       <td class="mono dim">${C.esc(p.endpoint || 'not reported')}</td>
       <td>${connected ? '<span class="cst st-ack">connected</span>' : C.statusPill(state, label)}</td>
