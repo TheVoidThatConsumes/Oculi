@@ -1627,3 +1627,5 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .flow-dst .icon-node .flow-node-count{top:-8px;right:-12px;}
 /* The clickable box hugs the glyph, so arrows land on the icon itself. */
 .flow-dst .icon-node{width:auto;max-width:none;}
+.flow-dst .icon-node .flow-node-art svg{width:32px;height:32px;}
+.flow-dst .icon-node .flow-node-count{font-size:9px;min-width:17px;height:17px;}

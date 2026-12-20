@@ -100,19 +100,27 @@ export function drawTopology(panel) {
     const entry = pull.get(node.dataset.flowKey);
     return { node, y: entry ? entry.sum / entry.n : br.height / 2 };
   }).sort((a, b) => a.y - b.y);
-  const gap = 6;
+  const gap = 22;
   let cursor = 8;
   wanted.forEach((item) => {
     const h = item.node.getBoundingClientRect().height || 30;
+    item.h = h;
     item.top = Math.max(cursor, item.y - h / 2);
     cursor = item.top + h + gap;
   });
   const overflow = Math.max(0, cursor - gap - (br.height - 8));
+  const hostRect = hostBox ? hostBox.getBoundingClientRect() : null;
+  const hostMid = hostRect ? hostRect.top + hostRect.height / 2 - br.top : br.height / 2;
+  const maxDy = Math.max(1, ...wanted.map((i) => Math.abs(i.top + i.h / 2 - hostMid)));
   wanted.forEach((item) => {
     const node = item.node;
     const w = node.getBoundingClientRect().width;
+    const dy = Math.abs(item.top + item.h / 2 - hostMid);
+    // A fan, not a column: the further a service sits from the host's
+    // midline, the closer it lands, so the arrows end unevenly.
+    const inset = (dy / maxDy) * Math.min(90, br.width * 0.09);
     node.style.position = 'absolute';
-    node.style.left = `${Math.max(20, br.width - w - 20)}px`;
+    node.style.left = `${Math.max(20, br.width - w - 20 - inset)}px`;
     node.style.top = `${Math.max(8, item.top - overflow)}px`;
   });
   const max = Math.max(1, ...rows.map((r) => parseInt(r.dataset.flowCount || '1', 10)));
