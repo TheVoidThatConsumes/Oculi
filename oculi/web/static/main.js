@@ -1227,6 +1227,43 @@ document.addEventListener('keydown', (e) => {
   next.focus();
 });
 
+// Android's back gesture closes an overlay before it leaves the page.
+// One history entry per open-overlay period; a manual close consumes it.
+let overlayEntry = false;
+function overlayOpen() {
+  const fly = document.getElementById('flyout');
+  const modal = document.getElementById('modal');
+  return !!((fly && !fly.hidden) || (modal && !modal.hidden)
+    || document.querySelector('dialog[open]'));
+}
+function closeOverlays() {
+  const fly = document.getElementById('flyout');
+  if (fly) fly.hidden = true;
+  const modal = document.getElementById('modal');
+  if (modal) modal.hidden = true;
+  document.querySelectorAll('dialog[open]').forEach((d) => {
+    try { d.close(); } catch (_) { d.removeAttribute('open'); }
+  });
+}
+function syncOverlayHistory() {
+  const open = overlayOpen();
+  if (open && !overlayEntry) {
+    overlayEntry = true;
+    history.pushState({ overlay: true }, '');
+  } else if (!open && overlayEntry) {
+    overlayEntry = false;
+    history.back();  // popstate sees nothing open and does nothing
+  }
+}
+window.addEventListener('popstate', () => {
+  if (!overlayEntry) return;
+  overlayEntry = false;
+  closeOverlays();
+});
+new MutationObserver(syncOverlayHistory).observe(document.body, {
+  subtree: true, attributes: true, attributeFilter: ['hidden', 'open'],
+});
+
 function canBackgroundRefresh() {
   if (document.hidden) return false;
   if (document.body.dataset.navOpen === 'true') return false;

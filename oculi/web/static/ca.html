@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oculi Local CA</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0f16;color:#e8eef7;
+    font:15px/1.5 system-ui,sans-serif;padding:24px}
+  main{max-width:460px;width:100%;border:1px solid #263447;border-radius:12px;background:#101722;padding:22px}
+  h1{font-size:18px;margin:0 0 6px}
+  p{color:#95a4b8;font-size:13px;margin:0 0 16px}
+  code{font-family:ui-monospace,monospace;font-size:10.5px;color:#c3ccd9;word-break:break-all}
+  a.btn{display:block;text-align:center;text-decoration:none;background:#6b9bff;color:#06101f;
+    font-weight:700;border-radius:8px;padding:13px 18px;margin:14px 0 12px}
+  a.btn:active{transform:translateY(1px)}
+  ol{color:#95a4b8;font-size:12.5px;padding-left:18px;margin:0}
+  li{margin:4px 0}
+</style>
+</head>
+<body>
+<main>
+  <h1>Oculi Local CA</h1>
+  <p>Install this once on a device so it trusts the console's certificate.</p>
+  <a class="btn" download="oculi-ca.crt" href="/static/ca.crt">Download certificate</a>
+  <p>SHA-256 fingerprint:</p>
+  <code>2D:89:70:0D:B7:2D:5D:C4:73:18:AB:80:54:3D:FD:D0:4B:07:8A:EB:77:16:8B:73:14:B3:14:EE:40:5B:FE:E6</code>
+  <ol>
+    <li>Android: Settings → Security → Install a certificate → CA certificate.</li>
+    <li>iOS: install the profile, then enable full trust in Certificate Trust Settings.</li>
+    <li>Reload the console afterwards.</li>
+  </ol>
+</main>
+</body>
+</html>
