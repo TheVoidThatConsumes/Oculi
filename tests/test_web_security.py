@@ -115,10 +115,12 @@ def test_innerhtml_sinks_are_reviewed_and_localized():
     # value passes through esc().
     # The icon set adds two constant-only sinks: the toast close button and
     # the password reveal assign icon() output - fixed SVG strings with no
-    # interpolated data. Every other interpolation still goes through esc().
+    # interpolated data. The map country detail adds one: its country name and
+    # counts are escaped and its hunt hrefs are built from the ISO code with
+    # encodeURIComponent. Every other interpolation still goes through esc().
     assert counts == {
         "components.js": 1,
-        "main.js": 18,
+        "main.js": 19,
         "views/protection.js": 6,
         "views/settings.js": 12,
     }

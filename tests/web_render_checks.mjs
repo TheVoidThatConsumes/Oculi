@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { esc, panel, sparkline, metric, kvRows, fmtCount } from '../oculi/web/static/components.js';
 import { icon, iconNames } from '../oculi/web/static/icons.js';
+import { fmtEndpoint } from '../oculi/web/static/lib/format.js';
 import { chooseKpiColumns } from '../oculi/web/static/lib/grid.js';
 import { errorText } from '../oculi/web/static/api.js';
 import { renderDependencies } from '../oculi/web/static/views/dependencies.js';
@@ -45,6 +46,9 @@ assert.equal(errorText(null, 'Fallback.'), 'Fallback.');
 assert.equal(fmtCount(1234567), '1,234,567');
 assert.match(metric(true), /yes/, 'a boolean is not labelled');
 assert.equal(metric(300, { unit: 's' }), '5m 0s', 'seconds are not presented as a duration');
+assert.equal(fmtEndpoint('192.168.1.240', 37068), '192.168.1.240:37068');
+assert.equal(fmtEndpoint('45.83.223.196', 443), '45.83.223.196:443 (https)');
+assert.equal(fmtEndpoint('', 443), '', 'an empty endpoint is not empty');
 assert.equal(metric(12.5, { unit: '%' }), '12.5%');
 assert.match(metric(null), /not reported/, 'missing data is rendered as a blank');
 assert.match(kvRows([['Disk free', 12.5, { unit: '%' }]]), /12\.5%/);

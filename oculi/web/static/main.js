@@ -18,7 +18,7 @@ import { renderScOverview } from './views/sc_overview.js';
 import { renderNetwork } from './views/network.js';
 import { renderDependencies } from './views/dependencies.js';
 import * as C from './components.js';
-import { summarizeEvent, flattenEventData, maskEventData, setMaskPolicy } from './lib/format.js';
+import { summarizeEvent, flattenEventData, maskEventData, setMaskPolicy, fmtEndpoint } from './lib/format.js';
 import { chooseKpiColumns } from './lib/grid.js';
 
 const $ = (s) => document.querySelector(s);
@@ -1275,36 +1275,48 @@ function confirmDialog({ title, body, confirmLabel = 'Confirm', danger = false, 
   });
 }
 
-function detailRows(ev) {
+function detailGroups(ev) {
   const d = ev.data || {};
-  const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }) : '—';
-  const rows = [
-    ['Timestamp', ts],
-    ['Event type', ev.event_type || '—'],
-    ['Source', ev.source || '—'],
-    ['Host', ev.host || '—'],
-    ['Sensor', ev.sensor_id || '—'],
-  ];
-  const add = (label, value) => {
-    if (value !== undefined && value !== null && value !== '') rows.push([label, String(value)]);
-  };
-  add('Source IP', d.src_ip);
-  add('Source port', d.src_port);
-  add('Destination IP', d.dest_ip);
-  add('Destination port', d.dest_port);
-  add('Protocol', d.proto || d.app_proto);
-  if (d.alert) {
-    add('Signature', d.alert.signature);
-    add('Severity', d.alert.severity_label || d.alert.severity);
-    add('Signature ID', d.alert.signature_id);
-    add('Category', d.alert.category);
-  }
-  if (d.dns) { add('DNS query', d.dns.query || (d.dns.queries && d.dns.queries[0] && d.dns.queries[0].rrname)); add('DNS response', d.dns.rcode); }
-  if (d.http) { add('HTTP method', d.http.method || d.http.http_method); add('HTTP host', d.http.hostname); add('HTTP status', d.http.status); }
-  if (d.tls) { add('TLS SNI', d.tls.sni); add('TLS version', d.tls.version); add('JA3', d.tls.ja3 && d.tls.ja3.hash); }
-  if (d.auditd || d.comm) { add('Command', d.comm); add('Executable', d.exe); add('Audit key', d.key); add('Syscall', d.syscall); }
-  if (d.health) { add('Sensor status', d.status); add('Capture state', d.health.capture && d.health.capture.state); }
-  return rows;
+  const group = (title, rows) => [title, rows.filter(([, v]) =>
+    v !== undefined && v !== null && String(v).trim() !== '')];
+  const path = [fmtEndpoint(d.src_ip, d.src_port),
+    fmtEndpoint(d.dest_ip, d.dest_port)].filter(Boolean).join(' → ');
+  return [
+    group('Connection', [
+      ['Path', path],
+      ['Protocol', d.proto || d.app_proto],
+    ]),
+    group('Detection', [
+      ['Signature', d.alert && d.alert.signature],
+      ['Severity', d.alert && (d.alert.severity_label || d.alert.severity)],
+      ['Category', d.alert && d.alert.category],
+      ['Signature ID', d.alert && d.alert.signature_id],
+    ]),
+    group('Detail', [
+      ['DNS query', d.dns && (d.dns.query || (d.dns.queries && d.dns.queries[0] && d.dns.queries[0].rrname))],
+      ['DNS response', d.dns && d.dns.rcode],
+      ['HTTP method', d.http && (d.http.method || d.http.http_method)],
+      ['HTTP host', d.http && d.http.hostname],
+      ['HTTP status', d.http && d.http.status],
+      ['TLS SNI', d.tls && d.tls.sni],
+      ['TLS version', d.tls && d.tls.version],
+      ['JA3', d.tls && d.tls.ja3 && d.tls.ja3.hash],
+      ['Command', d.comm],
+      ['Executable', d.exe],
+      ['Audit key', d.key],
+      ['Syscall', d.syscall],
+      ['Sensor status', d.health && d.status],
+      ['Capture', d.health && d.health.capture && d.health.capture.state],
+    ]),
+    group('Provenance', [
+      ['Time', ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined,
+        { dateStyle: 'medium', timeStyle: 'medium' }) : null],
+      ['Event type', ev.event_type],
+      ['Collector', ev.source],
+      ['Host', ev.host],
+      ['Sensor', ev.sensor_id],
+    ]),
+  ].filter(([, rows]) => rows.length);
 }
 
 function openEvent(ev) {
@@ -1313,20 +1325,21 @@ function openEvent(ev) {
   const summary = summarizeEvent(ev);
   document.getElementById('flyKicker').textContent = `${(ev.event_type || 'Event')} event`;
   document.getElementById('flyTitle').textContent = summary || 'Event';
-  const rows = detailRows(ev);
+  const groups = detailGroups(ev);
   const fields = flattenEventData(ev, 70);
-  const type = ev.event_type || '';
   const d = ev.data || {};
-  const huntType = ['flow', 'dns', 'http', 'tls', 'ssh'].includes(type) ? type : type;
+  // Exact field filters, not free text: an IP is a value, not a keyword.
+  const hunt = (field, value, label) => `<a class="btn" href="#/hunting?hf=${encodeURIComponent(JSON.stringify([{ field, op: 'eq', value }]))}" data-close-modal>${label}</a>`;
   const actions = [];
   if (ev.host) actions.push(`<a class="btn" href="#/events?host=${encodeURIComponent(ev.host)}" data-close-modal>Filter events by host</a>`);
-  if (d.src_ip) actions.push(`<a class="btn" href="#/hunting?type=${encodeURIComponent(huntType)}&q=${encodeURIComponent(d.src_ip)}" data-close-modal>Hunt source IP</a>`);
-  if (d.dest_ip) actions.push(`<a class="btn" href="#/hunting?type=${encodeURIComponent(huntType)}&q=${encodeURIComponent(d.dest_ip)}" data-close-modal>Hunt destination IP</a>`);
+  if (d.src_ip) actions.push(hunt('data.src_ip', d.src_ip, 'Hunt source IP'));
+  if (d.dest_ip) actions.push(hunt('data.dest_ip', d.dest_ip, 'Hunt destination IP'));
   actions.push('<button class="btn" type="button" data-copy-json>Copy JSON</button>');
   const body = document.getElementById('flyBody');
-  body.innerHTML = `<div class="detail-meta">${esc(rows[0][1])} · ${esc(ev.source || 'unknown collector')} · ${esc(ev.host || 'unknown host')}</div>
+  const when = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }) : 'time not reported';
+  body.innerHTML = `<div class="detail-meta">${esc(when)} · ${esc(ev.source || 'unknown collector')} · ${esc(ev.host || 'unknown host')}</div>
     <div class="detail-actions">${actions.join('')}</div>
-    <div class="detail-grid">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+    ${groups.map(([title, rows]) => `<section class="detail-group"><h4>${esc(title)}</h4><div class="detail-grid">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(String(v))}</b></div>`).join('')}</div></section>`).join('')}
     <details class="detail-raw"><summary>All normalized fields and raw JSON</summary>
       <div class="detail-fields">${fields.map(([k, v]) => `<div><span class="mono">${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
       <pre>${esc(JSON.stringify(ev, null, 2))}</pre>

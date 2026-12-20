@@ -57,6 +57,26 @@ export function timeAgo(iso) {
   return `${Math.round(s / 86400)}d ago`;
 }
 
+// Well-known ports, so a number reads as a service.
+const SERVICES = {
+  22: 'ssh', 53: 'dns', 80: 'http', 123: 'ntp', 443: 'https', 445: 'smb',
+  853: 'dns-over-tls', 1883: 'mqtt', 3306: 'mysql', 5432: 'postgres',
+  6379: 'redis', 8080: 'http-alt', 8443: 'https-alt',
+};
+
+export function serviceName(port) {
+  const n = Number(port);
+  return Number.isFinite(n) ? (SERVICES[n] || '') : '';
+}
+
+export function fmtEndpoint(ip, port) {
+  if (ip === null || ip === undefined || ip === '') return '';
+  const hasPort = port !== null && port !== undefined && port !== '';
+  if (!hasPort) return String(ip);
+  const name = serviceName(port);
+  return `${ip}:${port}${name ? ` (${name})` : ''}`;
+}
+
 // Coerce the many shapes a capability can take into yes / no / unknown.
 // Unknown is deliberately not rendered as success.
 export function nodeState(value) {
