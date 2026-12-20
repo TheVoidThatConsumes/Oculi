@@ -59,7 +59,7 @@ function canonical(ev) {
 
   return {
     src, dst, port, proto, app: String(app || type), type,
-    detail, attack, ts: ev.timestamp,
+    detail, attack, ts: ev.timestamp, host: String(ev.host || ''),
   };
 }
 
@@ -81,8 +81,9 @@ function buildFlowModel(hits, alertHits) {
     const f = canonical(ev);
     if (!f.src || !f.dst || f.src === f.dst) return;
     if (NON_UNICAST.test(f.src) || NON_UNICAST.test(f.dst)) return;
-    const s = sources.get(f.src) || { key: f.src, count: 0 };
+    const s = sources.get(f.src) || { key: f.src, count: 0, hosts: new Map() };
     s.count += 1;
+    if (f.host) s.hosts.set(f.host, (s.hosts.get(f.host) || 0) + 1);
     sources.set(f.src, s);
     const d = dests.get(f.dst) || { key: f.dst, count: 0, ports: new Map(), apps: new Map(), details: new Map() };
     d.count += 1;
@@ -219,6 +220,7 @@ function serviceNode(n) {
     data-net-count="${C.esc(n.count)}" data-net-sub="${C.esc(n.sub)}"
     aria-label="${C.esc(n.label)}, ${C.esc(n.count)} events" title="${C.esc(n.label)} · ${C.esc(n.sub)}">
     <span class="flow-node-art">${C.icon(serviceGlyph(n.app, String(n.label || '').split(' · ')[1]), { size: 20 })}<i class="flow-node-count" title="${C.esc(n.sub)}">${C.esc(n.count)}</i></span>
+    <span class="flow-node-caption">${C.esc(String(n.label || '').split(' · ')[0])}</span>
   </button>`;
 }
 
@@ -305,9 +307,13 @@ export function renderNetwork(state) {
 
   const internalSrcs = model.sources.filter((x) => internal(x.key));
   const externalSrcs = model.sources.filter((x) => !internal(x.key));
+  const hostNames = new Set();
+  internalSrcs.forEach((x) => [...((x.hosts) || new Map()).keys()]
+    .forEach((name) => hostNames.add(name)));
+  const hostLabel = hostNames.size === 1 ? [...hostNames][0] : 'Internal';
   const hostBox = internalSrcs.length ? `<div class="flow-host" role="group" aria-label="Internal source host">
-      <div class="flow-host-head"><b>Internal</b><span class="flow-node-count">${C.esc(C.fmtCount(internalSrcs.reduce((sum, x) => sum + x.count, 0)))}</span></div>
-      <div class="flow-host-blocks">${internalSrcs.map((x) => `<span class="host-block" data-member="${C.esc(x.key)}" title="${C.esc(x.key)} · ${C.esc(C.fmtCount(x.count))} events">${C.esc(x.key)}</span>`).join('')}</div>
+      <div class="flow-host-head"><b title="${C.esc(hostLabel)}">${C.esc(hostLabel)}</b><span class="flow-node-count">${C.esc(C.fmtCount(internalSrcs.reduce((sum, x) => sum + x.count, 0)))}</span></div>
+      <div class="flow-host-blocks">${internalSrcs.map((x) => `<span class="host-block" data-member="${C.esc(x.key)}" data-net-node="1" data-net-kind="endpoint" data-net-value="${C.esc(x.key)}" data-net-label="${C.esc(x.key)}" data-net-count="${C.esc(x.count)}" data-net-sub="internal source" title="${C.esc(x.key)} · ${C.esc(C.fmtCount(x.count))} events · tap for details">${C.esc(x.key)}</span>`).join('')}</div>
     </div>` : '';
   const sourceNodes = hostBox + externalSrcs.map((x) => flowNode(x, 'src')).join('');
   const destNodes = (model.destServices || []).map(serviceNode).join('');

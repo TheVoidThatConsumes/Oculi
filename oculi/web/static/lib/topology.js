@@ -96,9 +96,13 @@ export function drawTopology(panel) {
     entry.sum += y * n; entry.n += n;
     pull.set(row.dataset.flowDstKey, entry);
   });
+  const previous = panel._flowPos || new Map();
   const wanted = dstOrder.map((node) => {
     const entry = pull.get(node.dataset.flowKey);
-    return { node, y: entry ? entry.sum / entry.n : br.height / 2 };
+    const target = entry ? entry.sum / entry.n : br.height / 2;
+    const prev = previous.get(node.dataset.flowKey);
+    // Hysteresis: follow the data, but don't jump on every refresh.
+    return { node, y: prev === undefined ? target : prev + (target - prev) * 0.35 };
   }).sort((a, b) => a.y - b.y);
   const gap = 22;
   let cursor = 8;
@@ -112,6 +116,7 @@ export function drawTopology(panel) {
   const hostRect = hostBox ? hostBox.getBoundingClientRect() : null;
   const hostMid = hostRect ? hostRect.top + hostRect.height / 2 - br.top : br.height / 2;
   const maxDy = Math.max(1, ...wanted.map((i) => Math.abs(i.top + i.h / 2 - hostMid)));
+  const nextPos = new Map();
   wanted.forEach((item) => {
     const node = item.node;
     const w = node.getBoundingClientRect().width;
@@ -122,7 +127,9 @@ export function drawTopology(panel) {
     node.style.position = 'absolute';
     node.style.left = `${Math.max(20, br.width - w - 20 - inset)}px`;
     node.style.top = `${Math.max(8, item.top - overflow)}px`;
+    nextPos.set(node.dataset.flowKey, Math.max(8, item.top - overflow) + item.h / 2);
   });
+  panel._flowPos = nextPos;
   const max = Math.max(1, ...rows.map((r) => parseInt(r.dataset.flowCount || '1', 10)));
   const colors = { flow: '#6f8fb8', dns: '#4b8dff', tls: '#2ecdb6', http: '#a67cff', ssh: '#2ecdb6', attack: '#ff5c7a' };
   const defs = Object.entries(colors).map(([key, color]) =>
