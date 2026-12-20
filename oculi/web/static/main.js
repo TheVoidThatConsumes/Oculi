@@ -51,6 +51,18 @@ function applyRoleGates(root = document) {
     if (!el.dataset.gateTitle) el.dataset.gateTitle = el.title || '';
     el.title = `Requires ${el.dataset.requires} permission; your role is ${currentUser ? currentUser.role : 'unknown'}`;
   });
+  // A whole form that mutates: disable its fields, not just its submit.
+  root.querySelectorAll('[data-requires-scope]').forEach((scope) => {
+    const allowed = can(scope.dataset.requiresScope);
+    scope.classList.toggle('role-locked', !allowed);
+    if (allowed) return;
+    scope.querySelectorAll('input, select, textarea, button:not([data-allow-any-role])')
+      .forEach((el) => {
+        el.disabled = true;
+        el.setAttribute('aria-disabled', 'true');
+        if (!el.title) el.title = `Requires ${scope.dataset.requiresScope} permission`;
+      });
+  });
 }
 let wyrmPromise = null, wyrmCache = null, wyrmAt = 0;
 let flowObserver = null;
@@ -1434,7 +1446,7 @@ function openAlert(ev) {
   if (al.signature) actions.push(`<a class="btn" href="#/hunting?type=alert&q=${encodeURIComponent(al.signature)}" data-close-modal>Hunt signature</a>`);
   body.innerHTML = `<div class="detail-meta">${C.severityBadge(al.severity_label || 'INFO')} ${esc(when)} · ${esc(ev.host || 'unknown host')}${path ? ' · ' + esc(path) : ''}</div>
     <div class="detail-actions">${actions.join('')}</div>
-    <div class="caseform triage">
+    <div class="caseform triage" data-requires-scope="alert_ack">
       <div class="cfrow">
         <label>Status<select id="alertStatus" class="sel">${opt('open')}${opt('ack')}${opt('closed')}</select></label>
         <label>Assignee<input id="alertAssignee" class="search" value="${esc(ev.ack_assignee || '')}" placeholder="analyst"></label>
@@ -2026,7 +2038,7 @@ function openCase(g) {
     });
     box.appendChild(list);
   };
-  body.innerHTML = `<div class="caseform">
+  body.innerHTML = `<div class="caseform" data-requires-scope="alert_ack">
     <div class="cfrow">
       <label>Status<select id="caseStatus" class="sel">${opt('open')}${opt('ack')}${opt('closed')}</select></label>
       <label>Assignee<input id="caseAssignee" class="search" value="${esc(g.assignee || '')}" placeholder="analyst"></label>
@@ -2037,7 +2049,7 @@ function openCase(g) {
       <label>Category<input id="caseCategory" class="search" value="${esc(g.category || '')}" placeholder="phishing, malware, policy"></label>
     </div>
     <label class="cfnote">Note<textarea id="caseNote" class="search" rows="3">${esc(g.note || '')}</textarea></label>
-    <div class="cfactions"><button class="btn pri" id="caseSave">Save</button><button class="btn" id="caseExport">Export JSON</button><span id="caseMsg" class="loginerr"></span></div>
+    <div class="cfactions"><button class="btn pri" id="caseSave">Save</button><button class="btn" id="caseExport" data-allow-any-role>Export JSON</button><span id="caseMsg" class="loginerr"></span></div>
     <div class="cftl">${esc(members)}</div>
     <div class="cfnote"><b>Comments</b><div id="caseComments">loading…</div></div>
     <label class="cfnote">Comment<textarea id="caseComment" class="search" rows="2" placeholder="Investigation note"></textarea></label>
@@ -2058,6 +2070,7 @@ function openCase(g) {
     ${others.length ? `<div class="cfrow"><label>Merge into<select id="caseMergeTarget" class="sel">${mergeOptions}</select></label></div>
     <div class="cfactions"><button class="btn" id="caseMerge">Merge this case</button><span id="caseMergeMsg" class="loginerr"></span></div>` : ''}
   </div>`;
+  applyRoleGates(body);
   f.hidden = false;
   (async () => {
     const detail = await api.caseDetail(g.id);

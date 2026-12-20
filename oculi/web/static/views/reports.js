@@ -9,7 +9,7 @@ export function renderReports(state) {
     'Gossamer · Supply chain',
     'Reports',
     'Nothing leaves this node.',
-    '<button type="button" class="btn pri" data-act="load-report">Upload report</button><a class="btn" href="#/findings">Open findings</a>',
+    '<button type="button" class="btn pri" data-act="load-report" data-requires="save_search">Upload report</button><a class="btn" href="#/findings">Open findings</a>',
   );
   if (!Array.isArray(state.reports)) {
     return pageHead + (state.reportsError ? C.callout('bad', 'Reports could not be loaded', C.esc(state.reportsError)) : C.loading('Loading the report library…'));

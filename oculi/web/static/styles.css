@@ -1603,3 +1603,7 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
   letter-spacing:.05em;text-transform:uppercase;color:var(--warn);
   border:1px solid color-mix(in srgb,var(--warn) 45%,var(--border));
   border-radius:4px;padding:1px 4px;vertical-align:1px;}
+
+/* A locked form reads as locked, not broken. */
+.role-locked{opacity:.72;}
+.role-locked input,.role-locked select,.role-locked textarea,.role-locked button{cursor:not-allowed;}

@@ -416,6 +416,8 @@ const allViews = {
 // The content registry is a fragment embedded in Settings, so it starts at h2.
 const headingFragments = new Set(['content']);
 assert.ok(allViews.network.includes('data-flow-edge'), 'topology has no bundled edge data');
+assert.ok(allViews.hunting.includes('data-requires="save_search"'),
+  'saving a hunt is not role-gated');
 assert.ok(allViews.hunting.includes('list="huntFieldList"'),
   'the hunt query has no observed-field autocomplete');
 assert.ok(allViews.hunting.includes('<option value="data.src_ip">'),
