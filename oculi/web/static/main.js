@@ -2921,7 +2921,20 @@ function showLogin(msg) {
   if (u) u.focus();
 }
 
-function onUnauthorized() {
+let checkingAuth = false;
+async function onUnauthorized() {
+  // A 401 can mean "not permitted", not "session over": a viewer clicking an
+  // admin-only control must not be thrown out. Ask who we are first.
+  if (checkingAuth) return;
+  checkingAuth = true;
+  let user = null;
+  try { user = await api.me(); } finally { checkingAuth = false; }
+  if (user) {
+    currentUser = user;
+    applyRoleGates(document);
+    C.toast('You do not have permission for that action.', 'warn');
+    return;
+  }
   currentUser = null;
   showLogin('Your session expired. Sign in again.');
 }

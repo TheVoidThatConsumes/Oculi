@@ -447,7 +447,7 @@ export function vpnPanel(state) {
     + vpnProfileRows(profiles, peers);
   return C.panel('VPN profiles', `
     ${liveLine}
-    <div class="wyrm-verify"><button type="button" class="btn pri" data-wyrm-vpn-verify title="Reads the live tunnel state; it does not establish or restart a connection">Verify VPN now</button><span id="wyrmVpnVerifyResult" class="table-hint" role="status">Live verification not requested.</span></div>
+    <div class="wyrm-verify"><button type="button" class="btn pri" data-wyrm-vpn-verify data-requires="save_search" title="Reads the live tunnel state; it does not establish or restart a connection">Verify VPN now</button><span id="wyrmVpnVerifyResult" class="table-hint" role="status">Live verification not requested.</span></div>
     <table class="vpn-table profiles"><thead><tr><th scope="col">Device</th><th scope="col">Type</th><th scope="col">Endpoint</th><th scope="col">State</th><th scope="col">Issued</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="empty">No VPN profiles issued.</td></tr>'}</tbody></table>
     <div class="mnote">Profiles are issued and rotated on this LAN. Show credentials creates a one-time enrollment code; Oculi never stores or logs it.</div>
     <div class="mnote">Revoking a profile here is an explicit administrator action, not an automatic response.</div>`,
