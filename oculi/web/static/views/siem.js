@@ -603,10 +603,14 @@ export function renderSiem(state, res, geo) {
       ${C.panel('Event types', C.bars(types), '', '<a href="#/events">Filter events</a>')}
       ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `${filtered ? '<div class="mnote">Source-IP grouping is paused while a type/search filter is active.</div>' : sampledSources ? '<div class="mnote">Source IPs are sampled from the most recent 10,000 events.</div>' : ''}`, '', '<a href="#/hunting">Hunt a field</a>')}
     </div>
-    <section class="panel map-panel">
-      <div class="panel-head"><h2>Attack origins: world map</h2><div class="panel-controls"><div class="panel-action">${hasGeo ? `<span class="table-hint">${sampledCountries ? 'sampled recent' : 'source and destination'} countries</span>` : '<span class="table-hint">no public geolocation in this window</span>'}</div></div></div>
+    ${hasGeo ? `<section class="panel map-panel">
+      <div class="panel-head"><h2>Attack origins: world map</h2><div class="panel-controls"><div class="panel-action"><span class="table-hint">${sampledCountries ? 'sampled recent' : 'source and destination'} countries</span></div></div></div>
       ${C.worldMap(geo || [], cmap, cmapDst)}
-    </section>
+    </section>` : C.panel('Attack origins: world map',
+      C.emptyState('No public geolocation in this window',
+        'Only public IPs have a country; LAN addresses do not. Widen the range or check GeoIP enrichment.',
+        '<a class="btn" href="#/events">Open event explorer</a>'),
+      '', '<span class="table-hint">no data</span>')}
     <div class="panel panel-flush">
       <div class="panel-head"><h3>Latest events</h3><div class="panel-action"><a href="#/events">Open event explorer</a></div></div>
       <div class="pills">${pills}</div>

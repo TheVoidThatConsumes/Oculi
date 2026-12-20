@@ -129,7 +129,19 @@ const siemHtml = renderSiem({
   sort: { key: 'timestamp', dir: -1 }, eventType: '', q: '',
 }, { total: 0, hits: [], aggregations: {} }, []);
 assert.ok(siemHtml.includes('Attack origins: world map'));
-assert.ok(siemHtml.includes('No public geolocation data'));
+assert.ok(siemHtml.includes('No public geolocation in this window'));
+assert.ok(!siemHtml.includes('id="mapsvg"'),
+  'an empty map frame was still rendered');
+// With a country bucket and geometry, the real map comes back.
+const geoHtml = renderSiem({
+  range: 'today', page: 0, pageSize: 50,
+  sort: { key: 'timestamp', dir: -1 }, eventType: '', q: '',
+}, { total: 2, hits: [], aggregations: {
+  countries: { buckets: [{ key: 'DE', count: 2 }] },
+} }, [{ iso: 'DE', name: 'Germany', c: [10, 51],
+  g: [[[8, 50], [12, 50], [12, 52], [8, 52]]] }]);
+assert.ok(geoHtml.includes('id="mapsvg"'),
+  'the map is missing when geolocation data exists');
 assert.ok(!siemHtml.includes('Wireless &amp; edge'), 'overview still embeds Wyrmwood');
 
 const wyrmHtml = renderWyrmwood({
