@@ -1607,3 +1607,9 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
 /* A locked form reads as locked, not broken. */
 .role-locked{opacity:.72;}
 .role-locked input,.role-locked select,.role-locked textarea,.role-locked button{cursor:not-allowed;}
+
+/* Known limits read as context, not as alarms. */
+.wyrm-known{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;padding-top:8px;
+  border-top:1px solid var(--border-soft);}
+.wyrm-known span{font-size:10.5px;color:var(--muted);background:var(--surface);
+  border:1px dashed var(--border);border-radius:999px;padding:3px 8px;}

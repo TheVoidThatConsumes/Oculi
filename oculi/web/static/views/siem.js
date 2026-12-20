@@ -124,9 +124,18 @@ function wyrmVerdict(edge) {
     ? (Date.now() - new Date(event.timestamp).getTime()) / 1000 : null;
   const staleAfter = Number(data.stale_after_seconds || thresholds.stale_after_seconds || 900);
   const interval = Number(data.heartbeat_interval_s || thresholds.heartbeat_interval_s || 60);
-  const reasons = reasonCodes.length
-    ? reasonCodes.map((code) => WYRM_REASON_LABELS[code] || String(code).replace(/[._]/g, ' '))
-    : (Array.isArray(hh.reasons) ? hh.reasons.filter(Boolean) : []);
+  // States that are expected on a working sensor are named, not alarmed:
+  // an unverified VPN has no live SA until traffic flows through it.
+  const KNOWN_CODES = new Set(['vpn.unverified']);
+  const known = [];
+  const reasons = [];
+  reasonCodes.forEach((code) => {
+    const text = WYRM_REASON_LABELS[code] || String(code).replace(/[._]/g, ' ');
+    (KNOWN_CODES.has(code) ? known : reasons).push(text);
+  });
+  if (!reasonCodes.length && Array.isArray(hh.reasons)) {
+    reasons.push(...hh.reasons.filter(Boolean));
+  }
   const issues = [];
   const subState = (name) => (subsystems[name] || {}).state || '';
   let tone = 'ok';
@@ -141,6 +150,8 @@ function wyrmVerdict(edge) {
   } else if (age === null || age > staleAfter) {
     issue('unknown', `Heartbeat is ${timeAgo(event.timestamp)}; counts are last known`);
   } else {
+    const restarts = Number(capture.restarts || 0);
+    if (restarts > 50) issue('warn', `Capture restarted ${restarts.toLocaleString()} times`);
     if (capture.state === 'inactive' || capture.state === 'failed' || capture.monitor === false || capture.fresh === false) {
       issue('bad', `Capture ${capture.state || 'unavailable'}${capture.monitor === false ? '; interface is not in monitor mode' : ''}`);
     }
@@ -164,8 +175,10 @@ function wyrmVerdict(edge) {
     if (data.status === 'critical' || hh.status === 'critical') issue('bad', 'Sensor reports critical');
     if (data.status === 'degraded' || hh.status === 'degraded') issue('warn', 'Sensor reports degraded');
     if (vpnState === 'down' || vpnState === 'disabled') issue('bad', 'VPN is down');
-    else if (['configured', 'unverified', 'unknown'].includes(vpnState)) {
-      issue('warn', vpnState === 'configured' ? 'VPN is configured, not verified up' : 'VPN is not verified');
+    else if (vpnState === 'configured' || vpnState === 'unverified') {
+      known.push('VPN configured; live state appears with the first tunneled connection');
+    } else if (vpnState === 'unknown') {
+      issue('warn', 'VPN state is unknown');
     }
     if (vpnError) {
       issue(/credential|CREDENTIALS|243/i.test(vpnError) ? 'bad' : 'warn',
@@ -212,7 +225,7 @@ function wyrmVerdict(edge) {
   if (fleet.revision) bits.push(`Fleet ${String(fleet.revision).slice(0, 8)}`);
   if (vpnState) bits.push(vpnState === 'configured' ? 'VPN configured, not verified' : `VPN ${vpnState}`);
   return {
-    tone, label, issues, reasons, age, staleAfter, interval,
+    tone, label, issues, reasons, known, age, staleAfter, interval,
     summary: bits.length ? bits.join(' · ') : 'Waiting for sensor detail',
     capture, detector, sink, disk, network, fleet, vpn, vpnState, vpnError, honey,
     thresholds, subsystems, reasonCodes, event, data, hh,
@@ -433,6 +446,7 @@ function edgeSection(state) {
         const more = listed.length > 4 ? `<span class="wyrm-reason-more">+${listed.length - 4} more in System</span>` : '';
         return `<div class="wyrm-reasons">${shown}${more}</div>`;
       })()}
+      ${verdict.known.length ? `<div class="wyrm-known">${verdict.known.map((k) => `<span>${C.esc(k)}</span>`).join('')}</div>` : ''}
     </section>
     <section class="wyrm-queue panel">
       <div class="panel-head"><div><div class="eyebrow">Attention queue</div><h3>${groups.length} edge groups</h3></div><div class="panel-action"><a href="#/alerts">Open all alerts</a></div></div>
