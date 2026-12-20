@@ -53,8 +53,8 @@ export function renderAlerts(state) {
       <label class="bulkfield">Assignee<input class="search" data-bulk-assignee placeholder="analyst"></label>
       <label class="bulkfield">Note<input class="search" data-bulk-note placeholder="triage note"></label>
       <label class="bulkfield">Close reason<select class="sel" data-bulk-reason><option value="">not set</option>${CLOSE_REASONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
-      <button class="btn" type="button" data-alert-bulk="ack">Acknowledge</button>
-      <button class="btn" type="button" data-alert-bulk="closed">Close</button>
+      <button class="btn" type="button" data-alert-bulk="ack" data-requires="alert_ack">Acknowledge</button>
+      <button class="btn" type="button" data-alert-bulk="closed" data-requires="alert_ack">Close</button>
       <button class="btn" type="button" data-alert-bulk-clear="1">Clear selection</button>
     </div>`;
 

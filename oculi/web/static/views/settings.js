@@ -394,8 +394,8 @@ function vpnProfileRows(profiles, peers = []) {
       <td class="dim">${C.esc(fmtDate(p.created_at, 'not reported'))}</td>
       <td class="dim">${C.esc(fmtDate(p.expires_at, 'not reported'))}</td>
       <td class="row-actions">
-        ${active ? `<button type="button" class="btn pri" data-vpn-enroll="${i}">Show credentials</button>` : ''}
-        ${p.revoked ? '' : `<button type="button" class="btn" data-vpn-rotate="${i}">Rotate</button><button type="button" class="btn danger" data-vpn-revoke="${i}">Revoke</button>`}
+        ${active ? `<button type="button" class="btn pri" data-vpn-enroll="${i}" data-requires="admin">Show credentials</button>` : ''}
+        ${p.revoked ? '' : `<button type="button" class="btn" data-vpn-rotate="${i}" data-requires="admin">Rotate</button><button type="button" class="btn danger" data-vpn-revoke="${i}" data-requires="admin">Revoke</button>`}
       </td>
     </tr>`;
   }).join('');
@@ -452,7 +452,7 @@ export function vpnPanel(state) {
     <div class="mnote">Profiles are issued and rotated on this LAN. Show credentials creates a one-time enrollment code; Oculi never stores or logs it.</div>
     <div class="mnote">Revoking a profile here is an explicit administrator action, not an automatic response.</div>`,
     '',
-    '<button type="button" class="btn pri" data-vpn-issue>Issue profile</button>');
+    '<button type="button" class="btn pri" data-vpn-issue data-requires="admin">Issue profile</button>');
 }
 
 function sensorsPage(state) {

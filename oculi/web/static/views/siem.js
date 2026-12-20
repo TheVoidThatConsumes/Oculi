@@ -303,10 +303,10 @@ function edgeSection(state) {
     const linked = (g.caseLinks || [])[0];
     const canAct = Array.isArray(g.eids) && g.eids.length > 0;
     const action = !canAct ? '<span class="table-hint">No alert ids</span>'
-      : `${g.openEids.length ? `<button type="button" class="btn" data-edge-ack="${C.esc(g.key)}" title="Acknowledge the ${g.openEids.length} unacknowledged alert(s) in this group">Ack ${g.openEids.length}</button>` : '<span class="table-hint">acknowledged</span>'}
+      : `${g.openEids.length ? `<button type="button" class="btn" data-edge-ack="${C.esc(g.key)}" data-requires="alert_ack" title="Acknowledge the ${g.openEids.length} unacknowledged alert(s) in this group">Ack ${g.openEids.length}</button>` : '<span class="table-hint">acknowledged</span>'}
          ${linked
     ? `<button type="button" class="btn" data-case-open="${C.esc(linked.id)}" title="Open linked case">Case</button>`
-    : `<button type="button" class="btn" data-edge-case="${C.esc(g.key)}" title="Create a first-class case from this group">Create case</button>`}`;
+    : `<button type="button" class="btn" data-edge-case="${C.esc(g.key)}" data-requires="alert_ack" title="Create a first-class case from this group">Create case</button>`}`;
     return `<tr>
     <td><span class="wyrm-sev ${C.esc(g.severity.toLowerCase())}">${C.esc(g.severity)}</span></td>
     <td><span class="wyrm-kind">${C.esc(g.kind)}</span></td>

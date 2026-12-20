@@ -24,6 +24,28 @@ import { chooseKpiColumns } from './lib/grid.js';
 const $ = (s) => document.querySelector(s);
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let mapView = { s: 1, cx: 380, cy: 180 }, reloadTimer = null, alertTimer = null, currentUser = null;
+// Mirrors auth.ROLE_ACTIONS on the server: the console never offers what the
+// API will refuse.
+const ROLE_ACTIONS = {
+  admin: ['*'],
+  analyst: ['read', 'ingest', 'alert_ack', 'save_search', 'search'],
+  viewer: ['read', 'search'],
+  agent: ['ingest'],
+};
+function can(action) {
+  if (!currentUser || !currentUser.enforced) return true;
+  const actions = ROLE_ACTIONS[String(currentUser.role || 'viewer')] || [];
+  return actions.includes('*') || actions.includes(action);
+}
+function applyRoleGates(root = document) {
+  root.querySelectorAll('[data-requires]').forEach((el) => {
+    if (can(el.dataset.requires)) return;
+    if ('disabled' in el) el.disabled = true;
+    el.setAttribute('aria-disabled', 'true');
+    if (!el.dataset.gateTitle) el.dataset.gateTitle = el.title || '';
+    el.title = `Requires ${el.dataset.requires} permission; your role is ${currentUser ? currentUser.role : 'unknown'}`;
+  });
+}
 let wyrmPromise = null, wyrmCache = null, wyrmAt = 0;
 let flowObserver = null;
 const collapsedPanels = new Set();
@@ -846,6 +868,7 @@ function render() {
   }
   document.body.classList.remove('topology-open');
   app.innerHTML = html;
+  applyRoleGates(app);
   labelTables(app);
   wireSortHeaders(app);
   wireKpiGrids(app);
@@ -1355,6 +1378,7 @@ function openEvent(ev) {
       <div class="detail-fields">${fields.map(([k, v]) => `<div><span class="mono">${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
       <pre>${esc(JSON.stringify(ev, null, 2))}</pre>
     </details>`;
+  applyRoleGates(body);
   const copy = body.querySelector('[data-copy-json]');
   if (copy) copy.addEventListener('click', async () => {
     try {
@@ -1364,6 +1388,7 @@ function openEvent(ev) {
       C.toast('Clipboard access was denied.', 'warn');
     }
   });
+  applyRoleGates(body);
   body.querySelectorAll('[data-close-modal]').forEach((a) => {
     a.addEventListener('click', () => { f.hidden = true; });
   });
@@ -1547,8 +1572,9 @@ function openDeviceDetail(dataset) {
     const target = ip || mac;
     const labels = { block: 'Block', unblock: 'Unblock', deauth: 'Kick Wi-Fi', quarantine: 'Quarantine' };
     box.innerHTML = `<h4>Enforce</h4>
-      <div class="detail-actions">${caps.map((kind) => `<button class="btn${kind === 'block' ? ' danger' : ''}" type="button" data-device-action="${esc(kind)}"${target ? '' : ' disabled'}>${esc(labels[kind] || kind)}</button>`).join('')}</div>
+      <div class="detail-actions">${caps.map((kind) => `<button class="btn${kind === 'block' ? ' danger' : ''}" type="button" data-device-action="${esc(kind)}" data-requires="admin"${target ? '' : ' disabled'}>${esc(labels[kind] || kind)}</button>`).join('')}</div>
       <div class="mnote">Actions run on the network-edge enforcer with a TTL, are audited and can be undone. Oculi itself never blocks or kicks anything.</div>`;
+    applyRoleGates(box);
     box.querySelectorAll('[data-device-action]').forEach((button) => {
       button.addEventListener('click', async () => {
         const kind = button.dataset.deviceAction;

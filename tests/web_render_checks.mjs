@@ -321,6 +321,8 @@ assert.ok(/data-bulkbar>/.test(alertsHtml), 'bulk bar should be visible with a s
 assert.ok(alertsHtml.includes('<b data-bulk-count>1</b>'), 'bulk count is wrong');
 assert.ok(alertsHtml.includes('data-bulk-assignee'), 'bulk bar lacks an assignee field');
 assert.ok(alertsHtml.includes('data-bulk-note'), 'bulk bar lacks a note field');
+assert.ok(alertsHtml.includes('data-requires="alert_ack"'),
+  'write controls are not role-gated');
 assert.ok(alertsHtml.includes('data-bulk-reason'), 'bulk bar lacks a close reason');
 assert.ok(alertsHtml.includes('Duplicate'), 'a close reason is not shown on its row');
 const emptySel = renderAlerts({
