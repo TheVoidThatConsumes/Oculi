@@ -994,28 +994,54 @@ function wireFlowMap() {
     const bundled = [...panel.querySelectorAll('[data-flow-edge]')];
     const rows = bundled.length ? bundled : [...panel.querySelectorAll('[data-flow-pair]')];
     if (!rows.length) { svg.innerHTML = ''; return; }
-    // Radial topology: the host stays in the middle, services surround it.
+    // Bipartite topology: sources left, services right. A radial ring
+    // crossed every edge through the hub; two ordered columns keep the
+    // graph connected and readable.
     const srcNodes = [...panel.querySelectorAll('.flow-src [data-flow-node]')];
     const dstNodes = [...panel.querySelectorAll('.flow-dst [data-flow-node]')];
-    const cx = br.width / 2;
-    const cy = br.height / 2;
-    srcNodes.forEach((node, i) => {
-      node.style.left = `${cx}px`;
-      node.style.top = `${cy + (i - (srcNodes.length - 1) / 2) * 70}px`;
+    const links = rows.map((r) => ({
+      s: r.dataset.flowSrcKey, d: r.dataset.flowDstKey,
+      n: parseInt(r.dataset.flowCount || '1', 10) || 1,
+    })).filter((l) => l.s && l.d);
+    const degree = new Map();
+    links.forEach((l) => {
+      degree.set(l.s, (degree.get(l.s) || 0) + l.n);
+      degree.set(l.d, (degree.get(l.d) || 0) + l.n);
     });
-    const nodeW = dstNodes.length ? dstNodes[0].getBoundingClientRect().width : 220;
-    const nodeH = dstNodes.length ? dstNodes[0].getBoundingClientRect().height : 54;
-    const rx = Math.max(120, br.width / 2 - nodeW / 2 - 24);
-    // Few services should cluster around the host, not stretch to the edges.
-    const ry = Math.min(
-      Math.max(110, br.height / 2 - nodeH / 2 - 16),
-      Math.max(90, (dstNodes.length - 1) * 95));
-    dstNodes.forEach((node, i) => {
-      const angle = -Math.PI / 2
-        + (i * 2 * Math.PI) / Math.max(1, dstNodes.length);
-      node.style.left = `${cx + rx * Math.cos(angle)}px`;
-      node.style.top = `${cy + ry * Math.sin(angle)}px`;
-    });
+    let srcOrder = [...srcNodes].sort((a, b) =>
+      (degree.get(b.dataset.flowKey) || 0) - (degree.get(a.dataset.flowKey) || 0));
+    let dstOrder = [...dstNodes].sort((a, b) =>
+      (degree.get(b.dataset.flowKey) || 0) - (degree.get(a.dataset.flowKey) || 0));
+    // Barycenter passes: each node moves toward the average position of the
+    // nodes it connects to, which removes most crossings.
+    const barycenter = (nodes, hits, rank) => new Map(nodes.map((node) => {
+      const key = node.dataset.flowKey;
+      const mine = hits.filter((l) => l.side === key);
+      const weight = mine.reduce((sum, l) => sum + l.n, 0) || 1;
+      const pos = mine.reduce((sum, l) => sum + l.n * (rank.get(l.other) ?? 0), 0);
+      return [key, pos / weight];
+    }));
+    for (let pass = 0; pass < 2; pass += 1) {
+      const dstRank = new Map(dstOrder.map((n, i) => [n.dataset.flowKey, i]));
+      const sBary = barycenter(srcOrder, links.map((l) => ({ side: l.s, other: l.d, n: l.n })), dstRank);
+      srcOrder.sort((a, b) => (sBary.get(a.dataset.flowKey) ?? 0) - (sBary.get(b.dataset.flowKey) ?? 0));
+      const srcRank = new Map(srcOrder.map((n, i) => [n.dataset.flowKey, i]));
+      const dBary = barycenter(dstOrder, links.map((l) => ({ side: l.d, other: l.s, n: l.n })), srcRank);
+      dstOrder.sort((a, b) => (dBary.get(a.dataset.flowKey) ?? 0) - (dBary.get(b.dataset.flowKey) ?? 0));
+    }
+    const place = (nodes, x) => {
+      const gap = nodes.length > 1
+        ? Math.min(92, (br.height - 48) / (nodes.length - 1)) : 0;
+      const start = br.height / 2 - gap * (nodes.length - 1) / 2;
+      nodes.forEach((node, i) => {
+        node.style.left = `${x}px`;
+        node.style.top = `${start + i * gap}px`;
+      });
+    };
+    const srcW = srcNodes.length ? srcNodes[0].getBoundingClientRect().width : 160;
+    const dstW = dstNodes.length ? dstNodes[0].getBoundingClientRect().width : 220;
+    place(srcOrder, srcW / 2 + 20);
+    place(dstOrder, br.width - dstW / 2 - 20);
     const max = Math.max(1, ...rows.map((r) => parseInt(r.dataset.flowCount || '1', 10)));
     const colors = { flow: '#6f8fb8', dns: '#4b8dff', tls: '#2ecdb6', http: '#a67cff', ssh: '#2ecdb6', attack: '#ff5c7a' };
     const defs = Object.entries(colors).map(([key, color]) =>
