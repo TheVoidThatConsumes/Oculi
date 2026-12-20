@@ -1511,3 +1511,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .vpn-table td{overflow:visible;}
 .vpn-table .ti{overflow:hidden;text-overflow:ellipsis;}
 .cst.plain{background:var(--surface-3);color:var(--muted);}
+
+/* Bounded device inventory: the tab stays short, all rows stay exportable. */
+.device-scroll{max-height:360px;overflow:auto;}
+.device-scroll thead th{position:sticky;top:0;z-index:1;background:var(--surface-2);}
