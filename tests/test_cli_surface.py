@@ -1,6 +1,7 @@
 """Keep the first-run CLI small and verify every command parser opens."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -52,3 +53,17 @@ def test_up_does_not_start_a_second_server(tmp_path, monkeypatch, capsys):
                      "--no-browser-trust"])
     assert code == 0
     assert "already running" in capsys.readouterr().out
+
+
+def test_status_json_is_machine_readable():
+    res = _run("status", "--json")
+    assert res.returncode in (0, 1)
+    payload = json.loads(res.stdout)
+    assert payload["schema_version"] == 1
+    assert payload["verdict"] in ("ok", "warn", "fail")
+    assert isinstance(payload["checks"], list)
+
+
+def test_status_quiet_prints_nothing():
+    res = _run("status", "--quiet")
+    assert res.stdout.strip() == ""

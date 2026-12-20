@@ -718,7 +718,7 @@ def _cmd_install(args) -> int:
     return 0
 
 
-def _cmd_doctor(args) -> int:
+def _doctor_report(args) -> int:
     from .schema import validate_event, ValidationError
     import os
     import stat
@@ -1100,31 +1100,69 @@ def _cmd_doctor(args) -> int:
     return 1 if failed else 0
 
 
-def _cmd_status(args) -> int:
-    """One verdict, then only what needs attention; --verbose for everything."""
+def _check_kind(line: str) -> str:
+    low = line.lower()
+    if 'failed' in low:
+        return 'fail'
+    if 'warning' in low or 'not found' in low:
+        return 'warn'
+    if ': ok' in low or low.endswith(': enabled') or low.startswith('python:'):
+        return 'ok'
+    return 'info'
+
+
+def _checks_json(lines: list[str], code: int) -> dict:
+    checks = [{'status': _check_kind(line), 'text': line}
+              for line in lines[1:] if line.strip()]
+    verdict = 'fail' if code else (
+        'warn' if any(c['status'] == 'warn' for c in checks) else 'ok')
+    return {'schema_version': 1, 'version': __version__, 'verdict': verdict,
+            'exit_code': code, 'checks': checks}
+
+
+def _doctor_lines(args) -> tuple[list[str], int]:
     import contextlib
     import io
-
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        code = _cmd_doctor(args)
-    lines = buf.getvalue().splitlines()
-    version = lines[0] if lines and lines[0].startswith("oculi ") else "oculi"
-    body = lines[1:] if version != "oculi" else lines
+        code = _doctor_report(args)
+    return buf.getvalue().splitlines(), code
+
+
+def _cmd_doctor(args) -> int:
+    if getattr(args, 'json', False):
+        import json
+        lines, code = _doctor_lines(args)
+        print(json.dumps(_checks_json(lines, code), indent=2))
+        return code
+    return _doctor_report(args)
+
+
+def _cmd_status(args) -> int:
+    """One verdict, then only what needs attention; --verbose for everything."""
+    lines, code = _doctor_lines(args)
+    if getattr(args, 'quiet', False):
+        return code
+    if getattr(args, 'json', False):
+        import json
+        print(json.dumps(_checks_json(lines, code), indent=2))
+        return code
+    version = lines[0] if lines and lines[0].startswith('oculi ') else 'oculi'
+    body = lines[1:] if version != 'oculi' else lines
     attention = [line for line in body
                  if any(word in line
-                        for word in ("FAILED", "WARNING", "not found"))]
+                        for word in ('FAILED', 'WARNING', 'not found'))]
     print(version)
     if not attention:
-        print("status: healthy - nothing needs you")
+        print('status: healthy - nothing needs you')
     else:
-        label = "needs attention" if code else "usable, with warnings"
-        print(f"status: {label} - {len(attention)} thing"
+        label = 'needs attention' if code else 'usable, with warnings'
+        print(f'status: {label} - {len(attention)} thing'
               f"{'' if len(attention) == 1 else 's'} to look at")
         for line in attention:
-            print("  " + line)
-        print("full detail and next steps: oculi doctor")
-    if getattr(args, "verbose", False):
+            print('  ' + line)
+        print('full detail and next steps: oculi doctor')
+    if getattr(args, 'verbose', False):
         print()
         for line in body:
             print(line)
@@ -2012,6 +2050,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  oculi doctor   every check with full detail and next steps\n"
             "  oculi install  install and enable the systemd units\n"
             "\n"
+            "exit: 0 ok, 1 a check failed (warnings do not fail)\n"
             "more: config, tls, maintenance, keys, migrate, export, archive,\n"
             "      replica, content, rules, rollup, partitions, user, report, geoip\n"
             "  oculi <command> --help for each"
@@ -2137,6 +2176,8 @@ def build_parser() -> argparse.ArgumentParser:
         "doctor", help="check config, TLS, identity, services and storage")
     p_doctor.add_argument("--config", default=_config_path(),
                           help="config to check (default: discovered)")
+    p_doctor.add_argument("--json", action="store_true",
+                          help="machine-readable checks")
     p_doctor.set_defaults(func=_cmd_doctor)
 
     p_status = sub.add_parser(
@@ -2145,6 +2186,10 @@ def build_parser() -> argparse.ArgumentParser:
                           help="config to check (default: discovered)")
     p_status.add_argument("--verbose", action="store_true",
                           help="print every check, not just what needs attention")
+    p_status.add_argument("--json", action="store_true",
+                          help="machine-readable checks")
+    p_status.add_argument("--quiet", action="store_true",
+                          help="print nothing; use the exit code")
     p_status.set_defaults(func=_cmd_status)
 
     p_content = sub.add_parser("content", help=argparse.SUPPRESS)
