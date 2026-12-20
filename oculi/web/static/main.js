@@ -2845,13 +2845,14 @@ async function boot() {
     safeUi('sso links', () => providers.forEach(([key, href]) => {
       const p = authCfg[key];
       if (!p || !p.enabled) return;
-      // Direct Grant keeps the operator on the Oculi form. Only show the
-      // browser redirect when the server has not enabled password login.
-      if (key === 'oidc' && directOidc) return;
+      // Direct Grant keeps the operator on the Oculi form, but it cannot
+      // satisfy required actions (a temporary password, for example), so the
+      // browser flow stays available as the escape hatch.
+      const secondary = key === 'oidc' && directOidc;
       const sso = document.createElement('a');
-      sso.className = 'btn pri';
+      sso.className = secondary ? 'btn' : 'btn pri';
       sso.style.cssText = 'display:block;text-align:center;text-decoration:none';
-      sso.textContent = 'SIGN IN';
+      sso.textContent = secondary ? 'SIGN IN WITH SSO INSTEAD' : 'SIGN IN';
       sso.href = href + '?next=' + encodeURIComponent('/');
       const ssoBox = document.getElementById('loginSso');
       if (ssoBox) ssoBox.appendChild(sso);
