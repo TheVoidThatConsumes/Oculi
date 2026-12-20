@@ -290,6 +290,10 @@ class Storage:
                 self._conn.execute(f"ALTER TABLE case_state ADD COLUMN {column} TEXT")
             except sqlite3.OperationalError:
                 pass  # already present
+        try:
+            self._conn.execute("ALTER TABLE alert_state ADD COLUMN reason TEXT")
+        except sqlite3.OperationalError:
+            pass  # already present
         for table in ("saved_objects", "saved_searches", "reports",
                       "audit_log", "ingest_rejects"):
             try:
@@ -350,6 +354,7 @@ class Storage:
                 status   TEXT NOT NULL DEFAULT 'open',
                 assignee TEXT,
                 note     TEXT,
+                reason   TEXT,
                 updated  TEXT NOT NULL DEFAULT (datetime('now'))
             )
             """
@@ -1325,7 +1330,7 @@ class Storage:
             if eids:
                 marks = ",".join("?" * len(eids))
                 states = {st["eid"]: st for st in self._conn.execute(
-                    f"SELECT eid, status, assignee, note FROM alert_state WHERE eid IN ({marks})",
+                    f"SELECT eid, status, assignee, note, reason FROM alert_state WHERE eid IN ({marks})",
                     eids,
                 ).fetchall()}
                 # One join for every alert in the page: ack state and the
@@ -1365,6 +1370,7 @@ class Storage:
                     h["ack_status"] = st["status"] if st else "open"
                     h["ack_assignee"] = st["assignee"] if st else None
                     h["ack_note"] = st["note"] if st else None
+                    h["ack_reason"] = st["reason"] if st else None
                     h["case_links"] = links.get(str(h["_eid"]), [])
         return {"total": total, "hits": hits, "aggregations": out_aggs}
 
@@ -2539,6 +2545,7 @@ class Storage:
 
     def set_alert_state(self, eid: int, status: str | None = None,
                         assignee: str | None = None, note: str | None = None,
+                        reason: str | None = None,
                         tenant: str | None = None) -> dict:
         if status is not None and status not in ("open", "ack", "closed"):
             raise ValueError("status must be open, ack or closed")
@@ -2550,23 +2557,29 @@ class Storage:
                 if not exists:
                     raise ValueError("alert not found")
             row = self._conn.execute(
-                "SELECT status, assignee, note FROM alert_state WHERE eid=?", (int(eid),)
+                "SELECT status, assignee, note, reason FROM alert_state WHERE eid=?", (int(eid),)
             ).fetchone()
             cur = {
                 "status": row["status"] if row else "open",
                 "assignee": row["assignee"] if row else None,
                 "note": row["note"] if row else None,
+                "reason": row["reason"] if row else None,
             }
             if status is not None: cur["status"] = status
             if assignee is not None: cur["assignee"] = str(assignee)[:200]
             if note is not None: cur["note"] = str(note)[:10_000]
+            if reason is not None: cur["reason"] = str(reason).strip()[:200] or None
+            # A reason describes a close; reopening must not keep a stale one.
+            if status is not None and status != "closed": cur["reason"] = None
             self._conn.execute(
-                """INSERT INTO alert_state (eid, status, assignee, note, updated)
-                   VALUES (?,?,?,?,datetime('now'))
+                """INSERT INTO alert_state (eid, status, assignee, note, reason, updated)
+                   VALUES (?,?,?,?,?,datetime('now'))
                    ON CONFLICT(eid) DO UPDATE SET
                      status=excluded.status, assignee=excluded.assignee,
-                     note=excluded.note, updated=datetime('now')""",
-                (int(eid), cur["status"], cur["assignee"], cur["note"]),
+                     note=excluded.note, reason=excluded.reason,
+                     updated=datetime('now')""",
+                (int(eid), cur["status"], cur["assignee"], cur["note"],
+                 cur["reason"]),
             )
             self._conn.commit()
         return {"eid": int(eid), **cur}
@@ -2574,6 +2587,7 @@ class Storage:
     def set_alert_states(self, eids: list, status: str = "ack",
                          assignee: str | None = None,
                          note: str | None = None,
+                         reason: str | None = None,
                          tenant: str | None = None) -> dict:
         """Set state on a bounded set of alert event ids.
 
@@ -2612,25 +2626,32 @@ class Storage:
             allowed = [eid for eid in ids if eid in found]
             for eid in allowed:
                 row = self._conn.execute(
-                    "SELECT status, assignee, note FROM alert_state WHERE eid=?",
+                    "SELECT status, assignee, note, reason FROM alert_state WHERE eid=?",
                     (eid,)).fetchone()
                 cur = {
                     "status": row["status"] if row else "open",
                     "assignee": row["assignee"] if row else None,
                     "note": row["note"] if row else None,
+                    "reason": row["reason"] if row else None,
                 }
                 cur["status"] = status
                 if assignee is not None:
                     cur["assignee"] = str(assignee)[:200]
                 if note is not None:
                     cur["note"] = str(note)[:10_000]
+                if reason is not None:
+                    cur["reason"] = str(reason).strip()[:200] or None
+                if status != "closed":
+                    cur["reason"] = None
                 self._conn.execute(
-                    """INSERT INTO alert_state (eid, status, assignee, note, updated)
-                       VALUES (?,?,?,?,datetime('now'))
+                    """INSERT INTO alert_state (eid, status, assignee, note, reason, updated)
+                       VALUES (?,?,?,?,?,datetime('now'))
                        ON CONFLICT(eid) DO UPDATE SET
                          status=excluded.status, assignee=excluded.assignee,
-                         note=excluded.note, updated=datetime('now')""",
-                    (eid, cur["status"], cur["assignee"], cur["note"]),
+                         note=excluded.note, reason=excluded.reason,
+                         updated=datetime('now')""",
+                    (eid, cur["status"], cur["assignee"], cur["note"],
+                     cur["reason"]),
                 )
             self._conn.commit()
         return {"status": status, "updated": len(allowed),

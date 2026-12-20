@@ -266,6 +266,7 @@ assert.equal(chooseKpiColumns(0, 400), 1, 'no cards still yields a valid track')
 const alertHits = [0, 1].map((i) => ({
   _eid: 10 + i, timestamp: '2026-12-15T10:00:00Z', host: 'h',
   ack_status: i ? 'ack' : 'open',
+  ack_reason: i ? 'duplicate' : null,
   data: { alert: { signature: i ? 'sig b' : 'sig' + XSS, severity_label: 'HIGH' },
     src_ip: '10.0.0.1', dest_ip: '10.0.0.2' },
 }));
@@ -288,6 +289,8 @@ assert.ok(/data-bulkbar>/.test(alertsHtml), 'bulk bar should be visible with a s
 assert.ok(alertsHtml.includes('<b data-bulk-count>1</b>'), 'bulk count is wrong');
 assert.ok(alertsHtml.includes('data-bulk-assignee'), 'bulk bar lacks an assignee field');
 assert.ok(alertsHtml.includes('data-bulk-note'), 'bulk bar lacks a note field');
+assert.ok(alertsHtml.includes('data-bulk-reason'), 'bulk bar lacks a close reason');
+assert.ok(alertsHtml.includes('Duplicate'), 'a close reason is not shown on its row');
 const emptySel = renderAlerts({
   alerts: { ...({}),
     summary: { total: 0, severity: {}, ack: {}, signatures: [] },
@@ -378,6 +381,12 @@ const allViews = {
 // The content registry is a fragment embedded in Settings, so it starts at h2.
 const headingFragments = new Set(['content']);
 assert.ok(allViews.network.includes('data-flow-edge'), 'topology has no bundled edge data');
+assert.ok(allViews.hunting.includes('list="huntFieldList"'),
+  'the hunt query has no observed-field autocomplete');
+assert.ok(allViews.hunting.includes('<option value="data.src_ip">'),
+  'observed fields are missing from the autocomplete list');
+assert.ok(!siemHtml.includes('class="donut"'),
+  'the overview still encodes event types as a donut');
 assert.ok(allViews.network.includes('svc:'), 'topology destinations are not grouped by service');
 assert.ok(allViews.mitre.includes('class="mtactic"'),
   'tactic names must be wrapped so long ones cannot push the header underline');

@@ -11,7 +11,7 @@ import { renderSettings, loadSettings, wireSettings, loadVpnProfiles, wireVpn } 
 import { renderProtection, loadProtection, wireProtection, stopProtectionPolling } from './views/protection.js';
 import { renderSetup, loadSetup, wireSetup } from './views/setup.js';
 import { renderHeadless, loadHeadless, wireHeadless } from './views/headless.js';
-import { renderAlerts } from './views/alerts.js';
+import { renderAlerts, CLOSE_REASONS } from './views/alerts.js';
 import { renderEvents } from './views/events.js';
 import { renderReports } from './views/reports.js';
 import { renderScOverview } from './views/sc_overview.js';
@@ -1346,6 +1346,7 @@ function openAlert(ev) {
   document.getElementById('flyTitle').textContent = (al.severity_label || 'alert') + ' · ' + (al.signature || 'alert');
   const body = document.getElementById('flyBody');
   const opt = (v) => `<option value="${v}"${(ev.ack_status || 'open') === v ? ' selected' : ''}>${v}</option>`;
+  const reasonOpts = CLOSE_REASONS.map(([v, l]) => `<option value="${v}"${ev.ack_reason === v ? ' selected' : ''}>${l}</option>`).join('');
   const when = ev.timestamp ? new Date(ev.timestamp).toLocaleString() : '—';
   const path = [d.src_ip, d.dest_ip].filter(Boolean).join(' → ');
   const actions = [];
@@ -1357,6 +1358,7 @@ function openAlert(ev) {
       <div class="cfrow">
         <label>Status<select id="alertStatus" class="sel">${opt('open')}${opt('ack')}${opt('closed')}</select></label>
         <label>Assignee<input id="alertAssignee" class="search" value="${esc(ev.ack_assignee || '')}" placeholder="analyst"></label>
+        <label>Close reason<select id="alertReason" class="sel"><option value="">not set</option>${reasonOpts}</select></label>
       </div>
       <label class="cfnote">Note<textarea id="alertNote" class="search" rows="3" placeholder="Investigation note">${esc(ev.ack_note || '')}</textarea></label>
       <div class="cfactions"><button class="btn pri" id="alertSave" type="button">Save triage</button><span id="alertMsg" class="loginerr"></span></div>
@@ -1365,14 +1367,18 @@ function openAlert(ev) {
   body.querySelectorAll('[data-close-modal]').forEach((a) => a.addEventListener('click', () => { f.hidden = true; }));
   f.hidden = false;
   document.getElementById('alertSave').addEventListener('click', async () => {
+    const status = document.getElementById('alertStatus').value;
     const payload = {
-      status: document.getElementById('alertStatus').value,
+      status,
       assignee: document.getElementById('alertAssignee').value.trim(),
       note: document.getElementById('alertNote').value,
     };
+    const reason = (document.getElementById('alertReason') || {}).value || '';
+    if (status === 'closed' && reason) payload.reason = reason;
     const r = await api.updateAlert(ev._eid, payload);
     if (r) {
       ev.ack_status = r.status; ev.ack_assignee = r.assignee; ev.ack_note = r.note;
+      ev.ack_reason = r.reason;
       f.hidden = true;
       C.toast('Alert triage saved.', 'ok');
       loadAlerts();
@@ -2620,6 +2626,8 @@ function onClick(e) {
     const payload = { status };
     if (assignee) payload.assignee = assignee;
     if (note) payload.note = note;
+    const reason = ((document.querySelector('[data-bulk-reason]') || {}).value || '').trim();
+    if (status === 'closed' && reason) payload.reason = reason;
     alertBulk.disabled = true;
     (async () => {
       const res = await api.v1AlertAck(ids, payload);

@@ -63,12 +63,14 @@ export function renderHunting(state) {
     <div class="panel">
       <div class="panel-head"><h2>Hunt query</h2><div class="panel-action"><span class="table-hint">Results open in place; this query is not a dashboard</span></div></div>
       <div class="huntbar">
-        <input id="huntQ" class="search" aria-label="Free-text hunt query" placeholder="free-text search…" value="${C.esc(h.q || '')}">
+        <input id="huntQ" class="search" aria-label="Free-text hunt query" placeholder="free-text search…" value="${C.esc(h.q || '')}" list="huntFieldList" autocomplete="off">
         <select id="huntType" class="sel" aria-label="Event type"><option value="">any event type</option>${opts(typeNames, h.eventType || '')}</select>
         <button class="btn pri" data-hunt="run">Run</button>
         <button class="btn" data-hunt="add">+ Condition</button>
         <button class="btn" data-hunt="clear">Clear</button>
       </div>
+      <datalist id="huntFieldList">${fieldNames.map((f) => `<option value="${C.esc(f)}"></option>`).join('')}</datalist>
+      <div class="mnote huntfieldhint">${fieldNames.length} observed field${fieldNames.length === 1 ? '' : 's'} autocomplete in the free-text box; conditions use the same list.</div>
       <div class="huntfilters">${filters || '<div class="empty">No field conditions — use free-text or add one.</div>'}</div>
       <div class="huntbar" style="margin-top:10px"><button class="btn" data-hunt-save="1">Save hunt</button><span class="dim">${(h.saved || []).length} saved hunt(s)</span></div>
       <div class="savedhunts">${(h.saved || []).map((o) => `<div class="savedrow"><span class="sn">${C.esc(o.name)}</span><span class="st">hunt</span><button class="btn" data-hunt-load="${o.id}">Load</button><button class="btn" data-hunt-del="${o.id}" title="Delete">✕</button></div>`).join('') || '<div class="empty">No saved hunts yet.</div>'}</div>

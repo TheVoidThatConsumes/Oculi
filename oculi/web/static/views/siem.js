@@ -600,7 +600,7 @@ export function renderSiem(state, res, geo) {
     ${C.sampleNote(agg)}
     <div class="grid">
       ${C.panel('Events over time', C.histStacked(hist), '', '<a href="#/events">View events</a>')}
-      ${C.panel('Event types', C.donut(types), '', '<a href="#/events">Filter events</a>')}
+      ${C.panel('Event types', C.bars(types), '', '<a href="#/events">Filter events</a>')}
       ${C.panel(filtered ? 'Top collectors' : 'Top by ' + (state.groupField || 'data.src_ip'), pivotBars(sources, filtered ? 'source' : (state.groupField || 'data.src_ip')) + `${filtered ? '<div class="mnote">Source-IP grouping is paused while a type/search filter is active.</div>' : sampledSources ? '<div class="mnote">Source IPs are sampled from the most recent 10,000 events.</div>' : ''}`, '', '<a href="#/hunting">Hunt a field</a>')}
     </div>
     <section class="panel map-panel">

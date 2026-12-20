@@ -217,6 +217,16 @@ def test_tenant_isolation_ingest_query_and_cases(tenant_server: str):
                               {"ids": [bob_eid], "status": "ack"}, alice)
     assert status == 200
     assert json.loads(body)["updated"] == 0
+    # Closing carries a reason, and search returns it with the alert.
+    status, body, _ = request(base, "/api/v1/alerts/ack", "POST",
+                              {"ids": [alice_eid], "status": "closed",
+                               "reason": "false_positive"}, alice)
+    assert status == 200
+    assert json.loads(body)["updated"] == 1
+    status, body, _ = request(base, "/api/search", "POST",
+                              {"event_types": ["alert"], "size": 10}, alice)
+    hit = next(h for h in json.loads(body)["hits"] if h["_eid"] == alice_eid)
+    assert hit["ack_reason"] == "false_positive"
 
     a_cases = [c for c in json.loads(request(
         base, "/api/cases?window_seconds=0", token=alice)[1])["cases"]

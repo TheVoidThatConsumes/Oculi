@@ -6,6 +6,13 @@ const SEVS = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const SEV_NUM = { CRITICAL: 1, HIGH: 2, MEDIUM: 3, LOW: 4, INFO: 5 };
 const SEV_COL = { CRITICAL: 'crit', HIGH: 'high', MEDIUM: 'med', LOW: 'low', INFO: 'info' };
 const STATUSES = [['open', 'Open'], ['ack', 'Acknowledged'], ['closed', 'Closed']];
+// Canonical close reasons: stored with the alert state, not in free text.
+export const CLOSE_REASONS = [
+  ['false_positive', 'False positive'], ['duplicate', 'Duplicate'],
+  ['resolved', 'Resolved'], ['expected', 'Expected activity'], ['other', 'Other'],
+];
+export const reasonLabel = (value) =>
+  (CLOSE_REASONS.find(([v]) => v === value) || [])[1] || (value ? String(value) : '');
 
 export function renderAlerts(state) {
   const a = state.alerts || {};
@@ -45,6 +52,7 @@ export function renderAlerts(state) {
       <span><b data-bulk-count>${selCount}</b> selected</span>
       <label class="bulkfield">Assignee<input class="search" data-bulk-assignee placeholder="analyst"></label>
       <label class="bulkfield">Note<input class="search" data-bulk-note placeholder="triage note"></label>
+      <label class="bulkfield">Close reason<select class="sel" data-bulk-reason><option value="">not set</option>${CLOSE_REASONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
       <button class="btn" type="button" data-alert-bulk="ack">Acknowledge</button>
       <button class="btn" type="button" data-alert-bulk="closed">Close</button>
       <button class="btn" type="button" data-alert-bulk-clear="1">Clear selection</button>
@@ -64,7 +72,7 @@ export function renderAlerts(state) {
     const status = ev.ack_status || 'open';
     const cls = [(i === 0 && a.fresh && page === 0) ? 'alert-new' : '', selected.has(String(ev._eid)) ? 'sel' : ''].filter(Boolean).join(' ');
     const checked = ev._eid != null && selected.has(String(ev._eid));
-    return `<tr${cls ? ` class="${cls}"` : ''} data-aidx="${i}" tabindex="0" title="Open alert triage"><td class="pick"><input type="checkbox" data-alert-select="${C.esc(String(ev._eid))}" aria-label="Select ${C.esc(al.signature || 'alert')} at ${C.esc(ts)}"${checked ? ' checked' : ''}></td><td>${C.severityBadge(label)}</td><td class="ti alert-cell"><div class="alert-sig" title="${C.esc(al.signature || 'alert')}">${C.esc(al.signature || 'alert')}</div><div class="alert-sub dim">${[path, ev.host].filter(Boolean).map(C.esc).join(' · ') || 'no host or path'}</div></td><td class="dim alert-when" title="${C.esc(ts)}">${C.esc(ago || ts)}</td><td><span class="cst st-${C.esc(status)}">${C.esc(status)}</span></td></tr>`;
+    return `<tr${cls ? ` class="${cls}"` : ''} data-aidx="${i}" tabindex="0" title="Open alert triage"><td class="pick"><input type="checkbox" data-alert-select="${C.esc(String(ev._eid))}" aria-label="Select ${C.esc(al.signature || 'alert')} at ${C.esc(ts)}"${checked ? ' checked' : ''}></td><td>${C.severityBadge(label)}</td><td class="ti alert-cell"><div class="alert-sig" title="${C.esc(al.signature || 'alert')}">${C.esc(al.signature || 'alert')}</div><div class="alert-sub dim">${[path, ev.host].filter(Boolean).map(C.esc).join(' · ') || 'no host or path'}</div></td><td class="dim alert-when" title="${C.esc(ts)}">${C.esc(ago || ts)}</td><td><span class="cst st-${C.esc(status)}">${C.esc(status)}</span>${ev.ack_reason ? `<div class="row-sub">${C.esc(reasonLabel(ev.ack_reason))}</div>` : ''}</td></tr>`;
   }).join('') || '<tr><td colspan="5" class="empty">no alerts</td></tr>';
 
   return `

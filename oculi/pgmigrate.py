@@ -341,7 +341,7 @@ def migrate(sqlite_path: str | Path, dsn: str, cipher: EnvelopeCipher, *,
 
                 if "alert_state" in tables:
                     for row in con.execute(
-                            "SELECT eid, status, assignee, note "
+                            "SELECT eid, status, assignee, note, reason "
                             "FROM alert_state ORDER BY eid"):
                         eid = event_map.get(int(row["eid"]))
                         if eid is None:
@@ -350,12 +350,13 @@ def migrate(sqlite_path: str | Path, dsn: str, cipher: EnvelopeCipher, *,
                         tenant = "default"
                         cur.execute(
                             "INSERT INTO alert_state(tenant_id,eid,status,"
-                            "assignee,note) VALUES (%s,%s,%s,%s,%s) "
+                            "assignee,note,reason) VALUES (%s,%s,%s,%s,%s,%s) "
                             "ON CONFLICT (tenant_id,eid) DO UPDATE SET "
                             "status=EXCLUDED.status, assignee=EXCLUDED.assignee, "
-                            "note=EXCLUDED.note, updated=now()",
+                            "note=EXCLUDED.note, reason=EXCLUDED.reason, "
+                            "updated=now()",
                             (tenant, eid, str(row["status"] or "open"),
-                             row["assignee"], row["note"]))
+                             row["assignee"], row["note"], row["reason"]))
                         counts["alert_state"] += 1
 
                 if "ingest_rejects" in tables:

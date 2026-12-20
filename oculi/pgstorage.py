@@ -1308,7 +1308,7 @@ class PostgresStorage(Storage):
             eids = [h["_eid"] for h in hits if h.get("event_type") == "alert"]
             if eids:
                 run(cur, 
-                    "SELECT eid, status, assignee, note FROM alert_state "
+                    "SELECT eid, status, assignee, note, reason FROM alert_state "
                     "WHERE eid = ANY(%s)", (eids,))
                 states = {int(r["eid"]): r for r in cur.fetchall()}
                 links: dict[str, list[dict]] = {}
@@ -1343,6 +1343,7 @@ class PostgresStorage(Storage):
                     h["ack_status"] = st["status"] if st else "open"
                     h["ack_assignee"] = st["assignee"] if st else None
                     h["ack_note"] = st["note"] if st else None
+                    h["ack_reason"] = st["reason"] if st else None
                     h["case_links"] = links.get(str(h["_eid"]), [])
         return {"total": total,
                 "total_capped": count_capped and total > 10000,
@@ -2266,6 +2267,7 @@ class PostgresStorage(Storage):
     def set_alert_state(self, eid: int, status: str | None = None,
                         assignee: str | None = None,
                         note: str | None = None,
+                        reason: str | None = None,
                         tenant: str | None = None) -> dict:
         if status is not None and status not in ("open", "ack", "closed"):
             raise ValueError("status must be open, ack or closed")
@@ -2273,7 +2275,7 @@ class PostgresStorage(Storage):
         with self._cur(tenant) as cur:
             self._ensure_tenant(cur, tenant)
             cur.execute(
-                "SELECT status,assignee,note FROM alert_state "
+                "SELECT status,assignee,note,reason FROM alert_state "
                 "WHERE tenant_id=%s AND eid=%s",
                 (tenant, int(eid)))
             row = cur.fetchone()
@@ -2281,6 +2283,7 @@ class PostgresStorage(Storage):
                 "status": row["status"] if row else "open",
                 "assignee": row["assignee"] if row else None,
                 "note": row["note"] if row else None,
+                "reason": row["reason"] if row else None,
             }
             if status is not None:
                 cur_state["status"] = status
@@ -2288,20 +2291,26 @@ class PostgresStorage(Storage):
                 cur_state["assignee"] = str(assignee)[:200]
             if note is not None:
                 cur_state["note"] = str(note)[:10_000]
+            if reason is not None:
+                cur_state["reason"] = str(reason).strip()[:200] or None
+            if status is not None and status != "closed":
+                cur_state["reason"] = None
             cur.execute(
                 """INSERT INTO alert_state
-                     (tenant_id,eid,status,assignee,note,updated)
-                   VALUES (%s,%s,%s,%s,%s,now())
+                     (tenant_id,eid,status,assignee,note,reason,updated)
+                   VALUES (%s,%s,%s,%s,%s,%s,now())
                    ON CONFLICT (tenant_id,eid) DO UPDATE SET
                      status=EXCLUDED.status, assignee=EXCLUDED.assignee,
-                     note=EXCLUDED.note, updated=now()""",
+                     note=EXCLUDED.note, reason=EXCLUDED.reason, updated=now()""",
                 (tenant, int(eid), cur_state["status"],
-                 cur_state["assignee"], cur_state["note"]))
+                 cur_state["assignee"], cur_state["note"],
+                 cur_state["reason"]))
         return {"eid": int(eid), **cur_state}
 
     def set_alert_states(self, eids: list, status: str = "ack",
                          assignee: str | None = None,
                          note: str | None = None,
+                         reason: str | None = None,
                          tenant: str | None = None) -> dict:
         """Set state on a bounded set of alert event ids for one tenant."""
         if status not in ("open", "ack", "closed"):
@@ -2331,28 +2340,35 @@ class PostgresStorage(Storage):
             allowed = [eid for eid in ids if eid in allowed_set]
             for eid in allowed:
                 cur.execute(
-                    "SELECT status,assignee,note FROM alert_state "
+                    "SELECT status,assignee,note,reason FROM alert_state "
                     "WHERE tenant_id=%s AND eid=%s", (tenant, eid))
                 row = cur.fetchone()
                 cur_state = {
                     "status": row["status"] if row else "open",
                     "assignee": row["assignee"] if row else None,
                     "note": row["note"] if row else None,
+                    "reason": row["reason"] if row else None,
                 }
                 cur_state["status"] = status
                 if assignee is not None:
                     cur_state["assignee"] = str(assignee)[:200]
                 if note is not None:
                     cur_state["note"] = str(note)[:10_000]
+                if reason is not None:
+                    cur_state["reason"] = str(reason).strip()[:200] or None
+                if status != "closed":
+                    cur_state["reason"] = None
                 cur.execute(
                     """INSERT INTO alert_state
-                         (tenant_id,eid,status,assignee,note,updated)
-                       VALUES (%s,%s,%s,%s,%s,now())
+                         (tenant_id,eid,status,assignee,note,reason,updated)
+                       VALUES (%s,%s,%s,%s,%s,%s,now())
                        ON CONFLICT (tenant_id,eid) DO UPDATE SET
                          status=EXCLUDED.status, assignee=EXCLUDED.assignee,
-                         note=EXCLUDED.note, updated=now()""",
+                         note=EXCLUDED.note, reason=EXCLUDED.reason,
+                         updated=now()""",
                     (tenant, eid, cur_state["status"],
-                     cur_state["assignee"], cur_state["note"]))
+                     cur_state["assignee"], cur_state["note"],
+                     cur_state["reason"]))
         return {"status": status, "updated": len(allowed),
                 "requested": len(ids), "eids": allowed}
 

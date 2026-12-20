@@ -1933,7 +1933,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             try:
                 state = self.storage.set_alert_state(
                     eid, body.get("status"), body.get("assignee"),
-                    body.get("note"), tenant=self._tenant_filter())
+                    body.get("note"), reason=body.get("reason"),
+                    tenant=self._tenant_filter())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return
             self._audit("alert_state", target=str(eid), detail=state)
@@ -2965,6 +2966,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     status=str(body.get("status") or "ack").strip().lower(),
                     assignee=body.get("assignee"),
                     note=body.get("note"),
+                    reason=body.get("reason"),
                     tenant=self._tenant_filter())
             except ValueError as exc:
                 self._json(400, {"error": str(exc)}); return

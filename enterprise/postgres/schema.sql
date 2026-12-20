@@ -414,9 +414,12 @@ CREATE TABLE IF NOT EXISTS alert_state (
     status    TEXT NOT NULL DEFAULT 'open',
     assignee  TEXT,
     note      TEXT,
+    reason    TEXT,
     updated   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, eid)
 );
+-- Existing clusters gain the close reason idempotently.
+ALTER TABLE alert_state ADD COLUMN IF NOT EXISTS reason TEXT;
 
 CREATE INDEX IF NOT EXISTS case_evidence_case
     ON case_evidence (tenant_id, case_id, id);

@@ -132,6 +132,16 @@ def test_alert_state_and_summary(storage):
     with pytest.raises(ValueError):
         s.search(ack_status="bogus")
 
+    # A close reason travels with the state and back out through search.
+    closed = s.set_alert_state(c, status="closed", reason="duplicate",
+                               tenant=tenant)
+    assert closed["reason"] == "duplicate"
+    hit = next(h for h in s.search(event_type="alert", tenant=tenant)["hits"]
+               if h["_eid"] == c)
+    assert hit["ack_reason"] == "duplicate"
+    # Reopening must not keep a reason that no longer describes the state.
+    assert s.set_alert_state(c, status="ack", tenant=tenant)["reason"] is None
+
 
 def test_audit_chain_verifies(storage):
     s, tenant = storage
