@@ -1080,10 +1080,17 @@ function wireMap() {
     mapView.s = ns; mapView.cx = bx - fx * nvw + nvw / 2; mapView.cy = by - fy * nvh + nvh / 2; applyMap();
   }, { passive: false });
   let drag = null;
-  svg.addEventListener('mousedown', (e) => { drag = { x: e.clientX, y: e.clientY, cx: mapView.cx, cy: mapView.cy }; svg.style.cursor = 'grabbing'; });
+  svg.addEventListener('mousedown', (e) => { drag = { x: e.clientX, y: e.clientY, cx: mapView.cx, cy: mapView.cy, moved: false }; svg.style.cursor = 'grabbing'; });
   window.addEventListener('mousemove', (e) => { if (!drag) return; const r = svg.getBoundingClientRect(); const W = 760, H = 360, s = mapView.s;
+    if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
     mapView.cx = drag.cx - (e.clientX - drag.x) * (W / s) / r.width; mapView.cy = drag.cy - (e.clientY - drag.y) * (H / s) / r.height; applyMap(); });
-  window.addEventListener('mouseup', () => { drag = null; svg.style.cursor = 'grab'; });
+  window.addEventListener('mouseup', () => {
+    if (drag && drag.moved) {
+      svg._suppressClick = true;
+      setTimeout(() => { svg._suppressClick = false; }, 0);
+    }
+    drag = null; svg.style.cursor = 'grab';
+  });
 }
 let wyrmActiveTab = 'overview';
 
@@ -2361,6 +2368,29 @@ function onClick(e) {
   if (document.body.dataset.navOpen === 'true'
       && !e.target.closest('.sidenav')) {
     setNavOpen(false);
+  }
+  const country = e.target.closest('[data-map-country]');
+  if (country) {
+    // A drag across the map ends in a click; it must not open the detail.
+    const map = country.closest('.mapbox');
+    const svg = map && map.querySelector('svg');
+    if (svg && svg._suppressClick) return;
+    const detail = map && map.querySelector('.mapdetail');
+    if (detail) {
+      const iso = country.dataset.mapCountry || '';
+      const name = country.dataset.mapName || iso;
+      const src = Number(country.dataset.mapSrc || 0);
+      const dst = Number(country.dataset.mapDst || 0);
+      const same = detail.dataset.iso === iso && !detail.hidden;
+      map.querySelectorAll('.mapcountry.selected').forEach((p) => p.classList.remove('selected'));
+      if (same) { detail.hidden = true; detail.dataset.iso = ''; return; }
+      country.classList.add('selected');
+      const hunt = (field, label) => `<a class="btn" href="#/hunting?hf=${encodeURIComponent(JSON.stringify([{ field, op: 'eq', value: iso }]))}">Hunt ${esc(label)}</a>`;
+      detail.dataset.iso = iso;
+      detail.innerHTML = `<b>${esc(name)}</b><span class="dim">${src ? `${src.toLocaleString()} source` : ''}${src && dst ? ' · ' : ''}${dst ? `${dst.toLocaleString()} destination` : ''} event${src + dst === 1 ? '' : 's'}</span><span class="mapdetail-actions">${src ? hunt('data.geoip.src_ip.iso', 'sources') : ''}${dst ? hunt('data.geoip.dest_ip.iso', 'destinations') : ''}</span>`;
+      detail.hidden = false;
+    }
+    return;
   }
   const pivot = e.target.closest('[data-pivot-field]');
   if (pivot) {

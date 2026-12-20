@@ -142,6 +142,10 @@ const geoHtml = renderSiem({
   g: [[[8, 50], [12, 50], [12, 52], [8, 52]]] }]);
 assert.ok(geoHtml.includes('id="mapsvg"'),
   'the map is missing when geolocation data exists');
+assert.ok(geoHtml.includes('data-map-country="DE"'),
+  'map country lost its identity');
+assert.ok(!geoHtml.includes('data-pivot-field="data.geoip'),
+  'a map click still navigates instead of selecting');
 assert.ok(!siemHtml.includes('Wireless &amp; edge'), 'overview still embeds Wyrmwood');
 
 const wyrmHtml = renderWyrmwood({

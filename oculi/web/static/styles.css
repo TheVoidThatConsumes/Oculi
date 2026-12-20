@@ -1538,3 +1538,12 @@ td .btn,td .cst,td .badge,td .cap-badge{vertical-align:middle;}
 .callout-ic{flex:none;opacity:.9;}
 .btn svg,.pg svg,.dialog-x svg{display:block;flex:none;}
 .pg svg{width:14px;height:14px;}
+
+/* Map country selection: an explicit hunt, never an accidental navigation. */
+.mapcountry.selected{filter:brightness(1.18);}
+.mapdetail{position:absolute;left:10px;bottom:10px;z-index:2;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  max-width:calc(100% - 20px);padding:8px 10px;border:1px solid var(--border);border-radius:8px;
+  background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:var(--shadow-sm);font-size:11.5px;}
+.mapdetail[hidden]{display:none;}
+.mapdetail b{font-size:12px;color:var(--text);}
+.mapdetail-actions{display:flex;gap:6px;flex-wrap:wrap;}
