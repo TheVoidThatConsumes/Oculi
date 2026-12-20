@@ -99,8 +99,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class WyrmControl:
     def __init__(self, cfg: dict | None):
         cfg = dict(cfg or {})
-        self.base_url = str(cfg.get("base_url") or
-                            "http://127.0.0.1:6666/api/v1").rstrip("/")
+        self.base_url = str(
+            cfg.get("base_url") or "http://127.0.0.1:6666/api/v1").rstrip("/")
+        # Actions may live on a different edge (for example the router
+        # agent) than profile management.
+        self.actions_base_url = (
+            str(cfg.get("actions_base_url") or "").strip().rstrip("/")
+            or self.base_url)
         self.token_file = str(cfg.get("token_file") or "").strip()
         self.timeout = max(2.0, min(float(cfg.get("timeout", 10)), 30.0))
         self.enabled = bool(cfg.get("enabled", True))
@@ -124,6 +129,19 @@ class WyrmControl:
                     self.token = token_path.read_text(encoding="utf-8").strip()
                 except OSError:
                     self.token = ""
+        self.actions_token = self.token
+        actions_token_file = str(cfg.get("actions_token_file") or "").strip()
+        if actions_token_file:
+            path = Path(os.path.expandvars(actions_token_file)).expanduser()
+            try:
+                mode = stat.S_IMODE(path.stat().st_mode)
+            except OSError as exc:
+                raise ValueError(f"wyrm.actions_token_file unreadable: {exc}")
+            if mode & 0o077:
+                raise ValueError(
+                    "wyrm.actions_token_file must not be readable or writable "
+                    "by group or others")
+            self.actions_token = path.read_text(encoding="utf-8").strip()
         self.configured = bool(self.enabled and self.token)
         handlers: list = [_NoRedirect]
         cafile = str(cfg.get("cafile") or "").strip()
@@ -163,21 +181,27 @@ class WyrmControl:
                 raise ValueError(
                     "wyrm.base_url must be loopback or a private LAN address")
 
-    def _url(self, path: str) -> str:
-        return self.base_url + (path if path.startswith("/") else "/" + path)
+    def _url(self, path: str, base_url: str | None = None) -> str:
+        base = (base_url or self.base_url).rstrip("/")
+        # Edge APIs may expose the action root directly (…/wyrm-router/actions)
+        # while the local control API prefixes it (/api/v1/actions/...).
+        if path.startswith("/actions/") and base.endswith("/actions"):
+            path = path[len("/actions"):]
+        return base + (path if path.startswith("/") else "/" + path)
 
-    def _request(self, method: str, path: str, body: dict | None = None):
+    def _request(self, method: str, path: str, body: dict | None = None,
+                 base_url: str | None = None, token: str | None = None):
         if not self.configured:
             raise WyrmControlError(
                 "Wyrmwood local control API is not configured", 501)
         data = None
-        headers = {"Authorization": f"Bearer {self.token}",
+        headers = {"Authorization": f"Bearer {token or self.token}",
                    "Accept": "application/json"}
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(
-            self._url(path), data=data, headers=headers, method=method)
+            self._url(path, base_url), data=data, headers=headers, method=method)
         try:
             return self.opener.open(req, timeout=self.timeout)
         except urllib.error.HTTPError as exc:
@@ -199,8 +223,9 @@ class WyrmControl:
             raise WyrmControlError(
                 "Wyrmwood local control API is unreachable", 503) from exc
 
-    def _json(self, method: str, path: str, body: dict | None = None):
-        with self._request(method, path, body) as response:
+    def _json(self, method: str, path: str, body: dict | None = None,
+              base_url: str | None = None, token: str | None = None):
+        with self._request(method, path, body, base_url, token) as response:
             try:
                 return json.loads(response.read() or b"{}")
             except ValueError as exc:
@@ -268,7 +293,7 @@ class WyrmControl:
     _ACTIONS = ("block", "unblock", "deauth", "quarantine")
 
     def action_capabilities(self) -> list[str]:
-        payload = self._json("GET", "/actions/capabilities")
+        payload = self._json("GET", "/actions/capabilities", base_url=self.actions_base_url, token=self.actions_token)
         rows = payload.get("capabilities") if isinstance(payload, dict) else payload
         if not isinstance(rows, list):
             return []
@@ -280,7 +305,7 @@ class WyrmControl:
         body = {key: payload.get(key) for key in
                 ("target", "action_id", "mac", "bssid", "vlan", "ttl_s",
                  "reason", "ticket") if payload.get(key) is not None}
-        result = self._json("POST", f"/actions/{kind}", body)
+        result = self._json("POST", f"/actions/{kind}", body, base_url=self.actions_base_url, token=self.actions_token)
         if not isinstance(result, dict):
             raise WyrmControlError("Wyrmwood returned an invalid action result",
                                    502)
@@ -290,7 +315,7 @@ class WyrmControl:
         value = str(action_id or "")
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", value):
             raise WyrmControlError("invalid action id", 400)
-        result = self._json("GET", f"/actions/{value}")
+        result = self._json("GET", f"/actions/{value}", base_url=self.actions_base_url, token=self.actions_token)
         if not isinstance(result, dict):
             raise WyrmControlError("Wyrmwood returned an invalid action", 502)
         return _public_action(result)

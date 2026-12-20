@@ -535,3 +535,16 @@ def test_cafile_must_exist(tmp_path):
         WyrmControl({"base_url": "https://192.168.1.1/cgi-bin/x",
                      "token_file": str(token),
                      "cafile": str(tmp_path / "missing.pem")})
+
+
+def test_actions_token_file_must_be_private(tmp_path):
+    token = tmp_path / "t"
+    token.write_text("x")
+    token.chmod(0o600)
+    loose = tmp_path / "a"
+    loose.write_text("y")
+    loose.chmod(0o644)
+    with pytest.raises(ValueError, match="actions_token_file"):
+        WyrmControl({"base_url": "http://127.0.0.1:6666/api/v1",
+                     "token_file": str(token),
+                     "actions_token_file": str(loose)})
