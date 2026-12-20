@@ -1,0 +1,13 @@
+{
+  "name": "Oculi SIEM",
+  "short_name": "Oculi",
+  "description": "Self-hosted security operations console.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0f16",
+  "theme_color": "#0a0f16",
+  "icons": [
+    { "src": "/static/icons/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
