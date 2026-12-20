@@ -1627,3 +1627,9 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
   .vpn-table.profiles th:last-child,.vpn-table.profiles td:last-child{width:auto;}
   .vpn-sub{display:block;}
 }
+
+/* At two-column widths an odd last panel fills the row instead of leaving
+   a hole beside it. */
+@media (min-width:680px) and (max-width:1019px){
+  .grid > .panel:nth-child(odd):last-child{grid-column:1/-1;}
+}
