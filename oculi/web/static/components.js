@@ -17,7 +17,11 @@ export function stat(label, value, opts = {}) {
     ? `<div class="spark">${sparkline(opts.spark, opts.sparkColor)}</div>` : '';
   const tag = opts.href ? 'a' : 'div';
   const href = opts.href ? ` href="${esc(opts.href)}"` : '';
-  return `<${tag} class="kpi ${cls}"${href}><div class="l">${esc(label)}</div><div class="v ${opts.accent ? 'a' : ''}">${esc(value)}</div><div class="s">${esc(opts.sub || '')}</div>${spark}</${tag}>`;
+  // Big numbers get thousands separators; labels like '10,000+' stay as-is.
+  const shown = (typeof value === 'number'
+    || (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))))
+    ? fmtCount(value) : value;
+  return `<${tag} class="kpi ${cls}"${href}><div class="l">${esc(label)}</div><div class="v ${opts.accent ? 'a' : ''}">${esc(shown)}</div><div class="s">${esc(opts.sub || '')}</div>${spark}</${tag}>`;
 }
 
 export function sparkline(values, color = 'var(--primary)') {

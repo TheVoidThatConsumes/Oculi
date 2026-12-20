@@ -1,7 +1,7 @@
 // Runtime render-safety checks for the bundled Web views.
 // Run with: node --experimental-default-type=module tests/web_render_checks.mjs
 import assert from 'node:assert/strict';
-import { esc, panel, sparkline, metric, kvRows, fmtCount } from '../oculi/web/static/components.js';
+import { esc, panel, sparkline, metric, kvRows, fmtCount, stat } from '../oculi/web/static/components.js';
 import { icon, iconNames } from '../oculi/web/static/icons.js';
 import { clipMiddle, fmtEndpoint } from '../oculi/web/static/lib/format.js';
 import { chooseKpiColumns } from '../oculi/web/static/lib/grid.js';
@@ -44,6 +44,10 @@ assert.equal(errorText(null, 'Fallback.'), 'Fallback.');
 
 // Value presentation: one vocabulary for counts, units and states.
 assert.equal(fmtCount(1234567), '1,234,567');
+assert.ok(stat('Events', 195000).includes('195,000'),
+  'a KPI number is not grouped');
+assert.ok(stat('Type', 'any').includes('any'),
+  'a non-numeric KPI value was rewritten');
 assert.match(metric(true), /yes/, 'a boolean is not labelled');
 assert.equal(metric(300, { unit: 's' }), '5m 0s', 'seconds are not presented as a duration');
 assert.equal(fmtEndpoint('192.168.1.240', 37068), '192.168.1.240:37068');
