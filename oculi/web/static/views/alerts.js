@@ -42,8 +42,8 @@ export function renderAlerts(state) {
 
   const kpis = SEVS.map((s) => C.stat(s, sev[s] || 0, { cls: SEV_COL[s], href: `#/alerts?sev=${s}` })).join('');
   const sevBar = C.severityBar(SEVS.map((s) => ({ key: s, count: sev[s] || 0 })));
-  const pills = SEVS.map((s) => `<span class="pill${a.severity === s ? ' on' : ''}" data-alert-sev="${s}">${s} ${sev[s] || 0}</span>`).join('');
-  const statusPills = STATUSES.map(([k, label]) => `<span class="pill${a.ackStatus === k ? ' on' : ''}" data-alert-status="${k}">${label} ${statusCount[k]}</span>`).join('');
+  const pills = SEVS.map((s) => `<span class="pill${a.severity === s ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${a.severity === s}" data-alert-sev="${s}">${s} ${sev[s] || 0}</span>`).join('');
+  const statusPills = STATUSES.map(([k, label]) => `<span class="pill${a.ackStatus === k ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${a.ackStatus === k}" data-alert-status="${k}">${label} ${statusCount[k]}</span>`).join('');
 
   const selected = new Set((a.selected || []).map(String));
   const selCount = hits.filter((ev) => ev._eid != null && selected.has(String(ev._eid))).length;

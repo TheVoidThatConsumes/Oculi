@@ -313,6 +313,8 @@ assert.ok(alertsHtml.includes('&lt;img'), 'alert signature did not escape');
 assert.ok(alertsHtml.indexOf('Alert queue') < alertsHtml.indexOf('Severity distribution'),
   'the queue should come before the summary panels');
 assert.ok(alertsHtml.includes('data-alert-status="open"'), 'missing status filter');
+assert.ok(/aria-pressed="true"[^>]*data-alert-status="open"/.test(alertsHtml),
+  'the active status filter does not expose aria-pressed');
 assert.ok(/data-alert-select="10"[^>]* checked/.test(alertsHtml), 'selected row not checked');
 assert.ok(alertsHtml.includes('data-alert-select="11"'), 'missing row checkbox');
 assert.ok(/data-bulkbar>/.test(alertsHtml), 'bulk bar should be visible with a selection');

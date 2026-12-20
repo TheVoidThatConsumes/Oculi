@@ -1113,12 +1113,14 @@ function setWyrmTab(id) {
   });
 }
 
-// A pivot row is a button in disguise; Enter and Space must work like a click.
+// Rows and pills with a click handler are buttons in disguise; Enter and
+// Space must work like a click.
 document.addEventListener('keydown', (e) => {
-  const pivot = e.target.closest && e.target.closest('[data-pivot-field]');
-  if (!pivot || (e.key !== 'Enter' && e.key !== ' ')) return;
+  const target = e.target.closest && e.target.closest(
+    '[data-pivot-field], .pill[data-type], .pill[data-alert-sev], .pill[data-alert-status]');
+  if (!target || (e.key !== 'Enter' && e.key !== ' ')) return;
   e.preventDefault();
-  pivot.click();
+  target.click();
 });
 
 // ARIA tabs: arrows move and activate, Home/End jump to the ends.
