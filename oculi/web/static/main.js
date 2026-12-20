@@ -1131,6 +1131,23 @@ function wireFlowMap() {
 
 function wireMap() {
   const svg = document.getElementById('mapsvg'); if (!svg || svg._wired) return; svg._wired = true;
+  // Dragging is not the only way: arrows pan, +/- zoom when focused.
+  svg.addEventListener('keydown', (e) => {
+    const step = 40 / mapView.s;
+    const zoom = (factor) => {
+      const ns = Math.max(1, Math.min(8, mapView.s * factor));
+      mapView.s = ns;
+    };
+    if (e.key === 'ArrowLeft') mapView.cx -= step;
+    else if (e.key === 'ArrowRight') mapView.cx += step;
+    else if (e.key === 'ArrowUp') mapView.cy -= step;
+    else if (e.key === 'ArrowDown') mapView.cy += step;
+    else if (e.key === '+' || e.key === '=') zoom(1.25);
+    else if (e.key === '-' || e.key === '_') zoom(1 / 1.25);
+    else return;
+    e.preventDefault();
+    applyMap();
+  });
   svg.addEventListener('wheel', (e) => {
     e.preventDefault();
     const r = svg.getBoundingClientRect(), W = 760, H = 360;

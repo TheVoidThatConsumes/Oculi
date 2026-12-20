@@ -283,7 +283,7 @@ export function worldMap(geo, src, dst) {
   const legend = has ? `<div class="maplegend"><div class="lg"><span class="sw dot"></span>source</div><div class="lg"><span class="sw diamond"></span>destination</div></div>` : '';
   const tools = has ? `<div class="maptools"><button class="mz" data-z="1" title="Zoom in" aria-label="Zoom in">+</button><button class="mz" data-z="-1" title="Zoom out" aria-label="Zoom out">−</button><button class="mz mz-text" data-z="0" title="Reset map" aria-label="Reset map">Reset</button></div>` : '';
   const overlay = has ? '' : `<div class="mapempty"><span class="mapempty-mark" aria-hidden="true"></span><b>No public geolocation data in this window</b><span>Widen the time range or enable GeoIP enrichment.</span></div>`;
-  return `<div class="mapbox${has ? '' : ' is-empty'}">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="World map of source and destination countries" style="cursor:grab">${hatch}${grid}${land.join('')}${active.join('')}${clabels}${labels}</svg>${legend}${has ? '<div class="mapdetail" hidden></div>' : ''}${overlay}</div>`;
+  return `<div class="mapbox${has ? '' : ' is-empty'}">${tools}<svg id="mapsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" tabindex="0" aria-label="World map of source and destination countries. Arrow keys pan, plus and minus zoom." style="cursor:grab">${hatch}${grid}${land.join('')}${active.join('')}${clabels}${labels}</svg>${legend}${has ? '<div class="mapdetail" hidden></div>' : ''}${overlay}</div>`;
 }
 
 export function severityBadge(sev) { return `<span class="badge s-${esc(sev)}"><span class="d"></span>${esc(sev)}</span>`; }
