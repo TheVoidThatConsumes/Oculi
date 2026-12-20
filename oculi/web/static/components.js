@@ -22,8 +22,8 @@ export function stat(label, value, opts = {}) {
 
 export function sparkline(values, color = 'var(--primary)') {
   const nums = (values || []).map((v) => Number(v) || 0);
-  // One point is not a trend. Drawing it would invent a flat history.
-  if (nums.length < 2) return '';
+  // A couple of points is not a trend; the guidance is to omit below five.
+  if (nums.length < 5) return '';
   const max = Math.max(1, ...nums), min = Math.min(...nums);
   const W = 120, H = 30, P = 2, span = Math.max(1, nums.length - 1);
   const xy = nums.map((v, i) => [

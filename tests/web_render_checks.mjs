@@ -54,7 +54,8 @@ assert.match(metric(null), /not reported/, 'missing data is rendered as a blank'
 assert.match(kvRows([['Disk free', 12.5, { unit: '%' }]]), /12\.5%/);
 // One point is not a trend: no sparkline is drawn for it.
 assert.equal(sparkline([7]), '', 'a single value was drawn as a trend');
-assert.ok(sparkline([1, 3, 2]).includes('<svg'), 'a real series lost its sparkline');
+assert.equal(sparkline([1, 3, 2]), '', 'a three-point sparkline was drawn');
+assert.ok(sparkline([1, 3, 2, 4, 3]).includes('<svg'), 'a real series lost its sparkline');
 
 // Icons are decorative by default, labelled only when they stand alone, and
 // an unknown name renders nothing rather than a broken box.

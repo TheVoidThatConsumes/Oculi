@@ -1446,7 +1446,12 @@ function openAlert(ev) {
       note: document.getElementById('alertNote').value,
     };
     const reason = (document.getElementById('alertReason') || {}).value || '';
-    if (status === 'closed' && reason) payload.reason = reason;
+    if (status === 'closed' && !reason) {
+      const m = document.getElementById('alertMsg');
+      if (m) m.textContent = 'Choose a close reason first.';
+      return;
+    }
+    if (status === 'closed') payload.reason = reason;
     const r = await api.updateAlert(ev._eid, payload);
     if (r) {
       ev.ack_status = r.status; ev.ack_assignee = r.assignee; ev.ack_note = r.note;
@@ -2724,7 +2729,11 @@ function onClick(e) {
     if (assignee) payload.assignee = assignee;
     if (note) payload.note = note;
     const reason = ((document.querySelector('[data-bulk-reason]') || {}).value || '').trim();
-    if (status === 'closed' && reason) payload.reason = reason;
+    if (status === 'closed' && !reason) {
+      C.toast('Choose a close reason before closing.', 'warn');
+      return;
+    }
+    if (status === 'closed') payload.reason = reason;
     alertBulk.disabled = true;
     (async () => {
       const res = await api.v1AlertAck(ids, payload);
