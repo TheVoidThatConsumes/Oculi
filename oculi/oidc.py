@@ -48,6 +48,28 @@ def _jwk_key(jwk: dict, alg: str):
     raise OIDCError(f"unsupported JWK/alg combination: {jwk.get('kty')}/{alg}")
 
 
+def _claim_values(claims: dict, path: str) -> list[str]:
+    """Read a claim by dotted path, flattened to strings.
+
+    Identity providers nest roles (``realm_access.roles`` in Keycloak) and a
+    role claim is often a list; both shapes have to work.
+    """
+    node = claims
+    for part in str(path or "").split("."):
+        if not part:
+            continue
+        if not isinstance(node, dict):
+            return []
+        node = node.get(part)
+    if node is None:
+        return []
+    if isinstance(node, (list, tuple)):
+        return [str(item) for item in node
+                if item is not None and str(item).strip()]
+    text = str(node).strip()
+    return [text] if text else []
+
+
 class OIDCClient:
     def __init__(self, cfg: dict):
         self.cfg = dict(cfg or {})
@@ -353,10 +375,17 @@ class OIDCClient:
                        or claims.get("sub") or "").strip()
         if not username:
             raise OIDCError("provider identity has no usable username")
-        raw_role = claims.get(self.role_claim)
-        if isinstance(raw_role, list):
-            raw_role = raw_role[0] if raw_role else None
-        role = self.role_map.get(str(raw_role), self.default_role)
+        # Try every value in the claim, in order: a mapped name wins, then
+        # a value that is already an Oculi role.
+        role = self.default_role
+        for candidate in _claim_values(claims, self.role_claim):
+            mapped = self.role_map.get(candidate)
+            if mapped:
+                role = mapped
+                break
+            if candidate in ROLES:
+                role = candidate
+                break
         if (email.lower() in self.admin_emails
                 and claims.get("email_verified") is True):
             role = "admin"

@@ -733,12 +733,13 @@ function labelTables(root) {
 }
 
 function setNavOpen(open) {
-  const button = document.getElementById('navToggle');
   document.body.dataset.navOpen = open ? 'true' : 'false';
-  if (button) {
+  document.querySelectorAll('#navToggle, [data-nav-toggle]').forEach((button) => {
     button.setAttribute('aria-expanded', open ? 'true' : 'false');
-    button.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
-  }
+    if (button.id === 'navToggle') {
+      button.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+    }
+  });
 }
 
 let lastRenderKey = '';
@@ -2384,7 +2385,7 @@ function onClick(e) {
     }
     return;
   }
-  if (e.target.closest('#navToggle')) {
+  if (e.target.closest('#navToggle, [data-nav-toggle]')) {
     setNavOpen(document.body.dataset.navOpen !== 'true');
     return;
   }

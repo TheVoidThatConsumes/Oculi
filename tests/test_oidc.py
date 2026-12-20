@@ -458,3 +458,33 @@ def test_multi_audience_token_requires_matching_azp():
     claims = client.verify_id_token(
         _signed(key, {**base, "azp": "oculi"}), "nonce-1")
     assert claims["sub"] == "s1"
+
+
+def test_identity_reads_nested_role_claims():
+    client = OIDCClient({
+        "issuer": "https://idp.example", "client_id": "oculi",
+        "redirect_uri": "https://oculi.example/auth/oidc/callback",
+        "role_claim": "realm_access.roles", "default_role": "viewer",
+    })
+    ident = client.identity({
+        "sub": "s1", "preferred_username": "someone",
+        "realm_access": {"roles": ["offline_access", "analyst"]},
+    })
+    assert ident["role"] == "analyst"
+
+
+def test_identity_maps_configured_role_names():
+    client = OIDCClient({
+        "issuer": "https://idp.example", "client_id": "oculi",
+        "redirect_uri": "https://oculi.example/auth/oidc/callback",
+        "role_claim": "realm_access.roles",
+        "role_map": {"oculi-admin": "admin"}, "default_role": "viewer",
+    })
+    ident = client.identity({
+        "sub": "s1", "preferred_username": "x",
+        "realm_access": {"roles": ["oculi-admin"]},
+    })
+    assert ident["role"] == "admin"
+    fallback = client.identity({"sub": "s2", "preferred_username": "y",
+                                "realm_access": {"roles": ["unrelated"]}})
+    assert fallback["role"] == "viewer"
