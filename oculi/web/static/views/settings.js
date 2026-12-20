@@ -385,11 +385,12 @@ function vpnProfileRows(profiles, peers = []) {
       p.rotated_to ? `rotated to ${String(p.rotated_to).slice(0, 12)}…` : '',
       p.rotated_from ? `rotated from ${String(p.rotated_from).slice(0, 12)}…` : '',
     ].filter(Boolean).join(' · ');
+    const connected = active && peers.includes(p.name);
     return `<tr>
-      <td class="ti">${C.esc(p.name || 'unnamed')}${active && peers.includes(p.name) ? ' <span class="cst st-ack">connected</span>' : ''}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}${rotation ? ` · ${C.esc(rotation)}` : ''}</div></td>
+      <td class="ti">${C.esc(p.name || 'unnamed')}<div class="row-sub mono">${C.esc(id ? `${id.slice(0, 12)}…` : 'no id')}${rotation ? ` · ${C.esc(rotation)}` : ''}</div></td>
       <td>${C.esc(kind)}</td>
       <td class="mono dim">${C.esc(p.endpoint || 'not reported')}</td>
-      <td>${C.statusPill(state, label)}</td>
+      <td>${connected ? '<span class="cst st-ack">connected</span>' : C.statusPill(state, label)}</td>
       <td class="dim">${C.esc(fmtDate(p.created_at, 'not reported'))}</td>
       <td class="dim">${C.esc(fmtDate(p.expires_at, 'not reported'))}</td>
       <td class="row-actions">
@@ -431,32 +432,27 @@ export function vpnPanel(state) {
       : '· peer identity not reported by this Wyrmwood build'}</span>
     <span class="dim">${liveLabel ? `· ${liveLabel} ${C.esc(timeAgo(liveAt))}` : '· no live state yet'}</span>
   </div>`;
-  const peerRows = peers.length
-    ? peers.map((name) => {
-      // Names can repeat across rotations: prefer the profile that is
-      // actually usable, never a revoked or already delivered one.
-      const profile = profiles.find((p) => p.name === name
-        && !p.revoked && !p.consumed_at)
-        || profiles.find((p) => p.name === name) || null;
-      return `<tr><td class="ti">${C.esc(name)}</td><td>${profile
-        ? `${C.esc(profile.kind || 'profile')} · expires ${C.esc(fmtDate(profile.expires_at, 'not reported'))}`
-        : '<span class="dim">no matching profile</span>'}</td><td><span class="cst st-ack">connected</span></td><td class="row-actions">${profile
-        ? `<button type="button" class="btn danger" data-vpn-revoke="${profiles.indexOf(profile)}">Revoke</button>` : ''}</td></tr>`;
-    }).join('')
-    : `<tr><td colspan="4" class="empty">${saCount != null
-      ? `${C.esc(String(saCount))} established SA${Number(saCount) === 1 ? '' : 's'}; peer identity is not reported by this Wyrmwood build.`
-      : 'No live tunnel state reported yet.'}</td></tr>`;
+  const matchProfile = (name) => profiles.find((p) => p.name === name
+    && !p.revoked && !p.consumed_at)
+    || profiles.find((p) => p.name === name) || null;
+  const unmatched = peers.filter((name) => {
+    const profile = matchProfile(name);
+    return !profile || profile.revoked || profile.consumed_at;
+  });
+  const rows = unmatched.map((name) => `<tr>
+      <td class="ti">${C.esc(name)}<div class="row-sub mono">no matching active profile</div></td>
+      <td class="dim">not reported</td><td class="mono dim">not reported</td>
+      <td><span class="cst st-ack">connected</span></td>
+      <td class="dim">—</td><td class="dim">—</td><td class="row-actions"></td></tr>`).join('')
+    + vpnProfileRows(profiles, peers);
   return C.panel('VPN profiles', `
     ${liveLine}
-    <div class="panel-head"><h3>Connected peers</h3><span class="table-hint">${health.timestamp ? `heartbeat ${C.esc(timeAgo(health.timestamp))}` : 'no heartbeat'}</span></div>
-    <table class="vpn-table peers"><thead><tr><th scope="col">Peer</th><th scope="col">Profile</th><th scope="col">State</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${peerRows}</tbody></table>
-    ${profiles.length
-      ? `<table class="vpn-table profiles"><thead><tr><th scope="col">Profile</th><th scope="col">Type</th><th scope="col">Endpoint</th><th scope="col">Status</th><th scope="col">Issued</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${vpnProfileRows(profiles, peers)}</tbody></table>`
-      : C.empty('No VPN profiles have been issued.')}
+    <div class="wyrm-verify"><button type="button" class="btn pri" data-wyrm-vpn-verify>Verify VPN now</button><span id="wyrmVpnVerifyResult" class="table-hint" role="status">Live verification not requested.</span></div>
+    <table class="vpn-table profiles"><thead><tr><th scope="col">Device</th><th scope="col">Type</th><th scope="col">Endpoint</th><th scope="col">State</th><th scope="col">Issued</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="empty">No VPN profiles issued.</td></tr>'}</tbody></table>
     <div class="mnote">Profiles are issued and rotated on this LAN. Show credentials creates a short-lived one-time enrollment code for the device: Oculi does not store or log the credentials, and Wyrmwood removes the artifact after the first view. No PSKs are printed or sent through chat.</div>
     <div class="mnote">Oculi observes and hands you evidence; it does not block, quarantine or kick devices. Enforcement stays on the router, AP or firewall. Revoking a profile here is an explicit administrator action, not an automatic response.</div>`,
     '',
-    `<button type="button" class="btn pri" data-vpn-issue>Issue profile</button>`);
+    '<button type="button" class="btn pri" data-vpn-issue>Issue profile</button>');
 }
 
 function sensorsPage(state) {

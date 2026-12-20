@@ -299,8 +299,10 @@ for (const sub of ['identity', 'data', 'sensors', 'system', 'danger']) {
 }
 assert.ok(wyrmHtml.includes('data-vpn-enroll='),
   'Wyrmwood console lacks the VPN device credentials action');
-assert.ok(wyrmHtml.includes('Connected peers'),
-  'VPN panel lacks the connected peers table');
+assert.ok(wyrmHtml.includes('vpn-table profiles'),
+  'VPN panel lacks the consolidated profile table');
+assert.ok(wyrmHtml.includes('Verify VPN now'),
+  'VPN verification is not next to the profiles');
 assert.ok(wyrmHtml.includes('router'), 'device label missing from the inventory');
 assert.ok(wyrmHtml.includes('unknown'), 'unlabelled devices are not marked');
 assert.ok(!renderSettings({ ...settingsState, settingsSub: 'sensors' })
