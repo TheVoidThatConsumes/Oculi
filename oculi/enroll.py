@@ -67,7 +67,8 @@ class EnrollStore:
         os.replace(tmp, self.path)
 
     def mint(self, profile_id: str, name: str, *, ttl: int = DEFAULT_TTL,
-             ip: str | None = None, now: float | None = None) -> tuple[str, int]:
+             ip: str | None = None, kind: str = "",
+             now: float | None = None) -> tuple[str, int]:
         """Create a code and return ``(code, expires_at_epoch)``."""
         ttl = max(60, min(int(ttl), MAX_TTL))
         at = time.time() if now is None else float(now)
@@ -78,7 +79,7 @@ class EnrollStore:
             data[code_hash(code)] = {
                 "p": str(profile_id), "n": str(name)[:64],
                 "e": int(at) + ttl, "i": str(ip) if ip else None,
-                "c": False,
+                "k": str(kind)[:40], "c": False,
             }
             self._save(data)
         return code, int(at) + ttl

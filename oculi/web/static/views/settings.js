@@ -1402,7 +1402,7 @@ function openVpnEnrollDialog(profile) {
     formError('vpnEnrollError', '');
     create.disabled = true;
     const res = await api.mintVpnEnroll(profile.id, {
-      name: profile.name || 'device',
+      name: profile.name || 'device', kind: profile.kind || '',
     });
     create.disabled = false;
     if (!res.ok) {

@@ -93,6 +93,7 @@ _ENROLL_PAGE = """<!doctype html>
 <title>Device enrollment</title>
 <style>
   :root{color-scheme:dark}
+  [hidden]{display:none!important}
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
     background:#0b1220;color:#e2e8f0;font:15px/1.5 system-ui,sans-serif}
   main{width:min(680px,92vw);padding:24px}
@@ -108,6 +109,12 @@ _ENROLL_PAGE = """<!doctype html>
   pre{white-space:pre-wrap;word-break:break-word;background:#111827;
     border:1px solid #334155;border-radius:8px;padding:14px;font-size:12.5px}
   #err{color:#fca5a5}
+  .pills{display:flex;gap:8px;margin:14px 0 4px}
+  .pill{padding:7px 12px;border-radius:99px;border:1px solid #334155;
+    background:transparent;color:#cbd5e1;font:inherit;font-size:13px;cursor:pointer}
+  .pill[aria-pressed="true"]{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+  #qr{display:block;width:200px;height:200px;margin:12px auto;background:#fff;
+    padding:8px;border-radius:8px}
   h2{font-size:14px;margin:24px 0 4px}
   .dl{display:inline-block;margin:6px 0;padding:9px 14px;border-radius:8px;
     border:1px solid #334155;color:#93c5fd;text-decoration:none}
@@ -124,11 +131,17 @@ _ENROLL_PAGE = """<!doctype html>
     <button type="submit">Show credentials</button>
   </form>
   <pre id="out" hidden></pre>
+  <div class="pills" id="platform" hidden>
+    <button type="button" class="pill" data-platform="ios" aria-pressed="false">iPhone / iPad</button>
+    <button type="button" class="pill" data-platform="android" aria-pressed="false">Android</button>
+  </div>
+  <img id="qr" alt="WireGuard configuration QR code" hidden>
+  <a id="dl" class="dl" hidden></a>
+  <p id="howto" class="meta"></p>
   <p id="err" role="alert"></p>
-  <h2>Trust this console</h2>
+  <h2 id="ca">Browser certificate</h2>
   <p class="meta">The console presents a certificate from the local Oculi CA.
-    Install it once on this device - the browser warns on every visit without
-    it, and a VPN profile cannot verify the server either.</p>
+    Android must install it separately; an Apple VPN profile can carry it.</p>
   <a class="dl" href="/ca.crt" download="oculi-ca.crt">Download the Oculi CA</a>
   <p class="meta">Android: Settings &rarr; Security &rarr; Install a certificate
     &rarr; CA certificate. iPhone/iPad: install the profile, then enable full
@@ -154,7 +167,47 @@ _ENROLL_PAGE = """<!doctype html>
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ('Request failed (HTTP ' + res.status + ')'));
-      out.textContent = data.content || '';
+      const content = data.content || '';
+      const kind = String(data.kind || '');
+      const ext = kind === 'wireguard' ? 'conf'
+        : kind.indexOf('sswan') >= 0 ? 'sswan'
+          : kind.indexOf('ikev2') === 0 ? 'mobileconfig' : 'txt';
+      const filename = (String(data.name || 'device')
+        .replace(/[^A-Za-z0-9_.-]+/g, '-') || 'device') + '.' + ext;
+      out.textContent = content;
+      out.hidden = false;
+      const dl = document.getElementById('dl');
+      dl.download = filename;
+      dl.href = URL.createObjectURL(new Blob([content]));
+      dl.textContent = 'Download ' + filename;
+      dl.hidden = false;
+      let platform = /Android/i.test(navigator.userAgent) ? 'android' : 'ios';
+      const isWg = kind === 'wireguard';
+      const isApple = kind === 'ikev2-psk';
+      const isSswan = kind.indexOf('sswan') >= 0;
+      const qr = document.getElementById('qr');
+      if (isWg && data.qr) { qr.src = data.qr; qr.hidden = false; }
+      const platformBox = document.getElementById('platform');
+      platformBox.hidden = false;
+      const render = () => {
+        const ios = platform === 'ios';
+        document.getElementById('howto').textContent = isWg
+          ? 'Install the WireGuard app, then scan the QR or import the file.'
+          : ios
+            ? (isApple
+              ? 'Open the file in Safari, then install it in Settings. The VPN appears automatically.'
+              : 'This profile was built for Android. On iOS use an Apple IKEv2 profile or enter the settings by hand.')
+            : (isSswan
+              ? 'Open the file with the strongSwan app on Android.'
+              : 'On Android create an IKEv2 VPN in Settings, or import the file with the strongSwan app.');
+        document.querySelectorAll('[data-platform]').forEach((b) => {
+          b.setAttribute('aria-pressed', String(b.dataset.platform === platform));
+        });
+      };
+      platformBox.querySelectorAll('[data-platform]').forEach((b) => {
+        b.addEventListener('click', () => { platform = b.dataset.platform; render(); });
+      });
+      render();
       out.hidden = false;
       form.hidden = true;
       history.replaceState(null, '', '/enroll');
@@ -224,6 +277,28 @@ _MIME = {".js": "application/javascript", ".css": "text/css", ".json": "applicat
          ".svg": "image/svg+xml", ".webp": "image/webp", ".png": "image/png",
          ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
          ".html": "text/html; charset=utf-8", ".map": "application/json"}
+
+
+def _qr_data_url(text: str) -> str:
+    """A QR code for a short config, as a data URL (empty if qrcode is absent)."""
+    try:
+        import base64
+
+        import qrcode
+    except ImportError:
+        return ""
+    qr = qrcode.QRCode(border=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr.add_data(text)
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+    n = len(matrix)
+    cells = "".join(
+        f'<rect x="{x}" y="{y}" width="1" height="1"/>'
+        for y, row in enumerate(matrix) for x, on in enumerate(row) if on)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" '
+           f'shape-rendering="crispEdges"><rect width="{n}" height="{n}" '
+           f'fill="#fff"/><g fill="#000">{cells}</g></svg>')
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
 
 
 def _normalize_ts(ts):
@@ -741,7 +816,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; style-src 'unsafe-inline'; "
-            f"script-src 'nonce-{nonce}'; connect-src 'self'; "
+            f"script-src 'nonce-{nonce}'; connect-src 'self'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         self._security_headers()
         self.end_headers()
@@ -804,8 +879,11 @@ class _Handler(BaseHTTPRequestHandler):
             data = upstream.read(1_000_000)
         finally:
             upstream.close()
-        self._json(200, {"name": record.get("n"),
-                         "content": data.decode("utf-8", "replace")})
+        content = data.decode("utf-8", "replace")
+        kind = record.get("k") or ""
+        self._json(200, {"name": record.get("n"), "kind": kind,
+                         "content": content,
+                         "qr": _qr_data_url(content) if kind == "wireguard" else ""})
 
     def _proxy_idp(self) -> None:
         """Serve the identity-provider login under the Oculi origin.
@@ -2108,9 +2186,13 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     ipaddress.ip_address(bound_ip)
                 except ValueError:
                     self._json(400, {"error": "invalid ip"}); return
+            kind = str(body.get("kind") or "").strip().lower()
+            if kind not in ("", "wireguard", "ikev2-psk", "ikev2-psk-android",
+                            "ikev2-psk-sswan"):
+                kind = ""
             try:
                 code, expires = self._enroll_store().mint(
-                    profile_id, name, ttl=ttl, ip=bound_ip)
+                    profile_id, name, ttl=ttl, ip=bound_ip, kind=kind)
             except OSError as exc:
                 self._json(500, {"error": f"enrollment delivery is unavailable: {exc}"}); return
             host = self.headers.get("Host") or "localhost"
