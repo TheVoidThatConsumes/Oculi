@@ -83,7 +83,12 @@ function applyMode(mode) {
     btn.dataset.mode = next;
   }
 }
-applyMode(document.documentElement.dataset.mode || 'light');
+// The stored choice wins; otherwise follow the OS before the HTML default.
+let storedMode = null;
+try { storedMode = localStorage.getItem('oculi-mode'); } catch (_) { /* private mode */ }
+const osMode = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+  ? 'dark' : 'light';
+applyMode(storedMode || document.documentElement.dataset.mode || osMode);
 function wireChartTips() {
   const tip = document.createElement('div');
   tip.className = 'chart-tip';
