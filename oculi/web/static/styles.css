@@ -648,7 +648,7 @@ td.loc{font-family:var(--mono);font-size:0.6875rem;color:var(--muted);word-break
 .callout-note{margin-top:6px;font-size:0.7188rem;color:var(--faint);}
 .callout-actions{display:flex;gap:8px;flex-wrap:wrap;flex:none;align-items:center;}
 .empty-state{border:1px dashed var(--border-strong);background:var(--surface-2);padding:36px 22px;text-align:center;border-radius:10px;}
-.empty-mark{width:36px;height:36px;margin:0 auto 12px;border:0;background:url('/static/icons/spiderweb.svg') center/contain no-repeat;opacity:.35;}
+.empty-mark{width:44px;height:44px;margin:0 auto 12px;border:0;background:url('/static/icons/spider-face.svg') center/contain no-repeat;opacity:.16;}
 .empty-mark::after{display:none;}
 .empty-state h2{margin:0 0 7px;font-size:0.9375rem;}
 .empty-state p{margin:0 auto 14px;max-width:620px;color:var(--muted);font-size:0.7812rem;line-height:1.6;}

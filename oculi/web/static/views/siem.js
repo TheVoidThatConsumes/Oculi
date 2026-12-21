@@ -477,7 +477,13 @@ function edgeSection(state) {
   const networkBody = network ? `<div class="grid">${C.panel('Network event mix', C.bars(networkTypes), '', '<a href="#/hunting">Hunt network events</a>')}${C.panel('Application protocols', C.bars(networkProto))}</div><div class="grid">${C.panel('NIDS / NSM volume', C.histStacked((networkAgg.over_time && networkAgg.over_time.buckets) || []), '', '<a href="#/alerts">Open edge alerts</a>')}</div>` : C.panel('Network & NSM', C.emptyState('No network telemetry yet', 'Non-alert NIDS/NSM events have not arrived from the sensor. You can still query flows directly while you wait.', '<a class="btn" href="#/hunting">Open hunt</a>'));
   const deceptionBody = `<div class="grid">${C.panel('Honeypot listener', `<div class="kv">${C.kvRows([
     ['State', verdict.honey && verdict.honey.state, { state: true }],
-    ['Listeners', verdict.honey && verdict.honey.listeners],
+    ['Listeners', (() => {
+      const v = verdict.honey && verdict.honey.listeners;
+      if (Array.isArray(v)) {
+        return v.map((l) => `${(l && (l.service || l.name)) || 'listener'}${l && l.port ? ' :' + l.port : ''}${l && l.status ? ' ' + l.status : ''}`).join(' · ') || 'none';
+      }
+      return (v && typeof v === 'object') ? (Object.keys(v).join(' · ') || 'none') : v;
+    })()],
     ['Connections', verdict.honey && verdict.honey.connections],
     ['Last error', verdict.honey && verdict.honey.last_error],
   ])}</div>`)}${C.panel('Honeypot outcomes', honey.length ? C.bars(honey) : C.emptyState('No honeypot outcomes yet', 'Outcomes appear when the listener records a connection. An idle listener is normal on a quiet network.', '<a class="btn" href="#/events">Open events</a>'))}</div><div class="panel"><div class="panel-head"><div><div class="eyebrow">Deception contacts</div><h3>Honeypot peers</h3></div><div class="panel-action"><a href="#/events">Open events</a></div></div><table class="edgetable"><thead><tr><th scope="col">Peer</th><th scope="col">Event</th><th scope="col" class="num">Count</th><th scope="col">When</th></tr></thead><tbody>${peerRows}</tbody></table></div>`;

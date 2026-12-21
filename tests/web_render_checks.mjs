@@ -329,8 +329,10 @@ const alertsHtml = renderAlerts({
 });
 assert.ok(!alertsHtml.includes('<img'), 'alert signature emitted raw HTML');
 assert.ok(alertsHtml.includes('&lt;img'), 'alert signature did not escape');
-assert.ok(alertsHtml.indexOf('Alert queue') < alertsHtml.indexOf('Severity distribution'),
+assert.ok(alertsHtml.indexOf('Alert queue') < alertsHtml.indexOf('Top signatures'),
   'the queue should come before the summary panels');
+assert.ok(!alertsHtml.includes('Severity distribution'),
+  'the severity panel duplicates the KPI row and the filter pills');
 assert.ok(alertsHtml.includes('data-alert-status="open"'), 'missing status filter');
 assert.ok(/aria-pressed="true"[^>]*data-alert-status="open"/.test(alertsHtml),
   'the active status filter does not expose aria-pressed');

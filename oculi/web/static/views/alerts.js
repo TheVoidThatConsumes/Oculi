@@ -41,7 +41,6 @@ export function renderAlerts(state) {
   const statusCount = { open: openCount, ack: ackCounts.ack || 0, closed: ackCounts.closed || 0 };
 
   const kpis = SEVS.map((s) => C.stat(s, sev[s] || 0, { cls: SEV_COL[s], href: `#/alerts?sev=${s}` })).join('');
-  const sevBar = C.severityBar(SEVS.map((s) => ({ key: s, count: sev[s] || 0 })));
   const pills = SEVS.map((s) => `<span class="pill${a.severity === s ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${a.severity === s}" data-alert-sev="${s}">${s} ${sev[s] || 0}</span>`).join('');
   const sortPills = [['ts', 'Newest'], ['severity', 'Severity']]
     .map(([k, label]) => `<span class="pill${(a.sort || 'ts') === k ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${(a.sort || 'ts') === k}" data-alert-sort="${k}">${label}</span>`).join('');
@@ -101,12 +100,11 @@ export function renderAlerts(state) {
     </div>
     <div class="kpis">${C.stat('Alerts', summary.total || 0, { accent: true, href: '#/alerts' })}${kpis}</div>
     <div class="grid">
-      ${C.panel('Severity distribution', sevBar)}
       ${C.panel('Top signatures', top, '', '<a href="#/hunting?type=alert">Hunt signatures</a>')}
       ${C.panel('Filter', `<div class="pills">${pills}</div>
         <div class="activefilters"><button class="btn" type="button" data-alert-clear="1">Clear filters</button></div>
         ${summary.sampled && summary.sampled < summary.total ? `<div class="mnote">Severity/signature counts sample the latest <b>${summary.sampled}</b> of <b>${summary.total}</b> alerts.</div>` : ''}
-        <div class="mnote">Open: <b>${openCount}</b> · Acknowledged: <b>${ackCounts.ack || 0}</b> · Closed: <b>${ackCounts.closed || 0}</b></div>`)}
+`)}
     </div>`;
 }
 
