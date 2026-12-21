@@ -1782,6 +1782,10 @@ def _write_export(storage, out, fmt: str, index: str,
                 ("source", pa.string()), ("host", pa.string()),
                 ("tenant", pa.string()), ("event_json", pa.string()),
             ])
+            # Create the file owner-only first: the writer would use the
+            # process umask and a long export would be world-readable.
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.close(fd)
             parquet_writer = pq.ParquetWriter(str(tmp), parquet_schema)
         elif out:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

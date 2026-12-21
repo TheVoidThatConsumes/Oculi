@@ -641,7 +641,10 @@ def apply_to_config(draft: dict[str, Any],
                 "restart_required": False, "backup": None}
 
     probe = path.with_name(path.name + ".apply-probe")
-    probe.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    # The merged config can hold a DSN password: never create it readable.
+    fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(cfg, indent=2) + "\n")
     try:
         config_mod.load(probe)
     except Exception as exc:  # noqa: BLE001
@@ -651,8 +654,9 @@ def apply_to_config(draft: dict[str, Any],
 
     stamp = time.strftime("%Y%m%dT%H%M%SZ")
     backup = path.with_name(f"{path.name}.backup-{stamp}")
-    backup.write_bytes(path.read_bytes())
-    backup.chmod(0o600)
+    fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(path.read_bytes())
 
     tmp = path.with_name(path.name + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
