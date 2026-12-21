@@ -14,7 +14,7 @@ docker run -d --name "$NAME" \
   -e POSTGRES_PASSWORD=oculi-test \
   -e POSTGRES_DB=oculi \
   -p "127.0.0.1:${PORT}:5432" \
-  postgres:16 >/dev/null
+  postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a >/dev/null
 
 for _ in $(seq 1 60); do
   if docker exec "$NAME" psql -U postgres -d oculi -c 'SELECT 1' >/dev/null 2>&1; then

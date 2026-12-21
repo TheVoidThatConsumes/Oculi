@@ -50,7 +50,7 @@ def main() -> int:
         "docker", "run", "-d", "--name", NAME, "--cap-add=IPC_LOCK",
         "-e", "VAULT_DEV_ROOT_TOKEN_ID=" + TOKEN,
         "-p", "127.0.0.1:18200:8200",
-        "hashicorp/vault:1.18", "server", "-dev",
+        "hashicorp/vault:1.18@sha256:750bb37c1638fa194ab37053a81618c61bb0491ddec6fccac87c07a8e6cd8166", "server", "-dev",
         "-dev-listen-address=0.0.0.0:8200",
     ], check=True, capture_output=True)
     try:

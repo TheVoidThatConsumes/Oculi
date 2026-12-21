@@ -34,10 +34,6 @@ if [[ "${OCULI_BUILD_BINARIES:-0}" == "1" ]]; then
     signtool sign /fd SHA256 /f "${WINDOWS_CERT_PATH}" \
       ${WINDOWS_CERT_PASSWORD:+/p "${WINDOWS_CERT_PASSWORD}"} "${BIN}.exe"
   fi
-  if [[ -n "${GPG_KEY_ID:-}" ]]; then
-    gpg --batch --yes --armor --detach-sign \
-      --local-user "${GPG_KEY_ID}" "${BIN}"
-  fi
 fi
 
 cd "${DIST}"
@@ -49,7 +45,11 @@ else
   shasum -a 256 "${FILES[@]}" > SHA256SUMS
 fi
 if [[ -n "${GPG_KEY_ID:-}" ]]; then
-  gpg --batch --yes --armor --detach-sign \
-    --local-user "${GPG_KEY_ID}" SHA256SUMS
+  # verify-release.sh requires a detached signature for every artifact, not
+  # only the standalone binary and the checksum file.
+  for artifact in "${FILES[@]}" SHA256SUMS; do
+    gpg --batch --yes --armor --detach-sign \
+      --local-user "${GPG_KEY_ID}" "${artifact}"
+  done
 fi
 echo "artifacts: ${DIST}"
