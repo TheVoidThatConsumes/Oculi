@@ -160,7 +160,7 @@ tested recovery runbook.
 
 ## Project status
 
-Version 0.1. Current focus:
+Version 0.3.0. Current focus:
 
 - first-run experience and identity-provider integration
 - incident workflow and content lifecycle

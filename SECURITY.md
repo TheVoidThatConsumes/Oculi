@@ -12,6 +12,24 @@ reproduction, and the impact. Never include live passwords, tokens, keys, event
 data, or customer identifiers. If a credential was exposed, rotate it before
 sending the report.
 
+## What happens next
+
+- **Triage**: acknowledgement within 5 business days with a severity assessment
+  and a fix plan.
+- **Fix and advisory**: confirmed issues are fixed on the main branch and
+  published as an advisory (`OCULI-YYYY-NNNN`) with the affected versions,
+  impact and the fixed version.
+- **Disclosure**: coordinated with the reporter - normally within 90 days, or
+  as soon as a fix ships, whichever comes first.
+- **Credit**: reporters are credited unless they ask otherwise.
+
+Supported versions: the latest release receives fixes.
+
+| Version | Supported |
+|---|---|
+| 0.3.x | yes |
+| older | no |
+
 ## Scope
 
 This policy covers the Oculi server, agent, Web assets, and release packaging.
