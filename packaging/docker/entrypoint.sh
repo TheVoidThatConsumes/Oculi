@@ -29,7 +29,10 @@ fi
 PORT="${OCULI_PORT:-6006}"
 if [ -n "${OCULI_PUBLIC_HOST:-}" ]; then
   python /usr/local/bin/oculi-mintcert.py "$DATA" "$OCULI_PUBLIC_HOST"
-  python /usr/local/bin/oculi-tlsproxy.py "$DATA" "$PORT" &
+  # socat implements the correct half-close/TLS shutdown semantics that a
+  # hand-written proxy kept getting wrong.
+  socat -d OPENSSL-LISTEN:"$PORT",reuseaddr,fork,cert="$DATA/lan.crt",key="$DATA/lan.key",verify=0 \
+        OPENSSL-CONNECT:127.0.0.1:7777,cafile="$DATA/ca.crt",commonname=localhost &
   echo "oculi: https://${OCULI_PUBLIC_HOST} (TLS terminator on :$PORT)"
 fi
 exec oculi server --config "$DATA/server.json"

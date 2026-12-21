@@ -18,7 +18,10 @@ ENV PATH=/opt/venv/bin:$PATH \
     OCULI_DATA=/data \
     HOME=/data
 
-RUN groupadd --gid 10001 oculi \
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends socat \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --gid 10001 oculi \
  && useradd --uid 10001 --gid oculi --no-create-home \
       --shell /usr/sbin/nologin oculi
 
@@ -26,7 +29,6 @@ COPY --from=build /opt/venv /opt/venv
 WORKDIR /srv/oculi
 COPY --chown=oculi:oculi packaging/docker/entrypoint.sh /usr/local/bin/oculi-entrypoint
 COPY --chown=oculi:oculi packaging/docker/mintcert.py /usr/local/bin/oculi-mintcert.py
-COPY --chown=oculi:oculi packaging/docker/tlsproxy.py /usr/local/bin/oculi-tlsproxy.py
 RUN chmod 0755 /usr/local/bin/oculi-entrypoint \
  && mkdir -p /data && chown oculi:oculi /data
 
