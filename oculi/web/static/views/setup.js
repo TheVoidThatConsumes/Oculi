@@ -35,6 +35,11 @@ function plainRemote() {
   return location.protocol !== 'https:' && !['localhost', '127.0.0.1', '::1'].includes(host);
 }
 
+function val(id) {
+  const el = document.getElementById(id);
+  return el && el.value != null ? String(el.value) : '';
+}
+
 function checked(id) {
   const el = document.getElementById(id);
   return !!(el && el.checked);

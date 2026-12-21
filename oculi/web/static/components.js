@@ -209,7 +209,7 @@ export function histBars(buckets) {
   if (!buckets || !buckets.length) return empty('no events');
   const W = 560, H = 150, PL = 30, PB = 16, PT = 6, PR = 6, plotW = W - PL - PR, plotH = H - PT - PB;
   const max = Math.max(1, ...buckets.map((b) => b.count));
-  const bw = plotW / buckets.length; let bars = '', grid = '';
+  const bw = plotW / buckets.length; let bars = '', grid = '', lastTick = null;
   buckets.forEach((b, i) => {
     const bh = (b.count / max) * plotH;
     bars += `<rect x="${(PL + i * bw + 1).toFixed(1)}" y="${(PT + plotH - bh).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="var(--primary)" opacity="0.9" data-tip="${esc(b.key)}: ${b.count}"><title>${esc(b.key)}: ${b.count}</title></rect>`;

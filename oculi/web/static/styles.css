@@ -1478,7 +1478,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .bulkbar .bulkfield{display:inline-flex;align-items:center;gap:6px;font-weight:600;}
 .bulkbar .bulkfield .search{height:26px;min-width:120px;padding:0 8px;}
 .vpn-qr{display:flex;justify-content:center;margin:4px 0 12px;}
-.vpn-qr svg{width:220px;height:220px;background:#fff;padding:8px;border-radius:8px;}
+.vpn-qr svg,.vpn-qr img{width:220px;height:220px;background:#fff;padding:8px;border-radius:8px;}
 
 /* Alert queue: one-line signature with an entity sub-line. */
 .alert-cell{min-width:0;}

@@ -107,7 +107,7 @@ function groupedBody(state) {
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.min(Math.max(0, Number(state.casePage) || 0), pages - 1);
   const visible = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const rows = visible.map((g) => `<tr data-cidx="${filtered.indexOf(g)}" tabindex="0" title="Open grouped alert case">
+  const rows = visible.map((g) => `<tr data-cidx="${(state.cases || []).indexOf(g)}" tabindex="0" title="Open grouped alert case">
       <td data-label="Severity">${C.severityBadge(g.severity || 'INFO')}</td>
       <td class="ti" data-label="Group">${C.esc(g.title)}</td>
       <td class="dim" data-label="Host">${C.esc(g.host || '')}</td>

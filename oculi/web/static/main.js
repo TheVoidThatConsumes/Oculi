@@ -790,7 +790,9 @@ function wireSortHeaders(root) {
   const sort = s().sort || {};
   root.querySelectorAll('th[data-k]').forEach((th) => {
     th.tabIndex = 0;
-    th.setAttribute('aria-sort', th.dataset.k === sort.key
+    // The timestamp column is data-k="ts" but the store calls it "timestamp".
+    const key = th.dataset.k === 'ts' ? 'timestamp' : th.dataset.k;
+    th.setAttribute('aria-sort', key === sort.key
       ? (sort.dir < 0 ? 'descending' : 'ascending') : 'none');
   });
 }
@@ -1191,16 +1193,20 @@ function wireMap() {
   }, { passive: false });
   let drag = null;
   svg.addEventListener('mousedown', (e) => { drag = { x: e.clientX, y: e.clientY, cx: mapView.cx, cy: mapView.cy, moved: false }; svg.style.cursor = 'grabbing'; });
-  window.addEventListener('mousemove', (e) => { if (!drag) return; const r = svg.getBoundingClientRect(); const W = 760, H = 360, s = mapView.s;
+  if (window._mapMove) window.removeEventListener('mousemove', window._mapMove);
+  if (window._mapUp) window.removeEventListener('mouseup', window._mapUp);
+  window._mapMove = (e) => { if (!drag) return; const r = svg.getBoundingClientRect(); const W = 760, H = 360, scale = mapView.s;
     if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
-    mapView.cx = drag.cx - (e.clientX - drag.x) * (W / s) / r.width; mapView.cy = drag.cy - (e.clientY - drag.y) * (H / s) / r.height; applyMap(); });
-  window.addEventListener('mouseup', () => {
+    mapView.cx = drag.cx - (e.clientX - drag.x) * (W / scale) / r.width; mapView.cy = drag.cy - (e.clientY - drag.y) * (H / scale) / r.height; applyMap(); };
+  window._mapUp = () => {
     if (drag && drag.moved) {
       svg._suppressClick = true;
       setTimeout(() => { svg._suppressClick = false; }, 0);
     }
     drag = null; svg.style.cursor = 'grab';
-  });
+  };
+  window.addEventListener('mousemove', window._mapMove);
+  window.addEventListener('mouseup', window._mapUp);
 }
 let wyrmActiveTab = 'overview';
 
@@ -1312,7 +1318,9 @@ function syncOverlayHistory() {
     history.pushState({ overlay: true }, '');
   } else if (!open && overlayEntry) {
     overlayEntry = false;
-    history.back();  // popstate sees nothing open and does nothing
+    // A hash link that closed the overlay pushed its own entry; going back
+    // here would undo the navigation the operator just made.
+    if (history.state && history.state.overlay) history.back();
   }
 }
 window.addEventListener('popstate', () => {
@@ -1330,7 +1338,9 @@ function canBackgroundRefresh() {
   const active = document.activeElement;
   if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return false;
   if (document.querySelector('dialog[open], #flyout:not([hidden])')) return false;
-  if (document.querySelector('#app details[open], #app [aria-expanded="true"]')) return false;
+  // Panel toggles start expanded, so aria-expanded alone would always block
+  // the refresh; an open details section is the real "operator is working".
+  if (document.querySelector('#app details[open]')) return false;
   return true;
 }
 function scheduleReload() {
