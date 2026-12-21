@@ -70,7 +70,7 @@ export function renderAlerts(state) {
       <button class="btn" type="button" data-alert-bulk-clear="1">Clear selection</button>
     </div>`;
 
-  const top = (summary.signatures || []).slice(0, 12).map((s) => `<div class="bar apivot" data-alert-sig="${C.esc(s.signature)}" title="Hunt this signature">
+  const top = (summary.signatures || []).slice(0, 12).map((s) => `<div class="bar apivot" role="button" tabindex="0" data-alert-sig="${C.esc(s.signature)}" title="Hunt this signature">
     <span class="nm">${C.esc(s.signature)}</span><span class="tk"><span class="fl" style="width:${Math.round((s.count / Math.max(1, summary.signatures[0].count)) * 100)}%"></span></span><span class="vl">${s.count}</span></div>`).join('') || C.empty('no signatures');
 
   const rows = hits.map((ev, i) => {

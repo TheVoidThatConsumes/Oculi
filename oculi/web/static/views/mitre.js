@@ -22,7 +22,7 @@ export function renderMitre(state) {
   const cols = tactics.map((t) => {
     const cells = (t.techniques || []).map((x) => {
       const sig = (x.signatures && x.signatures[0] && x.signatures[0].signature) || '';
-      return `<div class="mtech" data-mitre-sig="${C.esc(sig)}" title="${C.esc(sig)}">
+      return `<div class="mtech" role="button" tabindex="0" data-mitre-sig="${C.esc(sig)}" title="${C.esc(sig)}">
         <div class="mid">${C.esc(x.id)}</div><div class="mname">${C.esc(x.name)}</div><div class="mct">${x.count}</div>
       </div>`;
     }).join('');

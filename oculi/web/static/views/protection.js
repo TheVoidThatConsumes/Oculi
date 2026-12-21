@@ -866,8 +866,8 @@ function openKitRequestDialog() {
     </div>
     <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
       <div class="form-grid">
-        ${C.field({ id: 'reauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password' })}
-        ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
+        ${C.field({ id: 'kitReauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password' })}
+        ${C.field({ id: 'kitReauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
       </div>
     </fieldset>
     <div id="kitRequestError" class="form-error" role="alert"></div>`;
@@ -880,7 +880,7 @@ function openKitRequestDialog() {
   btn.addEventListener('click', async () => {
     const err = document.getElementById('kitRequestError');
     if (val('kitConfirm') !== 'REVEAL') { if (err) err.textContent = 'Type exactly: REVEAL'; return; }
-    const reauth = { password: val('reauthPassword'), otp: val('reauthOtp') };
+    const reauth = { password: val('kitReauthPassword'), otp: val('kitReauthOtp') };
     btn.disabled = true; btn.textContent = 'Requesting…';
     const res = await api.requestRecoveryKit(reauth);
     if (res.ok) {
@@ -912,8 +912,8 @@ function openRestoreDialog(snapshot) {
     <label class="checkline" for="restoreAck"><input type="checkbox" id="restoreAck"><span>I have a current backup and an offline recovery kit.</span></label>
     <fieldset class="fieldset"><legend>Re-authenticate as administrator</legend>
       <div class="form-grid">
-        ${C.field({ id: 'reauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password' })}
-        ${C.field({ id: 'reauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
+        ${C.field({ id: 'restoreReauthPassword', label: 'Your current password (optional for a fresh SSO session)', type: 'password', optional: true, autocomplete: 'current-password' })}
+        ${C.field({ id: 'restoreReauthOtp', label: 'Authenticator code', type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', optional: true })}
       </div>
     </fieldset>
     <div id="restoreError" class="form-error" role="alert"></div>`;
@@ -927,7 +927,7 @@ function openRestoreDialog(snapshot) {
     const err = document.getElementById('restoreError');
     if (val('restoreConfirm') !== phrase) { if (err) err.textContent = `Type exactly: ${phrase}`; return; }
     if (!checked('restoreAck')) { if (err) err.textContent = 'Confirm that you have a current backup and an offline recovery kit.'; return; }
-    const reauth = { password: val('reauthPassword'), otp: val('reauthOtp') };
+    const reauth = { password: val('restoreReauthPassword'), otp: val('restoreReauthOtp') };
     btn.disabled = true; btn.textContent = 'Starting…';
     const res = await api.restoreProtection(snapshot.id, phrase, reauth);
     if (res.ok) {

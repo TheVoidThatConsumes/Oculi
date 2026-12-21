@@ -347,7 +347,7 @@ function edgeSection(state) {
     const alert = ((matching[0] || {}).data || {}).alert || {};
     const last = matching.map((ev) => ev.timestamp).filter(Boolean).sort().pop();
     const label = wyrmSev(alert);
-    return `<tr class="pivot" data-pivot-field="data.alert.signature" data-pivot-value="${C.esc(sig.key)}">
+    return `<tr class="pivot" tabindex="0" data-pivot-field="data.alert.signature" data-pivot-value="${C.esc(sig.key)}">
       <td><span class="wyrm-sev ${C.esc(label.toLowerCase())}">${C.esc(label)}</span></td>
       <td>${C.esc(sig.key)}</td><td class="dim">${C.esc(alert.category || 'not reported')}</td>
       <td class="dim">${C.esc(last ? timeAgo(last) : 'not reported')}</td>

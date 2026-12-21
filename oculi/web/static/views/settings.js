@@ -577,21 +577,21 @@ function dangerPage(state) {
         id: 'danger-erase', title: 'Erase local event data', level: 2,
         body: '<p>Removes stored events and cases from this Oculi deployment. Protection snapshots are separate and are not deleted by this action.</p>',
         disabled: erase !== 'yes',
-        reason: 'The connected control plane does not advertise a data-erasure endpoint. No request will be sent.',
+        reason: 'Data erasure is not implemented in this build, so the control stays disabled regardless of what the control plane advertises. No request will be sent.',
         actions: `<button type="button" class="btn danger" disabled>Erase all event data</button>`,
       })}
       ${C.dangerZone({
         id: 'danger-sessions', title: 'Revoke all sessions', level: 2,
         body: '<p>Forces every signed-in administrator and analyst to authenticate again. Use this after a credential or device loss.</p>',
         disabled: sessions !== 'yes',
-        reason: 'Session revocation is not advertised by this control plane. Sign out individually from the account menu instead.',
+        reason: 'Revoking all sessions is not implemented in this build. Sign out individually from the account menu instead.',
         actions: '<button type="button" class="btn danger" disabled>Revoke sessions</button>',
       })}
     </div>
     <div class="panel"><h2>Why these controls are disabled</h2>
-      <p class="dim">A danger-zone button is enabled only when the server explicitly reports the capability. A missing capability is
-        treated as unavailable, not as permission. Destructive operations also require a specific confirmation phrase and a fresh
-        re-authentication; the server remains the authority for both checks.</p>
+      <p class="dim">These operations are not implemented in this build, so their buttons stay disabled even when the server
+        reports the capability. A missing capability is treated as unavailable, not as permission. Destructive operations would
+        also require a specific confirmation phrase and a fresh re-authentication; the server remains the authority for both checks.</p>
       <div class="cap-list">
         ${C.capabilityRow('Data erasure', erase)}
         ${C.capabilityRow('Session revocation', sessions)}
@@ -680,6 +680,13 @@ export async function loadStatusData(force = false) {
       const [status, audit, detections] = await Promise.all([
         api.status(), api.audit(50), api.detections(),
       ]);
+      // The api helpers return null on failure instead of throwing, so the
+      // catch below never sees it: keep last-known data and say it failed.
+      if (!status) {
+        store.set({ statusError: 'Server status is unavailable. Showing last known data.',
+                    statusAt: Date.now() });
+        return;
+      }
       store.set({ status, audit, detections, statusAt: Date.now(), statusError: null });
     } catch (e) {
       // Keep last-known data instead of presenting a failed fetch as zeros.
