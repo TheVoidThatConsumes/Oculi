@@ -153,8 +153,10 @@ class SAMLClient:
         if signed is None:
             raise SAMLError("SAML response was not signed")
         if signed.tag == f"{{{NS_SAML}}}Assertion":
+            # Only the assertion is signed: the surrounding Response is
+            # attacker-controlled and must carry no authority.
             assertion = signed
-            response = root
+            response = None
         else:
             response = signed
             assertion = response.find(f".//{{{NS_SAML}}}Assertion")
@@ -165,19 +167,24 @@ class SAMLClient:
             found = node.find(path)
             return found.text.strip() if found is not None and found.text else ""
 
-        status = response.find(
-            f".//{{{NS_SAMLP}}}StatusCode")
-        if status is None or not str(status.get("Value", "")).endswith(
-                ":Success"):
-            raise SAMLError("SAML authentication was not successful")
-        if text(response, f"{{{NS_SAML}}}Issuer") != self.idp_entity_id:
-            raise SAMLError("SAML issuer mismatch")
+        if response is not None:
+            status = response.find(f".//{{{NS_SAMLP}}}StatusCode")
+            if status is None or not str(status.get("Value", "")).endswith(
+                    ":Success"):
+                raise SAMLError("SAML authentication was not successful")
+            if text(response, f"{{{NS_SAML}}}Issuer") != self.idp_entity_id:
+                raise SAMLError("SAML issuer mismatch")
         if text(assertion, f"{{{NS_SAML}}}Issuer") != self.idp_entity_id:
             raise SAMLError("SAML assertion issuer mismatch")
-        response_in_response_to = response.get("InResponseTo")
-        if response_in_response_to not in (None, request_id):
+        response_in_response_to = (response.get("InResponseTo")
+                                   if response is not None else None)
+        if (response_in_response_to is not None
+                and response_in_response_to != request_id):
             raise SAMLError("SAML InResponseTo mismatch")
-        if response.get("Destination") not in (None, self.acs_url):
+        response_destination = (response.get("Destination")
+                                if response is not None else None)
+        if (response_destination is not None
+                and response_destination != self.acs_url):
             raise SAMLError("SAML destination mismatch")
         conditions = assertion.find(f"{{{NS_SAML}}}Conditions")
         if conditions is None:
@@ -202,13 +209,21 @@ class SAMLClient:
             f"{{{NS_SAML}}}SubjectConfirmationData")
         if confirmation is None:
             raise SAMLError("SAML subject confirmation is missing")
-        if confirmation.get("Recipient") not in (None, self.acs_url):
+        confirmation_recipient = confirmation.get("Recipient")
+        if (confirmation_recipient is not None
+                and confirmation_recipient != self.acs_url):
             raise SAMLError("SAML recipient mismatch")
         confirmation_in_response_to = confirmation.get("InResponseTo")
-        if confirmation_in_response_to not in (None, request_id):
+        if (confirmation_in_response_to is not None
+                and confirmation_in_response_to != request_id):
             raise SAMLError("SAML subject InResponseTo mismatch")
-        if response_in_response_to is None and confirmation_in_response_to is None:
+        # Binding checks must be satisfied by *signed* data: an unsigned
+        # Response cannot supply them.
+        if (response_in_response_to is None
+                and confirmation_in_response_to is None):
             raise SAMLError("SAML response has no InResponseTo")
+        if confirmation_recipient is None and response_destination is None:
+            raise SAMLError("SAML response has no destination")
         not_after = confirmation.get("NotOnOrAfter")
         if not_after:
             try:
@@ -217,6 +232,9 @@ class SAMLClient:
                     raise SAMLError("SAML subject confirmation has expired")
             except ValueError as exc:
                 raise SAMLError("SAML subject time is invalid") from exc
+        if (conditions.get("NotOnOrAfter") is None
+                and confirmation.get("NotOnOrAfter") is None):
+            raise SAMLError("SAML assertion has no expiry")
 
         attributes: dict[str, str] = {}
         for attr in assertion.findall(f".//{{{NS_SAML}}}Attribute"):

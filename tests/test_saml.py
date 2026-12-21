@@ -204,3 +204,49 @@ def test_saml_rejects_wrong_audience_and_expired_assertion():
         client.verify_response(
             _response(key, pem, not_after="2020-01-01T00:00:00Z",
                       request_id=request_id), request_id)
+
+
+
+def test_unsigned_response_cannot_supply_binding_fields():
+    """A captured signed assertion must not be replayed in a forged Response.
+
+    The assertion is signed on its own (exclusive c14n, as an IdP that signs
+    only the assertion would), then wrapped in an unsigned Response that claims
+    the InResponseTo the assertion itself does not carry.
+    """
+    key, pem = _cert()
+    client = _client(pem)
+    assertion = etree.fromstring(b"""
+    <saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+      ID="_assertion" Version="2.0" IssueInstant="2026-12-03T00:00:00Z">
+      <saml:Issuer>https://idp.example</saml:Issuer>
+      <saml:Subject>
+        <saml:NameID>alice</saml:NameID>
+        <saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">
+          <saml:SubjectConfirmationData Recipient="https://oculi.example/auth/saml/acs"
+            NotOnOrAfter="2030-01-01T00:00:00Z"/>
+        </saml:SubjectConfirmation>
+      </saml:Subject>
+      <saml:Conditions NotBefore="2020-01-01T00:00:00Z" NotOnOrAfter="2030-01-01T00:00:00Z">
+        <saml:AudienceRestriction><saml:Audience>urn:oculi:sp</saml:Audience></saml:AudienceRestriction>
+      </saml:Conditions>
+    </saml:Assertion>
+    """)
+    signed = XMLSigner(
+        method=methods.enveloped,
+        c14n_algorithm="http://www.w3.org/2001/10/xml-exc-c14n#",
+        signature_algorithm="rsa-sha256", digest_algorithm="sha256",
+    ).sign(assertion, key=key, cert=pem)
+    forged = etree.fromstring(b"""
+    <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
+      xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+      ID="_forged" Version="2.0" IssueInstant="2026-12-03T00:00:00Z"
+      Destination="https://oculi.example/auth/saml/acs" InResponseTo="_req">
+      <saml:Issuer>https://idp.example</saml:Issuer>
+      <samlp:Status><samlp:StatusCode
+        Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+    </samlp:Response>
+    """)
+    forged.append(signed)
+    with pytest.raises(SAMLError, match="InResponseTo"):
+        client.verify_response(etree.tostring(forged), "_req")
