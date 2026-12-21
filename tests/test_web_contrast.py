@@ -57,3 +57,42 @@ def test_non_text_indicators_meet_aa():
     failures = [(fg, bg, round(ratio(fg, bg), 2))
                 for fg, bg in NON_TEXT_PAIRS if ratio(fg, bg) < 3.0]
     assert not failures, f"non-text contrast below 3:1: {failures}"
+
+
+# Colour-vision deficiency: severity colours must stay apart by lightness
+# when hue collapses (Machado 2009 simulation matrices).
+_DEUTAN = [[0.367322, 0.860646, -0.227968],
+           [0.280085, 0.672501, 0.047413],
+           [-0.011820, 0.042940, 0.968881]]
+_PROTAN = [[0.152286, 1.052583, -0.204868],
+           [0.114503, 0.786281, 0.099216],
+           [-0.003882, -0.048116, 1.051998]]
+
+
+def _linear(hex_value: str) -> list[float]:
+    channels = [int(hex_value[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    return [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+            for v in channels]
+
+
+def _simulated(hex_value: str, matrix) -> float:
+    rgb = _linear(hex_value)
+    out = [sum(k * v for k, v in zip(row, rgb)) for row in matrix]
+    return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]
+
+
+def _pair(a: float, b: float) -> float:
+    high, low = sorted((a, b), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_severity_colours_stay_apart_under_cvd():
+    import itertools
+    severity = ["crit", "high", "med", "low", "info"]
+    worst = 99.0
+    for a, b in itertools.combinations(severity, 2):
+        worst = min(worst, _pair(_lum(VARS[a]), _lum(VARS[b])))
+        for matrix in (_DEUTAN, _PROTAN):
+            worst = min(worst, _pair(_simulated(VARS[a], matrix),
+                                    _simulated(VARS[b], matrix)))
+    assert worst >= 1.15, f"severity colours collapse under CVD: {worst:.2f}"
