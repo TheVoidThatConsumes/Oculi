@@ -2654,34 +2654,37 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     pass
             valid.append(ev)
 
-        if tenant is not None and not is_admin:
-            quota = self._tenant_quota(tenant)
-            batch_count = sum(
-                1 for ev in valid
-                if str(ev.get("tenant") or "default") == tenant)
-            if quota and (self.storage.count_tenant_events(tenant)
-                          + batch_count > quota):
-                self._json(429, {
-                    "error": "tenant event quota exceeded",
-                    "tenant": tenant,
-                    "limit": quota,
-                }, {"Retry-After": "60"})
-                return
+        # The quota check and the write share one critical section:
+        # otherwise two parallel batches both pass the check.
+        with self._ingest_lock:
+            if tenant is not None and not is_admin:
+                quota = self._tenant_quota(tenant)
+                batch_count = sum(
+                    1 for ev in valid
+                    if str(ev.get("tenant") or "default") == tenant)
+                if quota and (self.storage.count_tenant_events(tenant)
+                              + batch_count > quota):
+                    self._json(429, {
+                        "error": "tenant event quota exceeded",
+                        "tenant": tenant,
+                        "limit": quota,
+                    }, {"Retry-After": "60"})
+                    return
 
-        # One transaction for the whole batch: per-event commits force a WAL
-        # fsync per event and dominate ingest latency on slow disks.
-        try:
-            rowids = self.storage.insert_many(valid)
-        except sqlite3.OperationalError as exc:
-            # A full disk is a retryable server condition, not a reason to
-            # drop the connection: tell the agent so it can back off and keep
-            # its spool instead of treating this as an ambiguous transport
-            # failure.
-            if "full" not in str(exc).lower():
-                raise
-            self._json(507, {"error": "storage is full; event was not stored",
-                             "detail": str(exc)[:200]})
-            return
+            # One transaction for the whole batch: per-event commits force a WAL
+            # fsync per event and dominate ingest latency on slow disks.
+            try:
+                rowids = self.storage.insert_many(valid)
+            except sqlite3.OperationalError as exc:
+                # A full disk is a retryable server condition, not a reason to
+                # drop the connection: tell the agent so it can back off and keep
+                # its spool instead of treating this as an ambiguous transport
+                # failure.
+                if "full" not in str(exc).lower():
+                    raise
+                self._json(507, {"error": "storage is full; event was not stored",
+                                 "detail": str(exc)[:200]})
+                return
         for ev, rowid in zip(valid, rowids):
             if not rowid:
                 duplicates += 1
