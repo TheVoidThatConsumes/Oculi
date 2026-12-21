@@ -184,6 +184,7 @@ Operator documentation - what you run:
 | [Control plane](docs/CONTROL-PLANE.md) | Setup, identity, protection, jobs, and recovery kit |
 | [PostgreSQL](docs/POSTGRES.md) | Production storage, indexes, retention, and restore |
 | [Offline install](docs/OFFLINE-INSTALL.md) | Air-gapped packages and container archives |
+| [Registry publication](docs/REGISTRY.md) | GHCR mirror, LAN zot registry, digest verification |
 | [Encryption](docs/ENCRYPTION.md) | Payload encryption and key management |
 | [Key separation](docs/KEY-SEPARATION.md) | Key inventory, ownership, and recovery blast radius |
 | [Ingest contract](docs/INGEST-CONTRACT.md) | Event schema and validation |

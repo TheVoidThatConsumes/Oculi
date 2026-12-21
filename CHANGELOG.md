@@ -19,6 +19,10 @@ latest release is the supported version (`SECURITY.md`).
 
 ### Added
 
+- Container publication: `packaging/publish-image.sh` pushes the image,
+  records the manifest digest and GPG-signs the record; the release workflow
+  publishes amd64+arm64 images to GHCR on a tag; `packaging/zot/` is a tested
+  LAN registry template (see `docs/REGISTRY.md`).
 - `oculi demo`: a throwaway instance with a day of sample telemetry, on its own
   ports and its own database, so a first run is not an empty console.
 - `oculi upgrade`: backup, config migration (dry run first) and an optional
