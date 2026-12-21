@@ -690,3 +690,66 @@ def test_backup_failure_keeps_the_previous_dump(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="pg_dump failed"):
         s.backup(out)
     assert out.read_bytes() == b"previous good backup"
+
+
+def test_postgres_cli_restore_round_trips(pg, tmp_path: Path):
+    """`oculi restore` replaces a live database, partitions included."""
+    import argparse
+    import json
+
+    from oculi import cli
+    from oculi.pgstorage import (PostgresStorage, find_pg_restore,
+                                 postgres_server_major)
+
+    admin_dsn, _ = pg
+    try:
+        find_pg_restore(postgres_server_major(admin_dsn))
+    except RuntimeError:
+        pytest.skip("no pg_restore client matching the server major")
+
+    db = "oculi_restore_" + uuid.uuid4().hex[:8]
+    with psycopg.connect(admin_dsn, autocommit=True) as con:
+        con.execute(f'CREATE DATABASE "{db}"')
+    target = admin_dsn.rsplit("/", 1)[0] + "/" + db
+    try:
+        schema = (ROOT / "enterprise/postgres/schema.sql").read_text()
+        with psycopg.connect(target, autocommit=True,
+                            cursor_factory=psycopg.ClientCursor) as con:
+            con.execute(schema)
+
+        def event(i):
+            return {"id": f"restore-{i}", "event_type": "dns",
+                    "source": "drill", "host": "h",
+                    "timestamp": "2026-12-21T12:00:00Z", "tenant": "t-r",
+                    "data": {"n": i}}
+
+        s = PostgresStorage(target, envelope=_cipher(tmp_path))
+        try:
+            for i in range(7):
+                assert s.insert(event(i)) > 0
+            dump = s.backup(tmp_path / "oculi.dump")
+            for i in range(7, 10):
+                assert s.insert(event(i)) > 0
+            assert s.count_tenant_events("t-r") == 10
+        finally:
+            s.close()
+
+        cfg = tmp_path / "server.json"
+        cfg.write_text(json.dumps({"storage": {"backend": "postgres",
+                                               "dsn": target}}))
+        # Restore the 7-event dump over the 10-event database.
+        assert cli._cmd_restore(argparse.Namespace(
+            config=str(cfg), from_path=str(dump), yes=True)) == 0
+        assert list(tmp_path.glob("pre-restore-*.dump")), \
+            "restore left no safety copy"
+
+        s = PostgresStorage(target, envelope=_cipher(tmp_path))
+        try:
+            assert s.count_tenant_events("t-r") == 7
+            assert sorted(e["data"]["n"] for e in s.query(event_type="dns")) \
+                == list(range(7))
+        finally:
+            s.close()
+    finally:
+        with psycopg.connect(admin_dsn, autocommit=True) as con:
+            con.execute(f'DROP DATABASE IF EXISTS "{db}" WITH (FORCE)')

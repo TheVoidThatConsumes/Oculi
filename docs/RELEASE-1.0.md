@@ -23,11 +23,29 @@ box below is checked with evidence linked from this file.
   _Verified 2026-12-21: `oculi upgrade` on a scratch SQLite instance took its
   backup, ran the migration dry run, applied it and exited 0. A fresh
   `pip install` is still blocked on PyPI publication._
-- [ ] **Backup and restore drill.** A backup is restored into a scratch
+- [x] **Backup and restore drill.** A backup is restored into a scratch
   instance on both backends, including the pre-restore safety copy.
   _Verified 2026-12-21 on SQLite: a 240-event scratch instance was backed up
-  (495 KB) and restored to exactly 240 events. The Postgres half is still
-  open._
+  (495 KB) and restored to exactly 240 events. Postgres, same day: a 240-event
+  database was backed up (189 KB) and restored with `oculi restore` over a
+  7-event database - 240 events after, none stale, the encrypted sample
+  decrypted, and the pre-restore safety dump written. The drill ran on
+  `postgres:18` because this host only has the 18 client (no sudo to install
+  16); `oculi restore` refuses a client/server major mismatch by design. It
+  also exposed a real bug: `pg_restore --clean` cannot drop inherited
+  partition constraints, so the restore now resets the public schema instead
+  (regression test: `test_postgres_cli_restore_round_trips`, which skips
+  without a matching client)._
+
+  Postgres procedure:
+  1. Start `postgres:16` and apply `enterprise/postgres/schema.sql`.
+  2. Open a scratch `PostgresStorage` with a throwaway envelope, insert a
+     known number of events, and `backup(<file>)`.
+  3. `pg_restore --clean --if-exists` the dump into a second database with
+     the same schema, then count the rows.
+  4. Record: events before, events after, dump size, and the exact commands.
+     The restore must also be preceded by the CLI's automatic pre-restore
+     dump (see `oculi restore`).
 
   Postgres procedure (not yet executed):
   1. Start `postgres:16` and apply `enterprise/postgres/schema.sql`.

@@ -1809,14 +1809,15 @@ def _cmd_restore(args) -> int:
         except Exception as exc:
             print(f"restore: {exc}", file=sys.stderr)
             return 1
+        import psycopg
         try:
-            # Validate the archive before --clean drops any live objects.
+            # Validate the archive before the live schema is reset.
             subprocess.run([restore_bin, "--list", str(archive)],
                            check=True, stdout=subprocess.DEVNULL,
                            stderr=subprocess.PIPE)
             env, database = pg_connection_env(dsn)
-            # --clean drops live objects before restoring; keep a dump of the
-            # current database so a bad archive is never a one-way door.
+            # The restore replaces live objects; keep a dump of the current
+            # database so a bad archive is never a one-way door.
             import time as _time
             safe = Path(args.config).expanduser().parent / (
                 "pre-restore-" + _time.strftime('%Y%m%dT%H%M%SZ') + ".dump")
@@ -1828,11 +1829,17 @@ def _cmd_restore(args) -> int:
                  "--file", str(safe), database],
                 check=True, env=env, stderr=subprocess.PIPE)
             print(f"previous database: {safe}")
+            # pg_restore --clean cannot drop inherited partition constraints
+            # ("cannot drop inherited constraint ... of relation events_*"),
+            # so reset the public schema and restore into it instead.
+            with psycopg.connect(dsn) as con:
+                con.execute("DROP SCHEMA IF EXISTS public CASCADE")
+                con.execute("CREATE SCHEMA public")
             subprocess.run(
-                [restore_bin, "--clean", "--if-exists", "--no-owner",
-                 "--no-acl", "-d", database, str(archive)],
+                [restore_bin, "--no-owner", "--no-acl",
+                 "-d", database, str(archive)],
                 check=True, env=env)
-        except (OSError, subprocess.CalledProcessError) as exc:
+        except (OSError, subprocess.CalledProcessError, psycopg.Error) as exc:
             print(f"restore failed: {exc}", file=sys.stderr)
             return 1
         print("restore: PostgreSQL database restored")

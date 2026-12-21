@@ -1,6 +1,7 @@
 """Shared fixtures for the test suite."""
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 import subprocess
@@ -20,6 +21,7 @@ def pg():
     if subprocess.run(["docker", "info"], capture_output=True).returncode:
         pytest.skip("docker daemon unavailable")
     name = "oculi-pgstorage-" + uuid.uuid4().hex[:8]
+    image = os.environ.get("OCULI_PG_IMAGE", "postgres:16")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = int(probe.getsockname()[1])
@@ -27,7 +29,7 @@ def pg():
         ["docker", "run", "-d", "--name", name,
          "-e", "POSTGRES_PASSWORD=oculi-test",
          "-e", "POSTGRES_DB=oculi",
-         "-p", f"127.0.0.1:{port}:5432", "postgres:16"],
+         "-p", f"127.0.0.1:{port}:5432", image],
         check=True, capture_output=True)
     try:
         for _ in range(60):
