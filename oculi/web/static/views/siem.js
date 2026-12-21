@@ -460,7 +460,9 @@ function edgeSection(state) {
     </section>
     <section class="wyrm-queue panel">
       <div class="panel-head"><div><div class="eyebrow">Attention queue</div><h3>${groups.length} edge groups</h3></div><div class="panel-action"><a href="#/alerts">Open all alerts</a></div></div>
-      <table class="edgetable"><thead><tr><th>Severity</th><th>Domain</th><th>Group</th><th>Category</th><th>Count</th><th>Last seen</th><th>Actions</th></tr></thead><tbody>${queueRows}</tbody></table>
+      ${groups.length
+        ? `<table class="edgetable"><thead><tr><th>Severity</th><th>Domain</th><th>Group</th><th>Category</th><th>Count</th><th>Last seen</th><th>Actions</th></tr></thead><tbody>${queueRows}</tbody></table>`
+        : '<div class="empty">No edge alert groups in this window. This is not a clean bill of health; check the System tab.</div>'}
     </section>
     <section class="wyrm-lanes">
       ${wyrmLane('wireless', 'Wireless & RF', wirelessTone, `${signatures.length} signatures · ${bssids.length} BSSIDs · ${rf.length} RF observations`, [], '#/alerts')}
