@@ -20,8 +20,14 @@ box below is checked with evidence linked from this file.
   working console on the supported matrix, and `oculi upgrade` moves a 0.3.x
   deployment forward with its backup taken and its config migrated - or rolled
   back - with the session intact.
+  _Verified 2026-12-21: `oculi upgrade` on a scratch SQLite instance took its
+  backup, ran the migration dry run, applied it and exited 0. A fresh
+  `pip install` is still blocked on PyPI publication._
 - [ ] **Backup and restore drill.** A backup is restored into a scratch
   instance on both backends, including the pre-restore safety copy.
+  _Verified 2026-12-21 on SQLite: a 240-event scratch instance was backed up
+  (495 KB) and restored to exactly 240 events. The Postgres half is still
+  open._
 - [ ] **Tests.** The full Python suite and the render checks pass on the
   release commit; the TLS context, SAML replay, tenant isolation and role maps
   are covered by tests (not only by review).
