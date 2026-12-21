@@ -15,7 +15,7 @@ import threading
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
@@ -68,6 +68,17 @@ def _claim_values(claims: dict, path: str) -> list[str]:
                 if item is not None and str(item).strip()]
     text = str(node).strip()
     return [text] if text else []
+
+
+class _CheckedRedirect(HTTPRedirectHandler):
+    """Reject a redirect the original request could not have targeted."""
+
+    def __init__(self, check):
+        self._check = check
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._check(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class OIDCClient:
@@ -127,8 +138,11 @@ class OIDCClient:
             body = urlencode(data).encode()
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         req = Request(url, data=body, headers=headers)
+        # Every redirect hop is validated before it is followed; the post-check
+        # below alone would be too late.
+        opener = build_opener(_CheckedRedirect(self._check_url))
         try:
-            with urlopen(req, timeout=self.timeout) as resp:
+            with opener.open(req, timeout=self.timeout) as resp:
                 if resp.status != 200:
                     raise OIDCError(f"provider returned HTTP {resp.status}")
                 self._check_url(resp.geturl())

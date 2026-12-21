@@ -488,3 +488,33 @@ def test_identity_maps_configured_role_names():
     fallback = client.identity({"sub": "s2", "preferred_username": "y",
                                 "realm_access": {"roles": ["unrelated"]}})
     assert fallback["role"] == "viewer"
+
+
+def test_fetch_rejects_a_redirect_to_an_untrusted_host():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", "http://example.com/steal")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = OIDCClient({
+            "issuer": "https://idp.example", "client_id": "oculi",
+            "redirect_uri": "https://oculi.example/cb",
+            "allow_insecure_http": True,  # loopback is allowed for the test
+        })
+        with pytest.raises(OIDCError):
+            client._fetch_json(
+                f"http://127.0.0.1:{server.server_address[1]}/start")
+    finally:
+        server.shutdown()
+        server.server_close()
