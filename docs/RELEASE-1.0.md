@@ -68,8 +68,11 @@ box below is checked with evidence linked from this file.
 - [ ] **Docs.** The README quick start has been followed verbatim on a clean
   machine, the operator docs match the code (ports, paths, permissions, roles),
   and the changelog is current.
-- [ ] **Container.** The single-node image serves the console, `/health` and
+- [x] **Container.** The single-node image serves the console, `/health` and
   `/ca.crt` on its published port with the Host allowlist enforced.
+  _Verified 2026-12-21: `oculi:test` on port 6006 returned 200 for `/`,
+  `/health` and `/ca.crt` with the allowed Host, and 403 with a rogue Host
+  header; the image runs as non-root with all capabilities dropped._
 - [ ] **Hardware.** Every claim in the supported matrix has been exercised on
   that hardware, or the matrix has been narrowed to what was.
 
