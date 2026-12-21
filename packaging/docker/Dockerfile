@@ -12,6 +12,13 @@ RUN python -m venv /opt/venv && /opt/venv/bin/pip install .
 
 FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
+ARG OCULI_VERSION=0.3.0
+LABEL org.opencontainers.image.title="Oculi" \
+      org.opencontainers.image.description="Self-hosted, offline-first SIEM: server, agent, TLS, RBAC and local retention" \
+      org.opencontainers.image.source="https://github.com/TheVoidThatConsumes/Oculi" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
+      org.opencontainers.image.version="$OCULI_VERSION"
+
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

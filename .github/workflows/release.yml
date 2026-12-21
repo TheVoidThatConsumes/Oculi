@@ -88,3 +88,45 @@ jobs:
           python -m pip install --upgrade twine
           python -m twine check dist/*.whl dist/*.tar.gz
           python -m twine upload --non-interactive dist/*.whl dist/*.tar.gz
+
+  publish-image:
+    needs: sign-gpg
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Push the image to GHCR
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io \
+            -u "${{ github.actor }}" --password-stdin
+          docker buildx create --use --driver docker-container
+          PLATFORMS=linux/amd64,linux/arm64 PUSH=1 SIGN=0 \
+            packaging/publish-image.sh "$image" "${GITHUB_REF_NAME#v}"
+      - name: Import key and sign the digest
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
+            echo "GPG_PRIVATE_KEY is required; refusing to publish unsigned" >&2
+            exit 1
+          fi
+          install -d -m 700 "$HOME/.gnupg"
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch \
+            --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" --import
+          digest="$(ls dist/oculi-image-*.digest)"
+          gpg --batch --yes --pinentry-mode loopback \
+            --passphrase "$GPG_PASSPHRASE" --armor --detach-sign "$digest"
+          gpg --batch --verify "$digest.asc" "$digest"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: oculi-image-digest
+          path: dist/oculi-image-*.digest*

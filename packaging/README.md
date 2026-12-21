@@ -21,6 +21,10 @@ Optional native binaries:
 OCULI_BUILD_BINARIES=1 ./packaging/build-release.sh
 ```
 
+The container image is built from `packaging/docker/` and published with
+`packaging/publish-image.sh` (see [`docs/REGISTRY.md`](../docs/REGISTRY.md));
+`packaging/zot/` is a LAN registry template.
+
 PyInstaller is not a runtime dependency. The build script installs it only
 when binaries are requested.
 

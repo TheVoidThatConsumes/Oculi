@@ -1,0 +1,26 @@
+# A LAN registry for Oculi images: serve digest-pinned images to a fleet, or
+# seed an air-gapped site from a copied storage directory.
+#
+#   install -d -m 700 tls
+#   # mint a certificate for this host from the Oculi CA (lan.crt + lan.key):
+#   python3 mintcert.py /path/to/oculi/data <registry-host>
+#   htpasswd -nbB oculi-pull '<password>' > htpasswd
+#   docker compose up -d
+#
+# Clients then pull through the console's CA (the same one they already
+# trust): docker login <registry-host>:5000
+services:
+  zot:
+    # Pin the image by digest for a real deployment; the tag is for trial.
+    image: ghcr.io/project-zot/zot-linux-amd64:latest
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./config.json:/etc/zot/config.json:ro
+      - ./htpasswd:/etc/zot/htpasswd:ro
+      - ./tls:/etc/zot/tls:ro
+      - zot-data:/var/lib/zot
+
+volumes:
+  zot-data:

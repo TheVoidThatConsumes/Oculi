@@ -145,6 +145,10 @@ use - the server rejects unknown Host headers. The agent API (6969) is not
 published by default; publish it only when remote sensors must ship events.
 State lives on the `/data` volume, so back it up like any other.
 
+Published images are pulled by digest; see
+[Registry publication](docs/REGISTRY.md) for the GHCR mirror, a LAN zot
+registry and the offline archive.
+
 ## Security model
 
 - TLS is the default for the Web UI and agent ingestion. There is no plain-HTTP
