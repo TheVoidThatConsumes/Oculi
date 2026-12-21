@@ -106,3 +106,13 @@ def test_demo_is_isolated_and_idempotent(tmp_path):
     cleared = _run("demo", "--dir", str(demo), "--clear")
     assert cleared.returncode == 0
     assert not demo.exists()
+
+
+def test_upgrade_dry_run(tmp_path):
+    demo = tmp_path / "demo"
+    assert _run("demo", "--dir", str(demo), "--no-start").returncode == 0
+    res = _run("upgrade", "--config", str(demo / "server.json"), "--dry-run")
+    assert res.returncode == 0, res.stderr
+    assert "dry run only" in res.stdout
+    missing = _run("upgrade", "--config", str(tmp_path / "nope.json"), "--dry-run")
+    assert missing.returncode == 1

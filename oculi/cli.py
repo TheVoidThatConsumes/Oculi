@@ -220,6 +220,40 @@ def _seed_demo_events(storage) -> int:
     return sum(1 for rowid in storage.insert_many(events) if rowid)
 
 
+def _cmd_upgrade(args) -> int:
+    """Back up, migrate the config, and optionally restart the units."""
+    import subprocess
+    from pathlib import Path
+
+    cfg = Path(args.config).expanduser()
+    if not cfg.exists():
+        print(f"upgrade: no config at {cfg}; run 'oculi up' first", file=sys.stderr)
+        return 1
+    prefix = [sys.executable, "-m", "oculi.cli"]
+    steps = [["backup", "--config", str(cfg)],
+             ["config", "migrate", "--config", str(cfg), "--dry-run"]]
+    if not args.dry_run:
+        steps.append(["config", "migrate", "--config", str(cfg)])
+    for step in steps:
+        print("==> oculi " + " ".join(step))
+        code = subprocess.call(prefix + step)
+        if code != 0:
+            print(f"upgrade: stopped at 'oculi {step[0]}'", file=sys.stderr)
+            return code
+    if args.restart and not args.dry_run:
+        print("==> systemctl --user restart oculi-server oculi-agent")
+        code = subprocess.call(["systemctl", "--user", "restart",
+                                "oculi-server", "oculi-agent"])
+        if code != 0:
+            print("upgrade: restart failed", file=sys.stderr)
+            return code
+    elif not args.restart:
+        print("upgrade: restart when ready: systemctl --user restart "
+              "oculi-server oculi-agent")
+    print("upgrade: dry run only" if args.dry_run else "upgrade: done")
+    return 0
+
+
 def _cmd_demo(args) -> int:
     """Run a throwaway instance with sample data; never the real database."""
     import shutil
@@ -2326,6 +2360,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--strict", action="store_true",
                           help="treat warnings as a failing exit code")
     p_doctor.set_defaults(func=_cmd_doctor)
+
+    p_upgrade = sub.add_parser("upgrade", help=argparse.SUPPRESS)
+    p_upgrade.add_argument("--config", default=_config_path())
+    p_upgrade.add_argument("--dry-run", action="store_true")
+    p_upgrade.add_argument("--restart", action="store_true",
+                           help="restart the user units afterwards")
+    p_upgrade.set_defaults(func=_cmd_upgrade)
 
     p_demo = sub.add_parser("demo", help="run a throwaway instance with sample data")
     p_demo.add_argument("--dir", default=None,
