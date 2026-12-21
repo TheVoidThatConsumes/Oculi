@@ -196,6 +196,9 @@ Version 0.3.0. Current focus:
 - incident workflow and content lifecycle
 - tested upgrades, rollback, and scale benchmarks
 
+See [CHANGELOG.md](CHANGELOG.md) for what changed, and the versioning and
+deprecation policy it states.
+
 ## License
 
 GPL-3.0-or-later.
