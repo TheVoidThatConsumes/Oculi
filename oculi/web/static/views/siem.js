@@ -632,6 +632,8 @@ export function renderSiem(state, res, geo) {
       ${C.stat('Hosts', hostCount, { href: '#/network', sub: (agg.hosts_card || {}).sampled ? 'sampled recent' : 'reporting' })}
     </div>
     ${C.sampleNote(agg)}
+    ${total === 0 && !filtered ? C.callout('warn', 'No events yet',
+      'Nothing has been ingested in this window. To explore the console with sample data without touching this database, run <span class="mono">oculi demo</span> on the server and open the URL it prints.') : ''}
     <div class="grid">
       ${C.panel('Events over time', C.histStacked(hist), '', '<a href="#/events">View events</a>')}
       ${C.panel('Event types', C.bars(types), '', '<a href="#/events">Filter events</a>')}
