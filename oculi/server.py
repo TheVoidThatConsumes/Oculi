@@ -471,8 +471,18 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Strict-Transport-Security", "max-age=31536000")
 
     def _body_ok(self) -> bool:
+        # A chunked body is not decoded here: it would be left unread on a
+        # keep-alive socket and parsed as the next request. Refuse ambiguous
+        # framing instead of desynchronizing.
+        if self.headers.get("Transfer-Encoding"):
+            self._json(400, {"error": "chunked request bodies are not supported"})
+            return False
+        lengths = self.headers.get_all("Content-Length") or []
+        if len({value.strip() for value in lengths}) > 1:
+            self._json(400, {"error": "conflicting Content-Length headers"})
+            return False
         try:
-            length = int(self.headers.get("Content-Length", "0") or 0)
+            length = int((lengths[0] if lengths else "0") or 0)
         except (TypeError, ValueError):
             self._json(400, {"error": "invalid Content-Length"})
             return False
@@ -3402,7 +3412,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         if not isinstance(body, dict):
             body = {}
         if path.startswith("/api/v1/devices/labels/"):
-            if self.auth.enforced and not self._ok("save_search"):
+            # Same permission as setting a label or allow flag.
+            if self.auth.enforced and not self._ok("admin"):
                 self._deny(); return
             mac = path[len("/api/v1/devices/labels/"):].strip("/")
             from .devicelabels import DeviceLabels

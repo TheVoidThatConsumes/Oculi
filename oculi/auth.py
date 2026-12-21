@@ -216,10 +216,9 @@ class Auth:
         # MFA step updates also touch users.json but do not change identity.
         dropped = False
         for token, session in list(self._sessions.items()):
-            # External sessions are governed by the IdP subject, not by a
-            # same-named local account. Their mapping is checked on login.
-            if session.get("external"):
-                continue
+            # External sessions copy the role at login, so a SCIM or identity
+            # change must invalidate them too or a demoted SSO user keeps the
+            # old role until the TTL expires.
             if session.get("username") in changed:
                 self._drop_session(token)
                 dropped = True
