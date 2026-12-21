@@ -483,7 +483,9 @@ async function loadAlerts(live = false) {
     const top = data && data.hits && data.hits[0] ? data.hits[0].timestamp : null;
     const fresh = !!live && !!top && (!prevTop || String(top) > String(prevTop));
     store.set({ alerts: {
-      ...s().alerts, summary, data, reviewCandidates, error: null, fresh, searching: false,
+      ...s().alerts, summary, data, reviewCandidates,
+      selected: restoreSelection(data && data.hits),
+      error: null, fresh, searching: false,
     } });
   } catch (e) {
     store.set({ alerts: {
@@ -492,9 +494,19 @@ async function loadAlerts(live = false) {
   }
 }
 
+// Selection survives a refresh within the tab.
+function restoreSelection(hits) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('oculi-alert-selection') || '[]');
+    const present = new Set((hits || []).map((ev) => Number(ev._eid)));
+    return (Array.isArray(saved) ? saved : []).map(Number).filter((id) => present.has(id));
+  } catch (_) { return []; }
+}
+
 function syncAlertSelection(root) {
   if (!root) return;
   const a = s().alerts || {};
+  try { sessionStorage.setItem('oculi-alert-selection', JSON.stringify(a.selected || [])); } catch (_) { /* private */ }
   const bar = root.querySelector('[data-bulkbar]');
   if (bar) {
     bar.hidden = !(a.selected || []).length;
