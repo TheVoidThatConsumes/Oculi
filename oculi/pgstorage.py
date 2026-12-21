@@ -836,10 +836,6 @@ class PostgresStorage(Storage):
                 last = int(self._meta_get("dashboard.entities_last_id") or 0)
             except (TypeError, ValueError):
                 last = 0
-        if full:
-            with self._cur() as cur:
-                cur.execute("DELETE FROM dashboard_entities")
-                cur.execute("DELETE FROM dashboard_daily")
         statements = [
             ("src_ip", "payload_meta->>'src_ip'"),
             ("dst_ip", "payload_meta->>'dst_ip'"),
@@ -849,38 +845,46 @@ class PostgresStorage(Storage):
                             "payload_meta->>'country_dst')"),
             ("host", "host"),
         ]
-        total = 0
-        for kind, expr in statements:
-            with self._cur() as cur:
-                cur.execute("SET LOCAL statement_timeout = 0")
+        with self._cur() as cur:
+            cur.execute("SET LOCAL statement_timeout = 0")
+            if full:
+                cur.execute("DELETE FROM dashboard_entities")
+                cur.execute("DELETE FROM dashboard_daily")
+            # Bounded watermark, taken before aggregating: rows that arrive
+            # during the run stay for the next one. It is stored in the same
+            # transaction as the inserts, so a crash cannot double-count.
+            cur.execute("SELECT COALESCE(max(id),0) AS n FROM events")
+            ceiling = int(cur.fetchone()["n"])
+            if ceiling <= last:
+                return {"watermark": last, "rows": 0, "full": bool(full)}
+            total = 0
+            for kind, expr in statements:
                 cur.execute(
                     "INSERT INTO dashboard_entities"
                     "(tenant_id,day,kind,value,hits) "
                     "SELECT tenant_id, ts::date, %s, " + expr + ", count(*) "
-                    "FROM events WHERE id > %s AND " + expr + " IS NOT NULL "
+                    "FROM events WHERE id > %s AND id <= %s AND " + expr + " IS NOT NULL "
                     "GROUP BY tenant_id, ts::date, " + expr + " "
                     "ON CONFLICT (tenant_id,day,kind,value) DO UPDATE "
                     "SET hits = dashboard_entities.hits + EXCLUDED.hits",
-                    (kind, last))
+                    (kind, last, ceiling))
                 total += max(0, int(cur.rowcount))
-        with self._cur() as cur:
-            cur.execute("SET LOCAL statement_timeout = 0")
             cur.execute(
                 "INSERT INTO dashboard_daily"
                 "(tenant_id,day,event_type,source,host,hits,last_ts) "
                 "SELECT tenant_id, ts::date, event_type, source, host, count(*), max(ts) "
-                "FROM events WHERE id > %s "
+                "FROM events WHERE id > %s AND id <= %s "
                 "GROUP BY tenant_id, ts::date, event_type, source, host "
                 "ON CONFLICT (tenant_id,day,event_type,source,host) DO UPDATE "
                 "SET hits = dashboard_daily.hits + EXCLUDED.hits, "
                 "last_ts = GREATEST(dashboard_daily.last_ts, EXCLUDED.last_ts)",
-                (last,))
+                (last, ceiling))
             total += max(0, int(cur.rowcount))
-        with self._cur() as cur:
-            cur.execute("SELECT COALESCE(max(id),0) AS n FROM events")
-            watermark = int(cur.fetchone()["n"])
-        self._meta_set("dashboard.entities_last_id", watermark)
-        return {"watermark": watermark, "rows": total, "full": bool(full)}
+            cur.execute(
+                "INSERT INTO meta(tenant_id,key,value) VALUES (%s,%s,%s::jsonb) "
+                "ON CONFLICT (tenant_id,key) DO UPDATE SET value=EXCLUDED.value",
+                (self.default_tenant, "dashboard.entities_last_id", _dump(ceiling)))
+        return {"watermark": ceiling, "rows": total, "full": bool(full)}
 
     def backfill_geoip(self, lookup, *, batch_size: int = 2000,
                        since=None, tenant: str | None = None,

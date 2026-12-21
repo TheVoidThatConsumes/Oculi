@@ -1864,8 +1864,17 @@ def _cmd_keys(args) -> int:
     if not enc_cfg.get("enabled"):
         print("keys: storage.encryption.enabled is false", file=sys.stderr)
         return 1
+    storage = None
     try:
-        cipher = EnvelopeCipher.from_config(enc_cfg)
+        backend = str((cfg.get("storage") or {}).get("backend") or "sqlite").lower()
+        if backend == "postgres":
+            # The server keeps its data keys in Postgres; a local JSON file
+            # would report a key nothing reads.
+            from .pgstorage import open_storage
+            storage = open_storage(cfg)
+            cipher = storage.envelope
+        else:
+            cipher = EnvelopeCipher.from_config(enc_cfg)
         if args.action == "rotate":
             tenant = str(args.tenant or "default")
             key_id = cipher.rotate(tenant)
@@ -1886,6 +1895,9 @@ def _cmd_keys(args) -> int:
     except Exception as exc:
         print(f"keys: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if storage is not None:
+            storage.close()
     print(json.dumps(out, indent=2, sort_keys=True))
     return 0
 

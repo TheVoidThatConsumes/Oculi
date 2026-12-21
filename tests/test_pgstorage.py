@@ -624,3 +624,26 @@ def test_postgres_search_filters_by_alert_ack_status(pg, tmp_path: Path):
             s.query(ack_status="bogus")
     finally:
         s.close()
+
+
+def test_postgres_rollup_watermark_is_idempotent(pg, tmp_path: Path):
+    """A second run never re-counts or skips what arrived in between."""
+    _, app_dsn = pg
+    s = PostgresStorage(app_dsn, envelope=_cipher(tmp_path), tenant="tenant-a")
+
+    def event(eid):
+        return {"id": eid, "event_type": "flow", "source": "test", "host": "h",
+                "timestamp": "2026-12-06T00:00:00Z", "tenant": "tenant-a",
+                "data": {"src_ip": "203.0.113.77"}}
+
+    s.insert(event("wm-1"))
+    first = s.rollup_entities()
+    again = s.rollup_entities()
+    assert again["rows"] == 0 and again["watermark"] == first["watermark"]
+    s.insert(event("wm-2"))
+    second = s.rollup_entities()
+    assert second["watermark"] > first["watermark"]
+    with s._cur("tenant-a") as cur:
+        cur.execute("SELECT hits FROM dashboard_entities "
+                    "WHERE kind='src_ip' AND value='203.0.113.77'")
+        assert cur.fetchone()["hits"] == 2
