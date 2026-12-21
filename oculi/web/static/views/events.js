@@ -27,7 +27,7 @@ export function renderEvents(state) {
   const alertCount = (types.find((t) => t.key === 'alert') || {}).count || 0;
   const overTime = B(data.aggregations && data.aggregations.over_time);
 
-  const pills = types.map((t) => `<span class="pill${e.eventType === t.key ? ' on' : ''}" data-event-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
+  const pills = types.map((t) => `<span class="pill${e.eventType === t.key ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${e.eventType === t.key}" data-event-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
   const activeFilters = [
     e.eventType ? `type: ${e.eventType}` : '',
     e.host ? `host: ${e.host}` : '',
@@ -38,7 +38,7 @@ export function renderEvents(state) {
   const rows = hits.map((ev, i) => {
     const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' }) : '';
     const sm = summarizeEvent(ev, { mask: true });
-    return `<tr data-eidx="${i}" tabindex="0" title="Open event details"><td class="dim">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${C.esc(ev.source || '')}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
+    return `<tr data-eidx="${i}" tabindex="0" title="Open event details"><td class="dim" data-label="Time">${C.esc(ts)}</td><td data-label="Type"><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim" data-label="Collector">${C.esc(ev.source || '')}</td><td class="dim" data-label="Host">${C.esc(ev.host || '')}</td><td class="ti" data-label="Event"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
   }).join('') || `<tr><td colspan="5" class="empty">${activeFilters.length ? 'No events match the current filters.' : 'No events in this window.'}</td></tr>`;
 
   return `

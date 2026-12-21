@@ -1242,7 +1242,7 @@ document.addEventListener('keydown', (e) => {
 // Space must work like a click.
 document.addEventListener('keydown', (e) => {
   const target = e.target.closest && e.target.closest(
-    '[data-pivot-field], .pill[data-type], .pill[data-alert-sev], .pill[data-alert-status], .pill[data-alert-view], .pill[data-alert-sort]');
+    '[data-pivot-field], .pill[data-type], .pill[data-event-type], .pill[data-alert-sev], .pill[data-alert-status], .pill[data-alert-view], .pill[data-alert-sort]');
   if (!target || (e.key !== 'Enter' && e.key !== ' ')) return;
   e.preventDefault();
   target.click();
