@@ -407,6 +407,12 @@ class Auth:
             username = str(local.get("username") or username)[:200]
             role = local.get("role", role)
             tenant = local.get("tenant", tenant)
+        else:
+            # No subject mapping: still honour a disabled account with the same
+            # name (deprovisioning). Its role is deliberately not inherited.
+            same = self._users.get(username)
+            if same is not None and same.get("disabled"):
+                raise ValueError("user is disabled")
         if role not in ROLES:
             role = "viewer"
         token = secrets.token_urlsafe(32)

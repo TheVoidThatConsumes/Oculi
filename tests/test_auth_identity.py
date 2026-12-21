@@ -292,3 +292,12 @@ def test_provisioning_qr_matches_the_encoded_matrix():
     for line, row in zip(rendered, matrix):
         assert line.count("\x1b[40m") == sum(1 for cell in row if cell)
         assert line.count("\x1b[47m") == sum(1 for cell in row if not cell)
+
+
+def test_external_login_keeps_a_disable_without_subject_mapping(tmp_path: Path):
+    """Deprovisioning must not depend on SCIM setting externalId."""
+    auth = _auth(tmp_path)
+    auth.add_user("eve", "pw", role="viewer")
+    auth.set_disabled("eve", True)
+    with pytest.raises(ValueError, match="disabled"):
+        auth.external_login("eve", "analyst", "default", subject="unmapped")
