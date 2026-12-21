@@ -152,9 +152,19 @@ function wyrmVerdict(edge) {
   } else {
     const restarts = Number(capture.restarts || 0);
     if (restarts > 50) issue('warn', `Capture restarted ${restarts.toLocaleString()} times`);
-    if (capture.state === 'inactive' || capture.state === 'failed' || capture.monitor === false || capture.fresh === false) {
-      issue('bad', `Capture ${capture.state || 'unavailable'}${capture.monitor === false ? '; interface is not in monitor mode' : ''}`);
+    const captureProblems = [];
+    if (capture.state === 'inactive' || capture.state === 'failed') {
+      captureProblems.push(`capture ${capture.state}`);
     }
+    if (capture.monitor === false) {
+      captureProblems.push('interface is not in monitor mode');
+    }
+    if (capture.fresh === false) {
+      captureProblems.push('no fresh packets'
+        + (capture.last_pcap_age_s != null
+          ? ` (pcap age ${C.fmtCount(capture.last_pcap_age_s)}s)` : ''));
+    }
+    if (captureProblems.length) issue('bad', captureProblems.join('; '));
     if (detector.state === 'inactive' || detector.state === 'failed') {
       issue('bad', 'Detector is inactive');
     } else if (Number(detector.backlog_pcaps || 0) > Number(thresholds.detector_backlog_warn)) {
