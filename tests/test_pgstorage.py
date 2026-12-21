@@ -650,6 +650,23 @@ def test_postgres_rollup_watermark_is_idempotent(pg, tmp_path: Path):
 
 
 
+def test_postgres_dump_is_valid(pg, tmp_path: Path):
+    """The real pg_dump path produces an archive that verify accepts."""
+    import shutil
+
+    if not (shutil.which("pg_dump") or os.environ.get("OCULI_PG_DUMP")):
+        pytest.skip("pg_dump is not available")
+    admin_dsn, _ = pg
+    # backup() only needs the DSN: no pool, so no locks are held while
+    # pg_dump runs.
+    s = PostgresStorage.__new__(PostgresStorage)
+    s.backup_dsn = admin_dsn
+    out = tmp_path / "oculi.dump"
+    s.backup(out)
+    assert out.stat().st_size > 0
+    PostgresStorage.verify_backup(out)
+
+
 def test_backup_failure_keeps_the_previous_dump(tmp_path, monkeypatch):
     """A failed pg_dump must not destroy the last good backup."""
     from oculi.pgstorage import PostgresStorage
