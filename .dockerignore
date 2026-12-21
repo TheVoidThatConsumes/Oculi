@@ -1,0 +1,16 @@
+.git
+.github
+tests
+docs
+enterprise
+requirements
+systemd
+scripts
+config
+__pycache__
+*.pyc
+*.db
+*.dump
+.venv
+venv
+node_modules

@@ -1,9 +1,20 @@
-# One container, one node: Web on 7777, agent API on 6969, state on /data.
-# Not HA and not the Postgres profile - those are enterprise/docker-compose.yml.
-FROM python:3.12-slim
+# One container, one node: Web on 7777 (loopback), agent API on 6969, state on
+# /data, and a TLS terminator for the published port. Not HA and not the
+# Postgres profile - those are enterprise/docker-compose.yml.
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS build
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+ENV PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
+WORKDIR /srv/oculi
+COPY pyproject.toml README.md ./
+COPY oculi ./oculi
+COPY schema ./schema
+RUN python -m venv /opt/venv && /opt/venv/bin/pip install .
+
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+
+ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     OCULI_DATA=/data \
     HOME=/data
 
@@ -11,17 +22,13 @@ RUN groupadd --gid 10001 oculi \
  && useradd --uid 10001 --gid oculi --no-create-home \
       --shell /usr/sbin/nologin oculi
 
+COPY --from=build /opt/venv /opt/venv
 WORKDIR /srv/oculi
-COPY pyproject.toml README.md ./
-COPY oculi ./oculi
-COPY schema ./schema
-RUN pip install --no-cache-dir . \
- && mkdir -p /data && chown oculi:oculi /data
-
 COPY --chown=oculi:oculi packaging/docker/entrypoint.sh /usr/local/bin/oculi-entrypoint
 COPY --chown=oculi:oculi packaging/docker/mintcert.py /usr/local/bin/oculi-mintcert.py
 COPY --chown=oculi:oculi packaging/docker/tlsproxy.py /usr/local/bin/oculi-tlsproxy.py
-RUN chmod 0755 /usr/local/bin/oculi-entrypoint
+RUN chmod 0755 /usr/local/bin/oculi-entrypoint \
+ && mkdir -p /data && chown oculi:oculi /data
 
 USER 10001:10001
 VOLUME ["/data"]

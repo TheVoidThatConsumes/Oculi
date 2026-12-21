@@ -1,5 +1,5 @@
 """TLS terminator: LAN TLS on the published port -> the loopback console."""
-import socket, ssl, sys, threading
+import socket, ssl, sys, threading, time
 from pathlib import Path
 
 data, port = Path(sys.argv[1]), int(sys.argv[2])
@@ -26,10 +26,21 @@ def pipe(src, dst):
         except OSError:
             pass
 
+def connect_upstream():
+    # The terminator listens before the console is ready; retry briefly
+    # instead of failing the first requests.
+    for _ in range(40):
+        try:
+            return socket.create_connection(UPSTREAM, timeout=5)
+        except OSError:
+            time.sleep(0.5)
+    raise OSError('upstream did not come up')
+
+
 def handle(conn):
     upstream = None
     try:
-        raw = socket.create_connection(UPSTREAM, timeout=10)
+        raw = connect_upstream()
         upstream = UPSTREAM_CTX.wrap_socket(raw, server_hostname="localhost")
         threading.Thread(target=pipe, args=(conn, upstream), daemon=True).start()
         pipe(upstream, conn)
