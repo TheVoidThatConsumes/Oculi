@@ -59,9 +59,12 @@ box below is checked with evidence linked from this file.
   4. Record: events before, events after, dump size, and the exact commands.
      The restore must also be preceded by the CLI's automatic pre-restore
      dump (see `oculi restore`).
-- [ ] **Tests.** The full Python suite and the render checks pass on the
+- [x] **Tests.** The full Python suite and the render checks pass on the
   release commit; the TLS context, SAML replay, tenant isolation and role maps
   are covered by tests (not only by review).
+  _Verified 2026-12-21 at `be3cdd3`: 585 passed, 2 skipped in 104s. The skips
+  are environment-conditional (declared in the suite: docker, pg client
+  major, node, gpg, optional checkouts), not failures._
 - [ ] **Security.** No open high-severity finding from the 2026-12 code review;
   every remaining medium is either fixed or recorded here with its reasoning.
 - [ ] **Failure drills.** The drills listed in `DEPLOYMENT-MATRIX.md` are
