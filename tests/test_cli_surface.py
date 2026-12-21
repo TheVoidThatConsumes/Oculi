@@ -92,3 +92,17 @@ def test_strict_is_opt_in():
     assert res.returncode in (0, 1)
     payload = json.loads(res.stdout)
     assert payload["exit_code"] == res.returncode
+
+
+def test_demo_is_isolated_and_idempotent(tmp_path):
+    demo = tmp_path / "demo"
+    first = _run("demo", "--dir", str(demo), "--no-start")
+    assert first.returncode == 0, first.stderr
+    assert (demo / "server.json").exists()
+    # A second run re-inserts nothing: the sample ids are stable.
+    second = _run("demo", "--dir", str(demo), "--no-start")
+    assert second.returncode == 0
+    assert "0 sample event(s)" in second.stdout
+    cleared = _run("demo", "--dir", str(demo), "--clear")
+    assert cleared.returncode == 0
+    assert not demo.exists()

@@ -163,6 +163,109 @@ def _cmd_agent(args) -> int:
     return 0
 
 
+def _seed_demo_events(storage) -> int:
+    """Insert a deterministic day of sample telemetry. Idempotent by id."""
+    import hashlib
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    internal = [f"192.168.1.{n}" for n in (10, 20, 21, 22, 40)]
+    public = ["8.8.8.8", "1.1.1.1", "45.83.223.196", "104.18.10.66",
+              "151.101.1.91", "162.159.200.1", "203.0.113.44"]
+    signatures = [
+        ("ET SCAN Potential SSH Scan", 2, "Attempted Information Leak"),
+        ("ET POLICY External DNS Lookup", 3, "Potentially Bad Traffic"),
+        ("SURICATA TLS invalid handshake", 3, "Protocol Command Decode"),
+        ("WYRM probe on honeypot", 2, "Honeypot contact"),
+        ("ET MALWARE Possible C2 beacon", 1, "A Network Trojan was Detected"),
+    ]
+    events = []
+    for i in range(240):
+        digest = hashlib.sha256(f"demo-{i}".encode()).hexdigest()
+        h = int(digest[:8], 16)
+        ts = (now - timedelta(minutes=(239 - i) * 6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        kind = ["dns", "tls", "http", "ssh", "flow", "alert", "alert",
+                "journald"][h % 8]
+        src, dst = internal[h % len(internal)], public[(h // 7) % len(public)]
+        common = {"id": f"demo-{i}", "event_type": kind, "timestamp": ts,
+                  "source": "wyrm-ids" if kind == "alert" else "demo-agent",
+                  "host": "demo-sensor", "tenant": "default",
+                  "sensor_id": "demo-sensor"}
+        data = {"src_ip": src, "dest_ip": dst,
+                "src_port": 30000 + h % 20000,
+                "dest_port": {"dns": 53, "tls": 443, "http": 80, "ssh": 22,
+                              "flow": 123, "journald": 514}.get(kind, 443)}
+        if kind == "dns":
+            data["dns"] = {"query": ["example.com", "cdn.example.net",
+                                     "updates.example.org"][h % 3],
+                           "rcode": "NOERROR" if h % 5 else "NXDOMAIN"}
+        elif kind == "tls":
+            data["tls"] = {"sni": ["example.com", "api.example.net"][h % 2],
+                           "version": "TLS 1.3"}
+        elif kind == "http":
+            data["http"] = {"hostname": "example.com",
+                            "method": ["GET", "POST"][h % 2],
+                            "status": [200, 304, 404][h % 3]}
+        elif kind == "alert":
+            sig, sev, cat = signatures[h % len(signatures)]
+            data["alert"] = {"signature": sig, "severity": sev,
+                             "severity_label": {1: "CRITICAL", 2: "HIGH",
+                                                3: "MEDIUM", 4: "LOW"}[sev],
+                             "category": cat}
+        elif kind == "journald":
+            data["message"] = ["session opened for user harbinger",
+                               "sudo: command not allowed",
+                               "systemd: unit restarted"][h % 3]
+        events.append({**common, "data": data})
+    return sum(1 for rowid in storage.insert_many(events) if rowid)
+
+
+def _cmd_demo(args) -> int:
+    """Run a throwaway instance with sample data; never the real database."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    from . import config as config_mod
+    from . import init as _init
+    from .pgstorage import open_storage
+
+    demo_dir = (Path(args.dir).expanduser() if args.dir else
+                Path(os.environ.get("XDG_DATA_HOME")
+                     or Path.home() / ".local/share") / "oculi-demo")
+    if args.clear:
+        shutil.rmtree(demo_dir, ignore_errors=True)
+        print(f"demo data removed: {demo_dir}")
+        return 0
+    demo_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = demo_dir / "server.json"
+    try:
+        if not cfg_path.exists():
+            _init.init("server", config_dir=demo_dir, out=cfg_path,
+                       deploy_trust=False)
+        cfg = config_mod.load(cfg_path)
+        cfg["http_listen"] = f"127.0.0.1:{int(args.port)}"
+        cfg["listen"] = f"127.0.0.1:{int(args.port) + 1}"
+        config_mod.dump(cfg_path, cfg)
+        storage = open_storage(cfg)
+        try:
+            seeded = _seed_demo_events(storage)
+        finally:
+            storage.close()
+    except Exception as exc:  # noqa: BLE001 - report, don't traceback
+        print(f"demo: {exc}", file=sys.stderr)
+        return 1
+    print(f"demo: {seeded} sample event(s) in {demo_dir}")
+    print(f"demo: open https://localhost:{int(args.port)}  (Ctrl-C to stop)")
+    if args.no_start:
+        return 0
+    try:
+        return subprocess.call(
+            [sys.executable, "-m", "oculi.cli", "server", "--config", str(cfg_path)])
+    except KeyboardInterrupt:
+        return 0
+
+
 def _cmd_up(args) -> int:
     """One command: init, enroll the local agent, start both, wait until ready."""
     import json
@@ -2224,6 +2327,17 @@ def build_parser() -> argparse.ArgumentParser:
                           help="treat warnings as a failing exit code")
     p_doctor.set_defaults(func=_cmd_doctor)
 
+    p_demo = sub.add_parser("demo", help="run a throwaway instance with sample data")
+    p_demo.add_argument("--dir", default=None,
+                        help="demo directory (default: ~/.local/share/oculi-demo)")
+    p_demo.add_argument("--port", type=int, default=7800,
+                        help="Web UI port for the demo (default: 7800)")
+    p_demo.add_argument("--no-start", action="store_true",
+                        help="seed the data but do not start the server")
+    p_demo.add_argument("--clear", action="store_true",
+                        help="delete the demo directory and exit")
+    p_demo.set_defaults(func=_cmd_demo)
+
     p_help = sub.add_parser("help", help="list commands (--all includes advanced)")
     p_help.add_argument("--all", action="store_true",
                         help="include commands hidden from the first screen")
@@ -2424,7 +2538,8 @@ def build_parser() -> argparse.ArgumentParser:
     # Keep the first screen small: the everyday and maintenance commands are
     # listed, everything else stays callable and is described in the epilog
     # and docs/REFERENCE.md.
-    public = ("up", "install", "doctor", "help", "status", "backup", "restore")
+    public = ("up", "install", "doctor", "demo", "help", "status", "backup",
+              "restore")
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             action._choices_actions = [
