@@ -326,7 +326,14 @@ class PostgresStorage(Storage):
                 with self._connections_lock:
                     self._pool_count -= 1
                 raise
-        return self._pool.get()
+        try:
+            return self._pool.get(timeout=30)
+        except Empty as exc:
+            # A nested checkout would otherwise wait forever and wedge the
+            # server; fail loudly instead.
+            raise RuntimeError(
+                "PostgreSQL connection pool exhausted (possible nested checkout)"
+            ) from exc
 
     def _release(self, conn) -> None:
         if getattr(conn, "closed", False):
@@ -731,12 +738,26 @@ class PostgresStorage(Storage):
     def prune(self) -> int:
         cutoff = (datetime.datetime.now(datetime.timezone.utc)
                   - datetime.timedelta(days=self.retention_days))
+        # Resolve availability before checking out a connection: the probe
+        # itself needs one, and nesting checkouts can exhaust the pool.
+        has_alert_index = self._alert_index_available()
         with self._cur() as cur:
-            cur.execute("DELETE FROM events WHERE ts < %s", (cutoff,))
-            deleted = int(cur.rowcount)
-            if self._alert_index_available():
-                cur.execute("DELETE FROM alert_index WHERE ts < %s", (cutoff,))
-            return deleted
+            cur.execute("SELECT id FROM tenants ORDER BY id")
+            tenants = [str(row["id"]) for row in cur.fetchall()]
+        deleted = 0
+        # Under RLS a tenant-less DELETE only reaches the default tenant, so
+        # retention must run once per tenant or other tenants grow forever.
+        for tenant in tenants or [self.default_tenant]:
+            with self._cur(tenant) as cur:
+                cur.execute("DELETE FROM events WHERE ts < %s", (cutoff,))
+                deleted += int(cur.rowcount)
+                if has_alert_index:
+                    cur.execute("DELETE FROM alert_index WHERE ts < %s", (cutoff,))
+                cur.execute("DELETE FROM dashboard_daily WHERE day < %s",
+                            (cutoff.date(),))
+                cur.execute("DELETE FROM dashboard_entities WHERE day < %s",
+                            (cutoff.date(),))
+        return deleted
 
     def backup(self, dest: str | Path) -> Path:
         target = Path(dest)

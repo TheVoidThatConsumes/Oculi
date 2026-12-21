@@ -213,3 +213,19 @@ def test_failed_batch_rolls_back(storage, monkeypatch):
     # The first row of the failed batch was not left pending or committed.
     assert s.search(event_type="flow", tenant=tenant)["total"] == 0
     assert s.insert(_event("flow", "2026-12-15T10:02:00Z", tenant)) > 0
+
+
+def test_prune_reaches_every_tenant(storage):
+    """Retention must not stop at the default tenant under RLS."""
+    s, tenant = storage
+    other = tenant + "-b"
+    s.insert(_event("flow", "2026-12-15T10:00:00Z", tenant))
+    s.insert(_event("flow", "2026-12-15T10:00:00Z", other))
+    original = getattr(s, "retention_days", 90)
+    s.retention_days = 0
+    try:
+        assert s.prune() >= 2
+    finally:
+        s.retention_days = original
+    assert s.search(event_type="flow", tenant=tenant)["total"] == 0
+    assert s.search(event_type="flow", tenant=other)["total"] == 0
