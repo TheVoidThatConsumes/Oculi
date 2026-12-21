@@ -81,3 +81,17 @@ def test_risk_state_is_durable(tmp_path):
     assert ip["entity"] == "203.0.113.5"
     assert ip["alerts"] == 1
     assert ip["techniques"] == ["T1110"]
+
+
+def test_score_for_finds_the_entity(tmp_path):
+    from oculi.risk import RiskEngine
+
+    engine = RiskEngine(tmp_path / "risk.json")
+    engine.observe({"event_type": "alert", "timestamp": "2026-12-20T10:00:00Z",
+                    "data": {"src_ip": "192.168.1.240",
+                             "alert": {"severity_label": "HIGH"}}})
+    entry = engine.score_for("192.168.1.240")
+    assert entry and entry["entity"] == "192.168.1.240"
+    assert entry["score"] > 0
+    assert engine.score_for("10.0.0.1") is None
+    assert engine.score_for() is None

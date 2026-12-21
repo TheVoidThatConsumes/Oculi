@@ -1779,6 +1779,17 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 return
             if res is None:
                 return
+            # Attach the entity's decayed risk to each alert hit, so the queue
+            # can show it without knowing about the engine.
+            if self.risk_engine:
+                for hit in res.get("hits") or []:
+                    if hit.get("event_type") != "alert":
+                        continue
+                    data = hit.get("data") or {}
+                    entry = self.risk_engine.score_for(
+                        data.get("src_ip"), data.get("dest_ip"), hit.get("host"))
+                    if entry:
+                        hit["entity_risk"] = entry
             self._json(200, res)
             return
 

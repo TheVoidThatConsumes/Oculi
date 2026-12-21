@@ -243,6 +243,26 @@ class RiskEngine:
                     self._scores.pop(key, None)
             self._maybe_save_locked(current)
 
+    def score_for(self, *values: str, now: float | None = None) -> dict | None:
+        """The highest-scoring entry among the given entity values."""
+        current = time.time() if now is None else float(now)
+        wanted = {str(v) for v in values if v}
+        if not wanted:
+            return None
+        with self._lock:
+            best = None
+            for entry in self._scores.values():
+                if entry.get("entity") not in wanted:
+                    continue
+                self._decay(entry, current)
+                if best is None or entry["score"] > best["score"]:
+                    best = entry
+            if best is None:
+                return None
+            return {"entity": best["entity"], "kind": best["kind"],
+                    "score": round(float(best["score"]), 2),
+                    "alerts": int(best["alerts"])}
+
     def top(self, limit: int = 10, now: float | None = None) -> list[dict]:
         current = time.time() if now is None else float(now)
         limit = max(0, min(100, int(limit)))

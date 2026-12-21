@@ -307,6 +307,7 @@ const alertHits = [0, 1].map((i) => ({
   _eid: 10 + i, timestamp: '2026-12-15T10:00:00Z', host: 'h',
   ack_status: i ? 'ack' : 'open',
   ack_reason: i ? 'duplicate' : null,
+  entity_risk: i ? { entity: '192.168.1.20', kind: 'ip', score: 42, alerts: 3 } : null,
   data: { alert: { signature: i ? 'sig b' : 'sig' + XSS, severity_label: 'HIGH' },
     src_ip: '10.0.0.1', dest_ip: '10.0.0.2' },
 }));
@@ -334,6 +335,8 @@ assert.ok(alertsHtml.includes('data-bulk-assignee'), 'bulk bar lacks an assignee
 assert.ok(alertsHtml.includes('data-bulk-note'), 'bulk bar lacks a note field');
 assert.ok(alertsHtml.includes('data-requires="alert_ack"'),
   'write controls are not role-gated');
+assert.ok(alertsHtml.includes('risk-chip'),
+  'an alert with entity risk does not show it');
 assert.ok(alertsHtml.includes('data-bulk-reason'), 'bulk bar lacks a close reason');
 assert.ok(alertsHtml.includes('data-alert-view="mine"'),
   'saved views are missing from the queue');
