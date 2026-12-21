@@ -272,6 +272,8 @@ def _cmd_demo(args) -> int:
         print(f"demo data removed: {demo_dir}")
         return 0
     demo_dir.mkdir(parents=True, exist_ok=True)
+    # Everything the demo writes stays under demo_dir.
+    os.environ["XDG_STATE_HOME"] = str(demo_dir / "state")
     cfg_path = demo_dir / "server.json"
     try:
         if not cfg_path.exists():
@@ -280,6 +282,10 @@ def _cmd_demo(args) -> int:
         cfg = config_mod.load(cfg_path)
         cfg["http_listen"] = f"127.0.0.1:{int(args.port)}"
         cfg["listen"] = f"127.0.0.1:{int(args.port) + 1}"
+        # init keys storage to $HOME; the demo must stay inside its own dir.
+        storage_cfg = cfg.setdefault("storage", {})
+        if str(storage_cfg.get("backend") or "sqlite").lower() != "postgres":
+            storage_cfg["path"] = str(demo_dir / "events.db")
         config_mod.dump(cfg_path, cfg)
         storage = open_storage(cfg)
         try:

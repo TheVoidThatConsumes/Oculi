@@ -99,6 +99,9 @@ def test_demo_is_isolated_and_idempotent(tmp_path):
     first = _run("demo", "--dir", str(demo), "--no-start")
     assert first.returncode == 0, first.stderr
     assert (demo / "server.json").exists()
+    cfg = json.loads((demo / "server.json").read_text())
+    # init keys storage to $HOME; the demo must stay inside its own directory.
+    assert str((cfg.get("storage") or {}).get("path")).startswith(str(demo))
     # A second run re-inserts nothing: the sample ids are stable.
     second = _run("demo", "--dir", str(demo), "--no-start")
     assert second.returncode == 0
