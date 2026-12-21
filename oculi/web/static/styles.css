@@ -1633,3 +1633,12 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
 @media (min-width:680px) and (max-width:1019px){
   .grid > .panel:nth-child(odd):last-child{grid-column:1/-1;}
 }
+
+/* Suppression review: a suggestion strip, never an automatic action. */
+.review-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;
+  padding:9px 12px;border:1px solid color-mix(in srgb,var(--warn) 35%,var(--border));
+  border-radius:8px;background:color-mix(in srgb,var(--warn) 5%,var(--surface));font-size:11.5px;}
+.review-strip b{color:var(--warn);font-weight:600;}
+.review-item{display:inline-flex;align-items:center;gap:5px;max-width:340px;
+  font-family:var(--mono);font-size:10.5px;color:var(--text-2);}
+.review-item a{color:var(--primary-text);}

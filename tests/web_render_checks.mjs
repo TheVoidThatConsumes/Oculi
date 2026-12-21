@@ -315,6 +315,7 @@ const alertsHtml = renderAlerts({
     ackStatus: 'open', selected: [10], page: 0, pageSize: 25,
     summary: { total: 2, severity: { HIGH: 2 }, ack: { open: 1, ack: 1, closed: 0 },
       signatures: [{ signature: XSS, count: 2 }], sampled: 2 },
+    reviewCandidates: [{ signature: 'ET SCAN', count: 4, last: '2026-12-15T09:00:00Z' }],
     data: { total: 2, hits: alertHits },
   },
 });
@@ -336,6 +337,9 @@ assert.ok(alertsHtml.includes('data-requires="alert_ack"'),
 assert.ok(alertsHtml.includes('data-bulk-reason'), 'bulk bar lacks a close reason');
 assert.ok(alertsHtml.includes('data-alert-view="mine"'),
   'saved views are missing from the queue');
+assert.ok(alertsHtml.includes('Repeated false positives'),
+  'the suppression review strip is missing');
+assert.ok(!alertsHtml.includes('suppressET'), 'a suggestion looks like an action');
 assert.ok(alertsHtml.includes('Duplicate'), 'a close reason is not shown on its row');
 const emptySel = renderAlerts({
   alerts: { ...({}),

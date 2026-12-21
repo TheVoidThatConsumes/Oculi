@@ -47,6 +47,14 @@ export function renderAlerts(state) {
     .map(([k, label]) => `<span class="pill${(a.view || '') === k ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${(a.view || '') === k}" data-alert-view="${k}">${label}</span>`).join('');
   const statusPills = STATUSES.map(([k, label]) => `<span class="pill${a.ackStatus === k ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${a.ackStatus === k}" data-alert-status="${k}">${label} ${statusCount[k]}</span>`).join('');
 
+  const review = (a.reviewCandidates || []).slice(0, 3);
+  // Suggestions only: a repeated false positive asks for a review, it never
+  // suppresses anything by itself.
+  const reviewStrip = review.length ? `<div class="review-strip" role="note">
+      <b>Repeated false positives</b>
+      ${review.map((c) => `<span class="review-item"><span class="cell-truncate">${C.esc(c.signature)}</span> ×${C.esc(C.fmtCount(c.count))} <a href="#/hunting?hf=${encodeURIComponent(JSON.stringify([{ field: 'data.alert.signature', op: 'eq', value: c.signature }]))}">Review</a></span>`).join('')}
+      <span class="table-hint">Nothing is suppressed automatically.</span>
+    </div>` : '';
   const selected = new Set((a.selected || []).map(String));
   const selCount = hits.filter((ev) => ev._eid != null && selected.has(String(ev._eid))).length;
   const allSelected = hits.length > 0 && selCount === hits.length;
@@ -79,6 +87,7 @@ export function renderAlerts(state) {
 
   return `
     ${pageHead()}
+    ${reviewStrip}
     ${a.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
     ${a.error ? C.callout('bad', 'Search failed', C.esc(a.error)) : ''}
     <div class="panel panel-flush">

@@ -573,6 +573,13 @@ export async function reportDiff(base, target) {
 export async function deleteReport(id) {
   try { await req('/api/reports/' + encodeURIComponent(id), { method: 'DELETE' }); } catch (_) {}
 }
+export async function alertReviewCandidates() {
+  try {
+    const r = await req('/api/alerts/review-candidates');
+    return r.ok ? ((await r.json()).candidates || []) : [];
+  } catch (_) { return []; }
+}
+
 export async function alertsSummary(since, until) {
   const q = new URLSearchParams();
   if (since) q.set('since', since);

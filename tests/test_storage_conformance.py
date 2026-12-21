@@ -163,3 +163,17 @@ def test_audit_chain_verifies(storage):
     assert result["checked"] >= 2
     assert any(row["action"] == "first"
                for row in s.list_audit(tenant=tenant))
+
+
+def test_alert_review_candidates(storage):
+    s, tenant = storage
+    for i in range(3):
+        eid = s.insert(_event("alert", f"2026-12-15T10:0{i}:00Z", tenant,
+                              alert={"signature": "ET SCAN"}))
+        s.set_alert_state(eid, status="closed", reason="false_positive",
+                          tenant=tenant)
+    items = s.alert_review_candidates(tenant=tenant)
+    assert items and items[0]["signature"] == "ET SCAN"
+    assert items[0]["count"] == 3
+    # Other tenants never see it.
+    assert s.alert_review_candidates(tenant="someone-else") == []

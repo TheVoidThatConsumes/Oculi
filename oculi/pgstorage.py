@@ -2277,6 +2277,24 @@ class PostgresStorage(Storage):
         }
 
     # ---- alerts ------------------------------------------------------------
+    def alert_review_candidates(self, min_count: int = 3, limit: int = 10,
+                                tenant: str | None = None) -> list[dict]:
+        """Signatures repeatedly closed as a false positive (review only)."""
+        if not self._alert_index_available():
+            return []
+        tenant_id = self._tenant(tenant)
+        with self._cur(tenant) as cur:
+            cur.execute(
+                "SELECT i.signature AS signature, COUNT(*) AS n, MAX(i.ts)::text AS last "
+                "FROM alert_index i JOIN alert_state s "
+                "ON s.tenant_id=i.tenant_id AND s.eid=i.eid "
+                "WHERE s.tenant_id=%s AND s.reason='false_positive' "
+                "GROUP BY i.signature HAVING COUNT(*) >= %s "
+                "ORDER BY n DESC LIMIT %s",
+                (tenant_id, int(min_count), int(limit)))
+            return [{"signature": r["signature"], "count": int(r["n"]),
+                     "last": r["last"]} for r in cur.fetchall()]
+
     def set_alert_state(self, eid: int, status: str | None = None,
                         assignee: str | None = None,
                         note: str | None = None,

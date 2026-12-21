@@ -2559,6 +2559,30 @@ class Storage:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def alert_review_candidates(self, min_count: int = 3, limit: int = 10,
+                                tenant: str | None = None) -> list[dict]:
+        """Signatures repeatedly closed as a false positive.
+
+        Suggestions for an exception review only - nothing is suppressed
+        automatically from a close.
+        """
+        clauses = ["e.event_type='alert'", "s.reason='false_positive'"]
+        params: list = []
+        if tenant:
+            clauses.append("e.tenant=?")
+            params.append(tenant)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT json_extract(e.payload, '$.data.alert.signature') AS signature,"
+                " COUNT(*) AS n, MAX(e.ts) AS last"
+                " FROM events e JOIN alert_state s ON s.eid=e.id"
+                " WHERE " + " AND ".join(clauses)
+                + " GROUP BY signature HAVING n >= ? AND signature IS NOT NULL"
+                " ORDER BY n DESC LIMIT ?",
+                params + [int(min_count), int(limit)]).fetchall()
+        return [{"signature": r["signature"], "count": int(r["n"]),
+                 "last": r["last"]} for r in rows]
+
     def set_alert_state(self, eid: int, status: str | None = None,
                         assignee: str | None = None, note: str | None = None,
                         reason: str | None = None,

@@ -1625,6 +1625,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._json(200, self.risk_engine.snapshot(20)
                        if self.risk_engine else
                        {"entities": [], "total_alerts": 0, "scope": "process"})
+        elif path == "/api/alerts/review-candidates":
+            if not self._ok("read"):
+                self._deny(); return
+            self._json(200, {"candidates":
+                             self.storage.alert_review_candidates(
+                                 tenant=self._tenant_filter())})
         elif path == "/api/alerts":
             qs = parse_qs(urlparse(self.path).query)
             try:
