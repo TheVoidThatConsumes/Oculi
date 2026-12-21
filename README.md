@@ -57,7 +57,9 @@ path.
 - Storage: SQLite by default; PostgreSQL for a team deployment.
 - Ports: agent/API `6969`, Web UI `7777` (loopback HTTPS), device enrollment
   `8443` when enabled.
-- Disk grows with retained events; set retention to match your disk.
+- Disk grows with retained events - budget about 2 kB per stored event
+  (1M events ~ 2 GB), so steady-state size is roughly daily volume times
+  retention. Set retention to match your disk.
 
 ### Upgrading
 
