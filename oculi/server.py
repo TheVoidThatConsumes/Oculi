@@ -108,6 +108,9 @@ _ENROLL_PAGE = """<!doctype html>
   pre{white-space:pre-wrap;word-break:break-word;background:#111827;
     border:1px solid #334155;border-radius:8px;padding:14px;font-size:12.5px}
   #err{color:#fca5a5}
+  h2{font-size:14px;margin:24px 0 4px}
+  .dl{display:inline-block;margin:6px 0;padding:9px 14px;border-radius:8px;
+    border:1px solid #334155;color:#93c5fd;text-decoration:none}
 </style>
 </head>
 <body>
@@ -122,6 +125,14 @@ _ENROLL_PAGE = """<!doctype html>
   </form>
   <pre id="out" hidden></pre>
   <p id="err" role="alert"></p>
+  <h2>Trust this console</h2>
+  <p class="meta">The console presents a certificate from the local Oculi CA.
+    Install it once on this device - the browser warns on every visit without
+    it, and a VPN profile cannot verify the server either.</p>
+  <a class="dl" href="/ca.crt" download="oculi-ca.crt">Download the Oculi CA</a>
+  <p class="meta">Android: Settings &rarr; Security &rarr; Install a certificate
+    &rarr; CA certificate. iPhone/iPad: install the profile, then enable full
+    trust in Certificate Trust Settings.</p>
 </main>
 <script nonce="__NONCE__">
   const form = document.getElementById('claim');
@@ -420,6 +431,7 @@ class _Handler(BaseHTTPRequestHandler):
     risk_engine = None
     mitre_map: list | None = None
     tls: bool = False
+    ca_file: str | None = None
     health_stale_after: int = 900
     hsts: bool = False
     started_at: float = 0.0
@@ -1073,6 +1085,27 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 raise
 
     # ---- routing ----
+    def _serve_ca(self) -> None:
+        """Offer the local CA so devices can trust this console once."""
+        try:
+            body = Path(self.ca_file).read_bytes() if self.ca_file else b""
+        except OSError:
+            body = b""
+        if not body:
+            self._json(404, {"error": "no local CA is configured"}); return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-x509-ca-cert")
+        self.send_header("Content-Disposition",
+                         'attachment; filename="oculi-ca.crt"')
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._security_headers()
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _serve_static(self, rel: str) -> None:
         # safe join inside WEB_DIR (no traversal)
         target = (STATIC_DIR / rel).resolve()
@@ -1171,6 +1204,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
         if self.agent_only and path not in ("/health", "/auth/me"):
             self._json(404, {"error": "not found"})
+            return
+        if path == "/ca.crt":
+            self._serve_ca()
             return
         if self.enroll_only and path != "/enroll":
             self._json(404, {"error": "not found"})
@@ -4097,6 +4133,7 @@ def run(config_path: str) -> None:
             "force the Web port to HTTPS"
         )
     handler.tls = has_tls
+    handler.ca_file = (str(tls.get("ca") or "") or None) if has_tls else None
     server = _OculiHTTPServer((host, port), handler)
 
     tls_ctx = None

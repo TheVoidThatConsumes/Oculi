@@ -693,3 +693,29 @@ def test_enroll_claim_accepts_only_the_configured_origin(enroll_server: str):
     # The browser origin is the LAN proxy address, not the loopback upstream.
     assert claim("https://REDACTED:8443") == 404  # unknown code, not CSRF
     assert claim("https://evil.example") == 403
+
+
+def test_ca_download_serves_the_configured_ca(tmp_path: Path):
+    from oculi.server import _build_handler
+
+    auth = Auth(tmp_path / "users.json")
+    storage = Storage(tmp_path / "events.db")
+    handler = _build_handler(storage, auth, Correlator(), None, [], {},
+                             tmp_path, [])
+    ca = tmp_path / "ca.crt"
+    ca.write_text("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")
+    handler.ca_file = str(ca)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        status, body, headers = request(base, "/ca.crt")
+        assert status == 200
+        assert "BEGIN CERTIFICATE" in body
+        assert headers.get("Content-Type") == "application/x-x509-ca-cert"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        storage.close()
