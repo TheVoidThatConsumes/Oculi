@@ -1,0 +1,30 @@
+# Free-tier single-node console. The CA is at https://<host>:7777/ca.crt -
+# install it once on each device. The agent API (6969) is not published by
+# default; uncomment it only when remote sensors must ship events in.
+services:
+  oculi:
+    build:
+      context: ../..
+      dockerfile: packaging/docker/Dockerfile
+    image: oculi:0.3.0
+    container_name: oculi
+    restart: unless-stopped
+    ports:
+      - "7777:7777"
+      # - "6969:6969"
+    environment:
+      # The name browsers use. Set it to your LAN name or address.
+      OCULI_PUBLIC_HOST: ${OCULI_PUBLIC_HOST:-localhost:7777}
+    volumes:
+      - oculi-data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ssl,urllib.request; ctx=ssl._create_unverified_context(); assert urllib.request.urlopen('https://127.0.0.1:7777/health', context=ctx, timeout=5).status == 200"]
+      interval: 30s
+      timeout: 6s
+
+volumes:
+  oculi-data:
