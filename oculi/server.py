@@ -780,6 +780,10 @@ class _Handler(BaseHTTPRequestHandler):
                         critical=True)
         except Exception:  # noqa: BLE001 - never fetch without an audit entry
             self._json(500, {"error": "audit write failed; credentials not fetched"}); return
+        # Claim the code before fetching: two concurrent requests must not
+        # both receive the same one-time profile.
+        if not self._enroll_store().consume(code):
+            self._json(410, {"error": "this code was already used"}); return
         try:
             upstream = client.open_artifact(profile_id)
         except WyrmControlError as exc:
@@ -788,7 +792,6 @@ class _Handler(BaseHTTPRequestHandler):
             data = upstream.read(1_000_000)
         finally:
             upstream.close()
-        self._enroll_store().consume(code)
         self._json(200, {"name": record.get("n"),
                          "content": data.decode("utf-8", "replace")})
 
@@ -1632,7 +1635,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         elif path == "/api/risk":
             if not self._ok("read"):
                 self._deny(); return
-            self._json(200, self.risk_engine.snapshot(20)
+            self._json(200, self.risk_engine.snapshot(
+                           20, tenant=self._tenant_filter())
                        if self.risk_engine else
                        {"entities": [], "total_alerts": 0, "scope": "process"})
         elif path == "/api/alerts/review-candidates":
@@ -1797,7 +1801,9 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                         continue
                     data = hit.get("data") or {}
                     entry = self.risk_engine.score_for(
-                        data.get("src_ip"), data.get("dest_ip"), hit.get("host"))
+                        data.get("src_ip"), data.get("dest_ip"), hit.get("host"),
+                        tenant=str(hit.get("tenant")
+                                   or self._tenant_filter() or "default"))
                     if entry:
                         hit["entity_risk"] = entry
             self._json(200, res)
@@ -2790,7 +2796,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             "nodes": _node_inventory(sources, socket.gethostname(),
                                      __version__),
             "ingest": ingest,
-            "risk": self.risk_engine.snapshot(8) if self.risk_engine else
+            "risk": self.risk_engine.snapshot(
+                8, tenant=self._tenant_filter()) if self.risk_engine else
                     {"entities": [], "total_alerts": 0, "scope": "process"},
             "config": {
                 "listen": f"{host}:{port}",

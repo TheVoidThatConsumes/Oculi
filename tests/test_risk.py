@@ -95,3 +95,21 @@ def test_score_for_finds_the_entity(tmp_path):
     assert entry["score"] > 0
     assert engine.score_for("10.0.0.1") is None
     assert engine.score_for() is None
+
+
+def test_tenants_do_not_share_risk(tmp_path):
+    from oculi.risk import RiskEngine
+
+    path = tmp_path / "risk.json"
+    e = RiskEngine(path)
+    for tenant, entity in (("a", "10.0.0.1"), ("b", "10.0.0.2")):
+        e.observe({"event_type": "alert", "tenant": tenant,
+                   "data": {"src_ip": entity,
+                            "alert": {"severity_label": "HIGH"}}})
+    assert [x["entity"] for x in e.top(tenant="a")] == ["10.0.0.1"]
+    assert [x["entity"] for x in e.top(tenant="b")] == ["10.0.0.2"]
+    assert e.score_for("10.0.0.2", tenant="a") is None
+    assert e.score_for("10.0.0.2", tenant="b") is not None
+    e._save_locked()
+    reloaded = RiskEngine(path)
+    assert [x["entity"] for x in reloaded.top(tenant="a")] == ["10.0.0.1"]

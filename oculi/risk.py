@@ -152,8 +152,9 @@ class RiskEngine:
             entity = str(row.get("entity") or "")
             if not kind or not entity:
                 continue
-            self._scores[(kind, entity)] = {
-                "kind": kind, "entity": entity,
+            tenant = str(row.get("tenant") or "default")[:64]
+            self._scores[(tenant, kind, entity)] = {
+                "kind": kind, "entity": entity, "tenant": tenant,
                 "score": float(row.get("score") or 0.0),
                 "alerts": int(row.get("alerts") or 0),
                 "first": float(row.get("first") or time.time()),
@@ -169,6 +170,7 @@ class RiskEngine:
         for row in self._scores.values():
             entries.append({
                 "kind": row["kind"], "entity": row["entity"],
+                "tenant": row.get("tenant") or "default",
                 "score": float(row["score"]), "alerts": int(row["alerts"]),
                 "first": float(row["first"]), "last": float(row["last"]),
                 "techniques": sorted(row.get("techniques") or []),
@@ -212,6 +214,7 @@ class RiskEngine:
         sev = _severity(event)
         contribution = SEVERITY_WEIGHT.get(sev, 30.0) * _confidence(event)
         techniques = sorted(mitre.techniques_for(event))
+        tenant = str(event.get("tenant") or "default")[:64]
         groups = entities(event)
         if not groups:
             return
@@ -219,11 +222,12 @@ class RiskEngine:
             self.total_alerts += 1
             for kind, values in groups.items():
                 for value in values:
-                    key = (kind, value)
+                    key = (tenant, kind, value)
                     entry = self._scores.get(key)
                     if entry is None:
                         entry = {
-                            "kind": kind, "entity": value, "score": 0.0,
+                            "kind": kind, "entity": value, "tenant": tenant,
+                            "score": 0.0,
                             "alerts": 0, "first": current, "last": current,
                             "techniques": set(),
                         }
@@ -243,7 +247,8 @@ class RiskEngine:
                     self._scores.pop(key, None)
             self._maybe_save_locked(current)
 
-    def score_for(self, *values: str, now: float | None = None) -> dict | None:
+    def score_for(self, *values: str, now: float | None = None,
+                  tenant: str | None = None) -> dict | None:
         """The highest-scoring entry among the given entity values."""
         current = time.time() if now is None else float(now)
         wanted = {str(v) for v in values if v}
@@ -254,6 +259,8 @@ class RiskEngine:
             for entry in self._scores.values():
                 if entry.get("entity") not in wanted:
                     continue
+                if tenant is not None and entry.get("tenant") != tenant:
+                    continue
                 self._decay(entry, current)
                 if best is None or entry["score"] > best["score"]:
                     best = entry
@@ -263,15 +270,17 @@ class RiskEngine:
                     "score": round(float(best["score"]), 2),
                     "alerts": int(best["alerts"])}
 
-    def top(self, limit: int = 10, now: float | None = None) -> list[dict]:
+    def top(self, limit: int = 10, now: float | None = None,
+            tenant: str | None = None) -> list[dict]:
         current = time.time() if now is None else float(now)
         limit = max(0, min(100, int(limit)))
         with self._lock:
             for entry in self._scores.values():
                 self._decay(entry, current)
-            rows = sorted(self._scores.values(),
-                          key=lambda x: (-x.get("score", 0.0),
-                                         x.get("entity", "")))
+            rows = sorted(
+                (row for row in self._scores.values()
+                 if tenant is None or row.get("tenant") == tenant),
+                key=lambda x: (-x.get("score", 0.0), x.get("entity", "")))
             return [{
                 "entity": row["entity"],
                 "kind": row["kind"],
@@ -282,9 +291,9 @@ class RiskEngine:
                 "techniques": sorted(row.get("techniques") or []),
             } for row in rows[:limit]]
 
-    def snapshot(self, limit: int = 10) -> dict:
+    def snapshot(self, limit: int = 10, tenant: str | None = None) -> dict:
         return {
-            "entities": self.top(limit),
+            "entities": self.top(limit, tenant=tenant),
             "total_alerts": self.total_alerts,
             "half_life_seconds": self.HALF_LIFE_SECONDS,
             "scope": "process",
