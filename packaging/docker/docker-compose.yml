@@ -10,11 +10,11 @@ services:
     container_name: oculi
     restart: unless-stopped
     ports:
-      - "7777:7777"
+      - "6006:6006"
       # - "6969:6969"
     environment:
       # The name browsers use. Set it to your LAN name or address.
-      OCULI_PUBLIC_HOST: ${OCULI_PUBLIC_HOST:-localhost:7777}
+      OCULI_PUBLIC_HOST: ${OCULI_PUBLIC_HOST:-localhost:6006}
     volumes:
       - oculi-data:/data
     security_opt:
