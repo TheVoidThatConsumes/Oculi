@@ -130,6 +130,21 @@ See [PostgreSQL](docs/POSTGRES.md) and [Control plane](docs/CONTROL-PLANE.md).
 
 See [Offline install](docs/OFFLINE-INSTALL.md).
 
+### Container (single node)
+
+```bash
+docker build -f packaging/docker/Dockerfile -t oculi .
+docker run -d --name oculi -p 6006:6006 \
+  -e OCULI_PUBLIC_HOST=your-host.lan:6006 \
+  -v oculi-data:/data oculi
+```
+
+The console is served on port 6006 with a certificate from the deployment CA
+(download it at `/ca.crt`). `OCULI_PUBLIC_HOST` is the name or address browsers
+use - the server rejects unknown Host headers. The agent API (6969) is not
+published by default; publish it only when remote sensors must ship events.
+State lives on the `/data` volume, so back it up like any other.
+
 ## Security model
 
 - TLS is the default for the Web UI and agent ingestion. There is no plain-HTTP
