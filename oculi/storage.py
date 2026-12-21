@@ -657,8 +657,13 @@ class Storage:
         retried batches (agent/Wyrm at-least-once delivery).
         """
         with self._lock:
-            rowid = self._insert_one(event)
-            self._conn.commit()
+            try:
+                rowid = self._insert_one(event)
+                self._conn.commit()
+            except Exception:
+                # Never leave a half-written transaction for the next write.
+                self._conn.rollback()
+                raise
         if rowid:
             self._notify(event)
         return rowid
@@ -673,8 +678,12 @@ class Storage:
         if not events:
             return []
         with self._lock:
-            rowids = [self._insert_one(event) for event in events]
-            self._conn.commit()
+            try:
+                rowids = [self._insert_one(event) for event in events]
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
         for rowid, event in zip(rowids, events):
             if rowid:
                 self._notify(event)

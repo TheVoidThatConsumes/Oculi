@@ -88,3 +88,19 @@ def test_s3_repository_requires_https_outside_loopback():
         "kind": "s3", "endpoint": "http://127.0.0.1:9000",
         "bucket": "backups",
     }) == "s3:http://127.0.0.1:9000/backups"
+
+
+def test_pg_connection_env_parses_keyword_value_dsn(monkeypatch):
+    from oculi.pgstorage import pg_connection_env
+
+    monkeypatch.delenv("PGPASSWORD", raising=False)
+    env, database = pg_connection_env(
+        "host=db.example port=5433 dbname=oculi user=ops password=s3cret")
+    assert database == "oculi"
+    assert env["PGHOST"] == "db.example"
+    assert env["PGPORT"] == "5433"
+    assert env["PGUSER"] == "ops"
+    assert env["PGPASSWORD"] == "s3cret"
+    # A URI without a path uses libpq's default: the user name.
+    _, database = pg_connection_env("postgresql://alice@db.example")
+    assert database == "alice"

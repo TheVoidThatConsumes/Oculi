@@ -187,3 +187,29 @@ def test_alert_severity_sort(storage):
     hits = s.search(event_type="alert", sort="severity", tenant=tenant)["hits"]
     assert [h["data"]["alert"]["signature"] for h in hits][:3] == [
         "critical", "medium", "low"]
+
+
+def test_failed_batch_rolls_back(storage, monkeypatch):
+    from oculi.storage import Storage
+
+    s, tenant = storage
+    if type(s) is not Storage:
+        pytest.skip("SQLite owns the explicit rollback; Postgres uses a "
+                    "transaction context around each tenant group")
+    original = s._insert_one
+    calls = {"n": 0}
+
+    def flaky(event):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("disk full")
+        return original(event)
+
+    monkeypatch.setattr(s, "_insert_one", flaky)
+    with pytest.raises(RuntimeError):
+        s.insert_many([_event("flow", "2026-12-15T10:00:00Z", tenant),
+                       _event("flow", "2026-12-15T10:01:00Z", tenant)])
+    monkeypatch.setattr(s, "_insert_one", original)
+    # The first row of the failed batch was not left pending or committed.
+    assert s.search(event_type="flow", tenant=tenant)["total"] == 0
+    assert s.insert(_event("flow", "2026-12-15T10:02:00Z", tenant)) > 0

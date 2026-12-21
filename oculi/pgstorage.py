@@ -91,7 +91,25 @@ def postgres_server_major(dsn: str) -> int:
 
 def pg_connection_env(dsn: str) -> tuple[dict[str, str], str]:
     """Build libpq env vars without putting the password in argv."""
-    parts = urlsplit(str(dsn))
+    text = str(dsn or "").strip()
+    if "://" not in text:
+        # libpq keyword/value form: host=... dbname=... password=...
+        import shlex
+        params = {}
+        for token in shlex.split(text):
+            key, _, value = token.partition("=")
+            if key:
+                params[key.strip()] = value
+        env = os.environ.copy()
+        for key, variable in (("password", "PGPASSWORD"), ("host", "PGHOST"),
+                              ("port", "PGPORT"), ("user", "PGUSER")):
+            if params.get(key):
+                env[variable] = params[key]
+        database = (params.get("dbname") or params.get("user")
+                    or env.get("PGUSER") or "postgres")
+        env["PGDATABASE"] = database
+        return env, database
+    parts = urlsplit(text)
     env = os.environ.copy()
     if parts.password:
         env["PGPASSWORD"] = unquote(parts.password)
@@ -101,7 +119,9 @@ def pg_connection_env(dsn: str) -> tuple[dict[str, str], str]:
         env["PGPORT"] = str(parts.port)
     if parts.username:
         env["PGUSER"] = unquote(parts.username)
-    database = unquote(parts.path.lstrip("/")) or "postgres"
+    database = (unquote(parts.path.lstrip("/"))
+                or (unquote(parts.username) if parts.username else "")
+                or "postgres")
     env["PGDATABASE"] = database
     for key in ("sslmode", "connect_timeout"):
         values = [item for item in parts.query.split("&")
@@ -438,7 +458,7 @@ class PostgresStorage(Storage):
                 cur.execute("SELECT to_regclass('alert_index') AS t")
                 self._alert_index_ok = bool(cur.fetchone()["t"])
         except Exception:
-            self._alert_index_ok = False
+            return False  # transient: probe again next time
         self._alert_index_checked = True
         return bool(self._alert_index_ok)
 
@@ -477,8 +497,8 @@ class PostgresStorage(Storage):
                  str(meta.get("message") or "") or None,
                  json.dumps({}, sort_keys=True)))
         except Exception:
-            # Older databases without the projection must keep ingesting.
-            self._alert_index_ok = False
+            # Keep ingesting; re-probe instead of disabling forever.
+            self._alert_index_checked = False
 
     def insert(self, event: dict[str, Any]) -> int:
         prepared = self._prepare_event(event)
@@ -775,7 +795,7 @@ class PostgresStorage(Storage):
                 row = cur.fetchone()
                 self._rollup_ok = bool(row["e"] and row["d"])
         except Exception:
-            self._rollup_ok = False
+            return False  # transient: probe again next time
         self._rollup_checked = True
         return bool(self._rollup_ok)
 

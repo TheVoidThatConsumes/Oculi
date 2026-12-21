@@ -74,3 +74,16 @@ def test_install_refuses_to_clobber_an_unmanaged_unit(tmp_path: Path):
     report = install(str(server), unit_dir=units, python="/venv/bin/python",
                      force=True, runner=lambda args: (0, ""))
     assert SERVER_UNIT in report["changed"]
+
+
+def test_uninstall_leaves_unmanaged_units_alone(tmp_path: Path):
+    units = tmp_path / "units"
+    units.mkdir()
+    hand = units / SERVER_UNIT
+    hand.write_text("[Unit]\nDescription=hand written\n")
+    calls: list[list[str]] = []
+    report = uninstall(unit_dir=units,
+                       runner=lambda args: calls.append(args) or (0, ""))
+    assert report["removed"] == []
+    assert hand.exists(), "uninstall removed a unit it did not write"
+    assert not any("disable" in call for call in calls)

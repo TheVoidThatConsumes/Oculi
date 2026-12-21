@@ -125,7 +125,13 @@ def uninstall(unit_dir: str | Path | None = None, *,
               runner=None, dry_run: bool = False) -> dict:
     """Disable and remove the units this installer manages. No data is touched."""
     target = Path(unit_dir) if unit_dir else default_unit_dir()
-    names = [n for n in (SERVER_UNIT, AGENT_UNIT) if (target / n).is_file()]
+    def managed(name: str) -> bool:
+        try:
+            return MARKER in (target / name).read_text(encoding="utf-8")
+        except OSError:
+            return False
+    # Only remove units this installer wrote, the same rule install uses.
+    names = [n for n in (SERVER_UNIT, AGENT_UNIT) if managed(n)]
     run = runner or (lambda args: subprocess.run(args, capture_output=True))
     if not dry_run:
         for name in names:
