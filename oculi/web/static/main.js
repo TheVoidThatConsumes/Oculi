@@ -438,7 +438,7 @@ async function loadAlerts(live = false) {
   const pageSize = a.pageSize || 25;
   const q = {
     size: pageSize, offset: (a.page || 0) * pageSize,
-    event_type: 'alert', sort: 'ts', order: 'desc',
+    event_type: 'alert', sort: a.sort || 'ts', order: 'desc',
   };
   if (a.q) q.q = a.q;
   if (a.severity) q.filters = [{ field: 'data.alert.severity_label', op: 'eq', value: a.severity }];
@@ -1237,7 +1237,7 @@ document.addEventListener('keydown', (e) => {
 // Space must work like a click.
 document.addEventListener('keydown', (e) => {
   const target = e.target.closest && e.target.closest(
-    '[data-pivot-field], .pill[data-type], .pill[data-alert-sev], .pill[data-alert-status], .pill[data-alert-view]');
+    '[data-pivot-field], .pill[data-type], .pill[data-alert-sev], .pill[data-alert-status], .pill[data-alert-view], .pill[data-alert-sort]');
   if (!target || (e.key !== 'Enter' && e.key !== ' ')) return;
   e.preventDefault();
   target.click();
@@ -2641,6 +2641,15 @@ function onClick(e) {
     const a = s().alerts || {};
     a.severity = a.severity === alertSev.dataset.alertSev ? '' : alertSev.dataset.alertSev;
     a.page = 0; a.selected = []; store.set({ alerts: { ...a } }); loadAlerts(); return;
+  }
+  const alertSort = e.target.closest('[data-alert-sort]');
+  if (alertSort) {
+    const a = s().alerts || {};
+    a.sort = alertSort.dataset.alertSort || 'ts';
+    a.page = 0; a.selected = [];
+    store.set({ alerts: { ...a } });
+    loadAlerts();
+    return;
   }
   const alertView = e.target.closest('[data-alert-view]');
   if (alertView) {

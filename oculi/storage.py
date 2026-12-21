@@ -1266,12 +1266,19 @@ class Storage:
             return ("WHERE " + " AND ".join(cl)) if cl else ""
 
         order_sql = "ASC" if str(order).lower() == "asc" else "DESC"
-        sort_col = sort if sort in ("ts", "event_type", "source", "host") else "ts"
+        if str(sort) == "severity":
+            # Most severe first (1 is critical), then newest; events without
+            # a severity rank last.
+            order_by = ("COALESCE(CAST(json_extract(payload, "
+                        "'$.data.alert.severity') AS INTEGER), 6) ASC, ts DESC")
+        else:
+            sort_col = sort if sort in ("ts", "event_type", "source", "host") else "ts"
+            order_by = f"{sort_col} {order_sql}"
         out_aggs = {}
         with self._lock:
             total = self._conn.execute(f"SELECT COUNT(*) FROM events {where()}", params).fetchone()[0]
             rows = self._conn.execute(
-                f"SELECT id, payload FROM events {where()} ORDER BY {sort_col} {order_sql} LIMIT ? OFFSET ?",
+                f"SELECT id, payload FROM events {where()} ORDER BY {order_by} LIMIT ? OFFSET ?",
                 params + [int(size), int(offset)],
             ).fetchall()
             agg_list = list(aggs or [])

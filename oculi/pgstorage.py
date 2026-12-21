@@ -1045,7 +1045,13 @@ class PostgresStorage(Storage):
         def run(cur, sql, values):
             cur.execute(prefix + sql, [*base_params, *values])
         order_sql = "ASC" if str(order).lower() == "asc" else "DESC"
-        sort_col = sort if sort in ("ts", "event_type", "source", "host") else "ts"
+        if str(sort) == "severity":
+            # The alert projection carries severity; eid is the events id.
+            order_by = ("COALESCE((SELECT severity FROM alert_index i "
+                        "WHERE i.eid = events.id), 6) ASC, ts DESC")
+        else:
+            sort_col = sort if sort in ("ts", "event_type", "source", "host") else "ts"
+            order_by = f"{sort_col} {order_sql}"
         # The daily rollup is exact at day granularity.  Use it for wide
         # dashboard ranges; keep raw scans for narrow queries where the ts
         # index still gives exact sub-day results.
@@ -1106,7 +1112,7 @@ class PostgresStorage(Storage):
                     count_capped = True
             run(cur, 
                 f"SELECT id, tenant_id, payload_enc FROM events{where} "
-                f"ORDER BY {sort_col} {order_sql} LIMIT %s OFFSET %s",
+                f"ORDER BY {order_by} LIMIT %s OFFSET %s",
                 [*params, size, offset])
             rows = cur.fetchall()
             hits = []

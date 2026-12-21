@@ -43,6 +43,8 @@ export function renderAlerts(state) {
   const kpis = SEVS.map((s) => C.stat(s, sev[s] || 0, { cls: SEV_COL[s], href: `#/alerts?sev=${s}` })).join('');
   const sevBar = C.severityBar(SEVS.map((s) => ({ key: s, count: sev[s] || 0 })));
   const pills = SEVS.map((s) => `<span class="pill${a.severity === s ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${a.severity === s}" data-alert-sev="${s}">${s} ${sev[s] || 0}</span>`).join('');
+  const sortPills = [['ts', 'Newest'], ['severity', 'Severity']]
+    .map(([k, label]) => `<span class="pill${(a.sort || 'ts') === k ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${(a.sort || 'ts') === k}" data-alert-sort="${k}">${label}</span>`).join('');
   const viewPills = [['mine', 'Mine'], ['unassigned', 'Unassigned'], ['', 'All']]
     .map(([k, label]) => `<span class="pill${(a.view || '') === k ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${(a.view || '') === k}" data-alert-view="${k}">${label}</span>`).join('');
   const statusPills = STATUSES.map(([k, label]) => `<span class="pill${a.ackStatus === k ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${a.ackStatus === k}" data-alert-status="${k}">${label} ${statusCount[k]}</span>`).join('');
@@ -92,7 +94,7 @@ export function renderAlerts(state) {
     ${a.error ? C.callout('bad', 'Search failed', C.esc(a.error)) : ''}
     <div class="panel panel-flush">
       <div class="panel-head"><h2>Alert queue</h2><div class="panel-action"><span class="table-hint" aria-hidden="true">j / k · Enter · Esc</span></div></div>
-      <div class="pills queuefilters">${viewPills}<span class="pill-sep" aria-hidden="true"></span>${statusPills}${a.undo ? `<button class="btn" type="button" data-alert-undo="1">Undo last ${a.undo.count} change${a.undo.count === 1 ? '' : 's'}</button>` : ''}</div>
+      <div class="pills queuefilters">${viewPills}<span class="pill-sep" aria-hidden="true"></span>${statusPills}<span class="pill-sep" aria-hidden="true"></span>${sortPills}${a.undo ? `<button class="btn" type="button" data-alert-undo="1">Undo last ${a.undo.count} change${a.undo.count === 1 ? '' : 's'}</button>` : ''}</div>
       ${bulkbar}
       <table><thead><tr><th class="pick"><input type="checkbox" data-alert-selectall="1" aria-label="Select all alerts on this page"${allSelected ? ' checked' : ''}></th><th>Severity</th><th>Alert</th><th>When</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="count"><span class="pager"><button class="pg" data-alert-pg="-1" aria-label="Previous alerts page" ${page <= 0 ? 'disabled' : ''}>${C.icon('chevron-left')}</button> ${total ? `${start}–${end} of ${total}` : '0'} <button class="pg" data-alert-pg="1" aria-label="Next alerts page" ${page >= pages - 1 ? 'disabled' : ''}>${C.icon('chevron-right')}</button></span></div>

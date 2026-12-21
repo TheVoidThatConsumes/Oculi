@@ -177,3 +177,13 @@ def test_alert_review_candidates(storage):
     assert items[0]["count"] == 3
     # Other tenants never see it.
     assert s.alert_review_candidates(tenant="someone-else") == []
+
+
+def test_alert_severity_sort(storage):
+    s, tenant = storage
+    for sev, sig in ((4, "low"), (1, "critical"), (3, "medium")):
+        s.insert(_event("alert", f"2026-12-15T10:0{sev}:00Z", tenant,
+                        alert={"signature": sig, "severity": sev}))
+    hits = s.search(event_type="alert", sort="severity", tenant=tenant)["hits"]
+    assert [h["data"]["alert"]["signature"] for h in hits][:3] == [
+        "critical", "medium", "low"]
