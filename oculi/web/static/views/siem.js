@@ -572,6 +572,16 @@ export function renderSiem(state, res, geo) {
       .sort((a, b) => b.count - a.count);
   }
   const alerts = (types.find((t) => t.key === 'alert') || {}).count || 0;
+  const cmp = state.compare || null;
+  const deltaFor = (current, baseline, tone) => {
+    if (!cmp || baseline == null) return undefined;
+    if (baseline < 30) {
+      return { reliable: false, text: 'too few yesterday to compare', direction: 'flat' };
+    }
+    const pct = Math.round(((current - baseline) / Math.max(1, baseline)) * 100);
+    return { reliable: true, tone, direction: pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat',
+      text: `${pct > 0 ? '+' : ''}${pct}% ${cmp.label}` };
+  };
   const countries = B(agg.countries); const cmap = Object.create(null); countries.forEach((c) => (cmap[c.key] = c.count));
   const countriesDst = B(agg.countries_dst); const cmapDst = Object.create(null); countriesDst.forEach((c) => (cmapDst[c.key] = c.count));
   const hasGeo = countries.length > 0 || countriesDst.length > 0;
@@ -610,8 +620,8 @@ export function renderSiem(state, res, geo) {
     ${state.error || state.refreshError ? C.callout('warn', 'Live data may be stale', C.esc(state.error || state.refreshError)) : ''}
     ${state.searching ? '<div class="searching" role="status"><span class="spin"></span>Searching…</div>' : ''}
     <div class="kpis">
-      ${C.stat('Events', totalLabel, { accent: true, href: '#/events', sub: rangeLabel, spark: eventSpark, sparkColor: 'var(--primary)' })}
-      ${C.stat('Alerts', alerts, { cls: 'crit', href: '#/alerts', spark: alertSpark, sparkColor: 'var(--crit)' })}
+      ${C.stat('Events', totalLabel, { accent: true, href: '#/events', sub: rangeLabel, delta: deltaFor(total, cmp && cmp.events, ''), spark: eventSpark, sparkColor: 'var(--primary)' })}
+      ${C.stat('Alerts', alerts, { cls: 'crit', href: '#/alerts', delta: deltaFor(alerts, cmp && cmp.alerts, 'bad-up'), spark: alertSpark, sparkColor: 'var(--crit)' })}
       ${C.stat('Sources', srcCount, { href: '#/network', sub: sampledSources ? 'sampled recent' : (filtered ? 'collectors in filter' : 'unique IPs') })}
       ${C.stat('Hosts', hostCount, { href: '#/network', sub: (agg.hosts_card || {}).sampled ? 'sampled recent' : 'reporting' })}
     </div>

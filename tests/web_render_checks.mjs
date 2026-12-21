@@ -141,7 +141,14 @@ assert.ok(reportsHtml.includes('&lt;img'), 'renderReports did not escape the rep
 const siemHtml = renderSiem({
   range: 'today', page: 0, pageSize: 50,
   sort: { key: 'timestamp', dir: -1 }, eventType: '', q: '',
+  compare: { events: 50, alerts: 0, label: 'vs yesterday so far' },
 }, { total: 0, hits: [], aggregations: {} }, []);
+assert.ok(siemHtml.includes('vs yesterday so far'),
+  'the KPI delta is missing');
+assert.ok(/\u25bc|\u25b2|\u25a0/.test(siemHtml), 'the delta has no direction mark');
+assert.ok(stat('Alerts', 10, { delta: { reliable: true, direction: 'up',
+  text: '+50% vs yesterday so far', tone: 'bad-up' } }).includes('dlt bad'),
+  'more alerts is not toned as bad');
 assert.ok(siemHtml.includes('Attack origins: world map'));
 assert.ok(siemHtml.includes('No public geolocation in this window'));
 assert.ok(!siemHtml.includes('id="mapsvg"'),

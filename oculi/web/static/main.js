@@ -282,10 +282,33 @@ async function loadRoute(background = false) {
     store.set({ data: res, error: null, refreshError: null,
                 serverUnreachable: false,
                 searching: false, lastUpdated: Date.now() });
+    loadComparison(query());
   } catch (e) {
     const message = api.errorText(e, 'The security overview could not be loaded.');
     if (background) store.set({ refreshError: message });
     else store.set({ error: message, searching: false });
+  }
+}
+
+// Delta baseline for the overview: the same elapsed window yesterday.
+// Only for the partial "today" range, and never blocking the overview.
+async function loadComparison(base) {
+  const start = s().range === 'today' ? sinceISO('today') : null;
+  if (!start) { store.set({ compare: null }); return; }
+  const shift = 24 * 3600 * 1000;
+  const since = new Date(new Date(start).getTime() - shift).toISOString();
+  const until = new Date(Date.now() - shift).toISOString();
+  try {
+    const res = await api.search({
+      ...base, size: 1, offset: 0, since, until,
+      aggs: [{ name: 'types', type: 'terms', field: 'event_type', size: 50 }],
+    });
+    const types = (((res || {}).aggregations || {}).types || {}).buckets || [];
+    const alerts = (types.find((t) => t.key === 'alert') || {}).count || 0;
+    store.set({ compare: { events: Number(res.total) || 0, alerts,
+      label: 'vs yesterday so far' } });
+  } catch (_) {
+    store.set({ compare: null });
   }
 }
 

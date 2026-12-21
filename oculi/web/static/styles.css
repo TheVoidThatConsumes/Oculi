@@ -1672,3 +1672,9 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
   font-size:0.5938rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;
   color:var(--warn);background:var(--warn-soft);
   border:1px solid color-mix(in srgb,var(--warn) 40%,var(--border));}
+
+/* Delta on a KPI: arrow and sign first, colour only by meaning. */
+.dlt{font-size:0.6875rem;color:var(--faint);margin-top:2px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;}
+.dlt.bad{color:var(--danger);}
+.dlt.good{color:var(--success);}

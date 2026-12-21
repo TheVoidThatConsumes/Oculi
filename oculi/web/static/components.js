@@ -21,7 +21,16 @@ export function stat(label, value, opts = {}) {
   const shown = (typeof value === 'number'
     || (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))))
     ? fmtCount(value) : value;
-  return `<${tag} class="kpi ${cls}"${href}><div class="l">${esc(label)}</div><div class="v ${opts.accent ? 'a' : ''}">${esc(shown)}</div><div class="s">${esc(opts.sub || '')}</div>${spark}</${tag}>`;
+  const d = opts.delta;
+  // Colour follows meaning (more alerts is bad), never direction alone, and
+  // the arrow plus sign carries it without colour.
+  const deltaCls = !d || !d.reliable ? ''
+    : d.tone === 'bad-up' ? (d.direction === 'up' ? 'bad' : d.direction === 'down' ? 'good' : '')
+      : d.tone === 'bad-down' ? (d.direction === 'down' ? 'bad' : d.direction === 'up' ? 'good' : '')
+        : '';
+  const delta = d && d.text
+    ? `<div class="dlt ${deltaCls}">${d.direction === 'up' ? '\u25b2' : d.direction === 'down' ? '\u25bc' : '\u25a0'} ${esc(d.text)}</div>` : '';
+  return `<${tag} class="kpi ${cls}"${href}><div class="l">${esc(label)}</div><div class="v ${opts.accent ? 'a' : ''}">${esc(shown)}</div><div class="s">${esc(opts.sub || '')}</div>${delta}${spark}</${tag}>`;
 }
 
 export function sparkline(values, color = 'var(--primary)') {
