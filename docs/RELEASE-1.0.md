@@ -28,6 +28,16 @@ box below is checked with evidence linked from this file.
   _Verified 2026-12-21 on SQLite: a 240-event scratch instance was backed up
   (495 KB) and restored to exactly 240 events. The Postgres half is still
   open._
+
+  Postgres procedure (not yet executed):
+  1. Start `postgres:16` and apply `enterprise/postgres/schema.sql`.
+  2. Open a scratch `PostgresStorage` with a throwaway envelope, insert a
+     known number of events, and `backup(<file>)`.
+  3. `pg_restore --clean --if-exists` the dump into a second database with
+     the same schema, then count the rows.
+  4. Record: events before, events after, dump size, and the exact commands.
+     The restore must also be preceded by the CLI's automatic pre-restore
+     dump (see `oculi restore`).
 - [ ] **Tests.** The full Python suite and the render checks pass on the
   release commit; the TLS context, SAML replay, tenant isolation and role maps
   are covered by tests (not only by review).
