@@ -551,7 +551,9 @@ def test_legacy_pack_owner_and_schema_keys_are_accepted(tmp_path: Path):
 
 
 def test_bundled_wyrm_pack_if_present():
-    root = Path("/home/harbinger/Documents/GitHub/wyrm/packaging/sigma")
+    # Sibling checkout, wherever the repository lives.
+    root = (Path(__file__).resolve().parents[1].parent
+            / "wyrm" / "packaging" / "sigma")
     if not (root / "pack.json").is_file():
         pytest.skip("Wyrmwood checkout is not present")
     result = verify_pack(root)

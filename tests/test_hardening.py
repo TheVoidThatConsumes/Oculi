@@ -1707,7 +1707,7 @@ def test_agent_heartbeat_shape_and_stable_window_id(tmp_path: Path):
     ev = agent._heartbeat("host1", spool, 3, ["rsyslog"], ["fim"], 60, 1000)
     assert ev["event_type"] == "health"
     assert ev["source"] == "oculi-agent"
-    assert ev["id"] == ev["id"]
+    assert ev["id"]
     assert ev["id"] == agent._heartbeat(
         "host1", spool, 4, ["rsyslog"], ["fim"], 60, 1001
     )["id"]

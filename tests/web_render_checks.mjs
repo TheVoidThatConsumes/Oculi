@@ -25,7 +25,6 @@ import { renderHeadless } from '../oculi/web/static/views/headless.js';
 import { renderScOverview } from '../oculi/web/static/views/sc_overview.js';
 
 const XSS = '<img src=x onerror="globalThis.__xss=1">';
-const POLLUTED = ['__proto__', 'constructor', 'prototype'];
 
 // esc() covers the five HTML metacharacters used by every template sink.
 assert.equal(
@@ -297,10 +296,6 @@ const contentHtml = renderContentRegistry({
 assert.ok(!contentHtml.includes('<img'), 'content registry emitted raw HTML');
 assert.ok(contentHtml.includes('&lt;img'), 'content registry did not escape');
 assert.ok(contentHtml.includes('Content registry'));
-
-// Keep the known local prototype-map sinks visible to reviewers. They are
-// local key-confusion cases, not global prototype pollution.
-assert.ok(POLLUTED.every((name) => typeof name === 'string'));
 
 assert.equal(chooseKpiColumns(6, 1152), 6, 'six cards fit one row');
 assert.equal(chooseKpiColumns(6, 1020), 3, 'balanced 3+3 when six do not fit');

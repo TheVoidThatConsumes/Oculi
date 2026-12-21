@@ -25,7 +25,11 @@ def pg_dsn():
     if subprocess.run(["docker", "info"], capture_output=True).returncode:
         pytest.skip("docker daemon unavailable")
     name = "oculi-pg-test-" + uuid.uuid4().hex[:8]
-    port = 15439
+    # A free port per run: a fixed one collides with other tests and drills.
+    import socket
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
     subprocess.run(
         ["docker", "run", "-d", "--name", name,
          "-e", "POSTGRES_PASSWORD=oculi-test",

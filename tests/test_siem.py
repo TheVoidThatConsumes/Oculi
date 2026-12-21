@@ -96,10 +96,19 @@ def test_enrich_noop_without_db():
     assert enrich(ev, None) == ev
 
 
-def test_enrich_ignores_private_ip():
-    ev = {"event_type": "flow", "data": {"src_ip": "10.0.0.1"}}
-    # no GeoIP db configured -> no-op anyway; just assert no crash
-    assert enrich(ev, None) == ev
+def test_enrich_ignores_private_ip(monkeypatch):
+    """Private addresses are never sent to the GeoIP lookup."""
+    from oculi import enrich as enrich_mod
+
+    looked: list[str] = []
+    monkeypatch.setattr(enrich_mod, "_get_reader", lambda db: object())
+    monkeypatch.setattr(enrich_mod, "_lookup",
+                        lambda reader, ip: looked.append(ip) or {"iso": "US"})
+    ev = {"event_type": "flow",
+          "data": {"src_ip": "10.0.0.1", "dest_ip": "8.8.8.8"}}
+    out = enrich(ev, "unused-in-this-test")
+    assert looked == ["8.8.8.8"]
+    assert out["data"]["geoip"] == {"dest_ip": {"iso": "US"}}
 
 
 # ---- #6 search + saved searches + #2 retention ----
