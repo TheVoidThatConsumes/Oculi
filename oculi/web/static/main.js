@@ -83,12 +83,10 @@ function applyMode(mode) {
     btn.dataset.mode = next;
   }
 }
-// The stored choice wins; otherwise follow the OS before the HTML default.
+// Light is the default; only an explicit choice changes it.
 let storedMode = null;
 try { storedMode = localStorage.getItem('oculi-mode'); } catch (_) { /* private mode */ }
-const osMode = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-  ? 'dark' : 'light';
-applyMode(storedMode || document.documentElement.dataset.mode || osMode);
+applyMode(storedMode || document.documentElement.dataset.mode || 'light');
 function wireChartTips() {
   const tip = document.createElement('div');
   tip.className = 'chart-tip';
@@ -1208,12 +1206,16 @@ function wireMap() {
   window.addEventListener('mousemove', window._mapMove);
   window.addEventListener('mouseup', window._mapUp);
 }
-let wyrmActiveTab = 'overview';
+let wyrmActiveTab = (() => {
+  try { return sessionStorage.getItem('oculi-wyrm-tab') || 'overview'; }
+  catch (_) { return 'overview'; }
+})();
 
 function setWyrmTab(id) {
   // A remembered tab can disappear when sections are consolidated.
   wyrmActiveTab = (id && document.querySelector(`.wyrm-tab[data-wyrm-tab="${id}"]`))
     ? id : 'overview';
+  try { sessionStorage.setItem('oculi-wyrm-tab', wyrmActiveTab); } catch (_) { /* private */ }
   document.querySelectorAll('[data-wyrm-tab]').forEach((tab) => {
     const on = tab.dataset.wyrmTab === wyrmActiveTab && tab.classList.contains('wyrm-tab');
     tab.classList.toggle('active', on);
