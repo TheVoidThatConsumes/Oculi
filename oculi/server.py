@@ -3640,6 +3640,23 @@ def _clone_handler(source, tls_enabled: bool,
     return Handler
 
 
+def _tls_context(tls: dict) -> "ssl.SSLContext":
+    """Server TLS context: TLS 1.2+, no compression, optional client auth.
+
+    Client certificates are only required when both ``client_auth`` and a
+    trusted ``ca`` are configured - one without the other is a no-op.
+    """
+    import ssl
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.options |= ssl.OP_NO_COMPRESSION
+    ctx.load_cert_chain(tls["cert"], tls["key"])
+    if tls.get("client_auth") and tls.get("ca"):
+        ctx.load_verify_locations(tls["ca"])
+        ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
+
+
 def _build_handler(storage: Storage, auth: Auth, correlator: Correlator,
                    geoip_db: str | None, cors: list[str] | None,
                    alerting_cfg: dict | None = None, alerting_dir=None,
@@ -4084,13 +4101,7 @@ def run(config_path: str) -> None:
 
     tls_ctx = None
     if has_tls:
-        tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        tls_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        tls_ctx.options |= ssl.OP_NO_COMPRESSION
-        tls_ctx.load_cert_chain(tls["cert"], tls["key"])
-        if tls.get("client_auth") and tls.get("ca"):
-            tls_ctx.load_verify_locations(tls["ca"])
-            tls_ctx.verify_mode = ssl.CERT_REQUIRED
+        tls_ctx = _tls_context(tls)
         server.socket = tls_ctx.wrap_socket(server.socket, server_side=True)
 
     http_server = None
