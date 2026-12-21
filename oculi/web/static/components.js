@@ -336,8 +336,12 @@ export function callout(kind, title, body = '', actions = '') {
   return `<div class="callout ${cls}" role="${role}"><div class="callout-body">${title ? `<div class="callout-title">${icon(glyph, { cls: 'callout-ic' })}<span>${esc(title)}</span></div>` : ''}${body ? `<div class="callout-text">${body}</div>` : ''}</div>${actions ? `<div class="callout-actions">${actions}</div>` : ''}</div>`;
 }
 
-export function emptyState(title, body = '', action = '') {
-  return `<div class="empty-state"><div class="empty-mark" aria-hidden="true"></div><h2>${esc(title)}</h2>${body ? `<p>${body}</p>` : ''}${action ? `<div class="empty-action">${action}</div>` : ''}</div>`;
+export function emptyState(title, body = '', action = '', opts = {}) {
+  // A surface can name its own mark (Wyrmwood pages use the Wyrmwood glyph);
+  // everything else keeps the Oculi face.
+  const mark = opts.mark ? ` style="--mark:url('${esc(opts.mark)}')"` : '';
+  const mask = opts.mask ? ' mask' : '';
+  return `<div class="empty-state"><div class="empty-mark${mask}" aria-hidden="true"${mark}></div><h2>${esc(title)}</h2>${body ? `<p>${body}</p>` : ''}${action ? `<div class="empty-action">${action}</div>` : ''}</div>`;
 }
 
 export function loading(label = 'Loading…') {

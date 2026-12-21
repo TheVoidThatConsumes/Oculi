@@ -1678,3 +1678,16 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
   overflow:hidden;text-overflow:ellipsis;}
 .dlt.bad{color:var(--danger);}
 .dlt.good{color:var(--success);}
+
+/* The empty-state mark is a background watermark that fills its panel, not a
+   small icon in the middle. */
+.empty-state{position:relative;overflow:hidden;}
+.empty-mark{position:absolute;inset:12px;width:auto;height:auto;margin:0;
+  background:url('/static/icons/spider-face.svg') center/contain no-repeat;
+  opacity:.07;pointer-events:none;border:0;}
+.empty-state > :not(.empty-mark){position:relative;z-index:1;}
+
+/* A single-colour mark (gray+alpha PNG) is masked and tinted, or it would be
+   invisible at watermark opacity on a dark panel. */
+.empty-mark.mask{-webkit-mask:var(--mark) center/contain no-repeat;
+  mask:var(--mark) center/contain no-repeat;background:var(--muted);opacity:.10;}
