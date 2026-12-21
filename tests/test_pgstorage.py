@@ -647,3 +647,29 @@ def test_postgres_rollup_watermark_is_idempotent(pg, tmp_path: Path):
         cur.execute("SELECT hits FROM dashboard_entities "
                     "WHERE kind='src_ip' AND value='203.0.113.77'")
         assert cur.fetchone()["hits"] == 2
+
+
+
+def test_backup_failure_keeps_the_previous_dump(tmp_path, monkeypatch):
+    """A failed pg_dump must not destroy the last good backup."""
+    from oculi.pgstorage import PostgresStorage
+
+    out = tmp_path / "oculi.dump"
+    out.write_bytes(b"previous good backup")
+    fake = tmp_path / "pg_dump"
+    fake.write_text(
+        "#!/bin/sh\n"
+        "prev=''\n"
+        "for a in \"$@\"; do\n"
+        "  [ \"$prev\" = '--file' ] && target=\"$a\"\n"
+        "  prev=\"$a\"\n"
+        "done\n"
+        "printf partial > \"$target\"\n"
+        "exit 1\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("OCULI_PG_DUMP", str(fake))
+    s = PostgresStorage.__new__(PostgresStorage)  # no database needed
+    s.backup_dsn = "postgresql://user:pw@db.example/oculi"
+    with pytest.raises(RuntimeError, match="pg_dump failed"):
+        s.backup(out)
+    assert out.read_bytes() == b"previous good backup"
