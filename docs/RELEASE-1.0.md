@@ -1,0 +1,47 @@
+# Oculi 1.0 gate
+
+Status: proposed criteria, 2026-12-21. A 1.0 claim is allowed only when every
+box below is checked with evidence linked from this file.
+
+## Supported matrix for 1.0
+
+- **Server**: Linux with systemd user units. SQLite is the default backend;
+  PostgreSQL is supported for a team deployment.
+- **Clients**: the Web console on desktop and tablet browsers; the agent on
+  Linux endpoints. A macOS agent is claimed only after it is validated.
+- **Edge**: Wyrmwood is a separate product with its own releases; Oculi supports
+  the artifact delivery and health display described in `WYRM-BOUNDARY.md`.
+- **Not in 1.0**: multi-node or HA storage, Windows server, public relay or
+  cloud ingress, cross-network VPN.
+
+## Gate criteria
+
+- [ ] **Install and upgrade.** A clean `pip install` + `oculi up` reaches a
+  working console on the supported matrix, and `oculi upgrade` moves a 0.3.x
+  deployment forward with its backup taken and its config migrated - or rolled
+  back - with the session intact.
+- [ ] **Backup and restore drill.** A backup is restored into a scratch
+  instance on both backends, including the pre-restore safety copy.
+- [ ] **Tests.** The full Python suite and the render checks pass on the
+  release commit; the TLS context, SAML replay, tenant isolation and role maps
+  are covered by tests (not only by review).
+- [ ] **Security.** No open high-severity finding from the 2026-12 code review;
+  every remaining medium is either fixed or recorded here with its reasoning.
+- [ ] **Failure drills.** The drills listed in `DEPLOYMENT-MATRIX.md` are
+  passed or explicitly excluded from the 1.0 claim.
+- [ ] **Contracts.** The event contract, HTTP API and CLI surface are documented
+  and covered by the versioning policy in `CHANGELOG.md`.
+- [ ] **Docs.** The README quick start has been followed verbatim on a clean
+  machine, the operator docs match the code (ports, paths, permissions, roles),
+  and the changelog is current.
+- [ ] **Container.** The single-node image serves the console, `/health` and
+  `/ca.crt` on its published port with the Host allowlist enforced.
+- [ ] **Hardware.** Every claim in the supported matrix has been exercised on
+  that hardware, or the matrix has been narrowed to what was.
+
+## Explicitly not required for 1.0
+
+- A public community size or telemetry (Oculi collects none).
+- Feature parity with distributed SIEMs.
+- A stable on-disk format beyond what `oculi backup`/`restore` and config
+  migration already guarantee.

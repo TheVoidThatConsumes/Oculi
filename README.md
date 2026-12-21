@@ -197,7 +197,8 @@ Version 0.3.0. Current focus:
 - tested upgrades, rollback, and scale benchmarks
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed, and the versioning and
-deprecation policy it states.
+deprecation policy it states. The 1.0 gate is in
+[docs/RELEASE-1.0.md](docs/RELEASE-1.0.md).
 
 ## License
 
