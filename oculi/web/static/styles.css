@@ -1642,3 +1642,13 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
 .review-item{display:inline-flex;align-items:center;gap:5px;max-width:340px;
   font-family:var(--mono);font-size:10.5px;color:var(--text-2);}
 .review-item a{color:var(--primary-text);}
+
+/* At every width: profile facts sit under the device name, so the state
+   pill never collides with a date. */
+.vpn-table.profiles{table-layout:auto;}
+.vpn-table.profiles th:nth-child(2),.vpn-table.profiles td:nth-child(2),
+.vpn-table.profiles th:nth-child(3),.vpn-table.profiles td:nth-child(3),
+.vpn-table.profiles th:nth-child(5),.vpn-table.profiles td:nth-child(5),
+.vpn-table.profiles th:nth-child(6),.vpn-table.profiles td:nth-child(6){display:none;}
+.vpn-sub{display:block;}
+.vpn-table.profiles th:last-child,.vpn-table.profiles td:last-child{width:auto;}
