@@ -209,7 +209,8 @@ class SCIM:
                     raise SCIMError(400, "active must be a boolean", "invalidValue")
                 active = value
             elif key == "groups":
-                role = self._role_for(_groups(value), role)
+                role = (self.default_role if action == "remove"
+                        else self._role_for(_groups(value), role))
             elif key == "emails":
                 email = _email(value) or email
             elif key in ("username", "name.givenname", "name.familyname",
@@ -220,8 +221,6 @@ class SCIM:
                 role = str(value)
             elif key in (f"{EXT_SCHEMA.lower()}.tenant", "tenant"):
                 tenant = str(value)[:64]
-            elif action == "remove" and key in ("groups",):
-                role = self.default_role
             else:
                 raise SCIMError(400, f"unsupported patch path: {path}",
                                 "invalidPath")

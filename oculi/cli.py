@@ -1672,6 +1672,19 @@ def _cmd_restore(args) -> int:
                            check=True, stdout=subprocess.DEVNULL,
                            stderr=subprocess.PIPE)
             env, database = pg_connection_env(dsn)
+            # --clean drops live objects before restoring; keep a dump of the
+            # current database so a bad archive is never a one-way door.
+            import time as _time
+            safe = Path(args.config).expanduser().parent / (
+                "pre-restore-" + _time.strftime('%Y%m%dT%H%M%SZ') + ".dump")
+            dump_bin = str(os.environ.get("OCULI_PG_DUMP") or "pg_dump")
+            fd = os.open(safe, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.close(fd)
+            subprocess.run(
+                [dump_bin, "--format=custom", "--no-owner", "--no-acl",
+                 "--file", str(safe), database],
+                check=True, env=env, stderr=subprocess.PIPE)
+            print(f"previous database: {safe}")
             subprocess.run(
                 [restore_bin, "--clean", "--if-exists", "--no-owner",
                  "--no-acl", "-d", database, str(archive)],

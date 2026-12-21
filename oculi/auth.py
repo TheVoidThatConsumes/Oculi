@@ -19,6 +19,7 @@ import math
 import os
 import secrets
 import threading
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -419,6 +420,13 @@ class Auth:
                     or (sid and session.get("sid") == sid)):
                 self._drop_session(token)
                 removed += 1
+        for key, record in list(self._persisted.items()):
+            if not record.get("external"):
+                continue
+            if ((subject and record.get("subject") == subject)
+                    or (sid and record.get("sid") == sid)):
+                self._persisted.pop(key, None)
+                removed += 1
         if removed:
             self._save_sessions()
         return removed
@@ -625,7 +633,15 @@ class Auth:
             # A session persisted by an earlier process is loaded lazily.
             record = self._persisted.get(self._session_key(token))
             if record is not None:
-                self._sessions[token] = s = record
+                user = self._users.get(str(record.get("username") or ""))
+                stale = ((user is not None and user.get("disabled"))
+                         if record.get("external")
+                         else (user is None or user.get("disabled")))
+                if stale:
+                    self._persisted.pop(self._session_key(token), None)
+                    self._save_sessions()
+                else:
+                    self._sessions[token] = s = record
         if s:
             if (self.session_ttl > 0
                     and time.time() - float(s.get("created", 0)) > self.session_ttl):
@@ -720,6 +736,11 @@ class Auth:
         for token, session in list(self._sessions.items()):
             if session.get("username") == username:
                 self._drop_session(token)
+                removed += 1
+        # Sessions persisted by an earlier process hold the same authority.
+        for key, record in list(self._persisted.items()):
+            if record.get("username") == username:
+                self._persisted.pop(key, None)
                 removed += 1
         if removed:
             self._save_sessions()
@@ -925,6 +946,7 @@ class RateLimiter:
         self.block = block
         self._failures: dict[str, list[float]] = {}
         self._blocked: dict[str, float] = {}
+        self._lock = threading.Lock()
 
     def _prune(self, now: float) -> None:
         if len(self._failures) + len(self._blocked) <= 10_000:
@@ -939,24 +961,27 @@ class RateLimiter:
     def allow(self, key: str, now: float | None = None) -> tuple[bool, int]:
         now = time.monotonic() if now is None else now
         key = str(key)[:300]
-        self._prune(now)
-        until = self._blocked.get(key, 0.0)
-        if until > now:
-            return False, int(until - now) + 1
-        return True, 0
+        with self._lock:
+            self._prune(now)
+            until = self._blocked.get(key, 0.0)
+            if until > now:
+                return False, int(until - now) + 1
+            return True, 0
 
     def fail(self, key: str, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         key = str(key)[:300]
-        stamps = [t for t in self._failures.get(key, []) if now - t < self.window]
-        stamps.append(now)
-        if len(stamps) >= self.max_failures:
-            self._blocked[key] = now + self.block
-            self._failures.pop(key, None)
-        else:
-            self._failures[key] = stamps
-        self._prune(now)
+        with self._lock:
+            stamps = [t for t in self._failures.get(key, []) if now - t < self.window]
+            stamps.append(now)
+            if len(stamps) >= self.max_failures:
+                self._blocked[key] = now + self.block
+                self._failures.pop(key, None)
+            else:
+                self._failures[key] = stamps
+            self._prune(now)
 
     def reset(self, key: str) -> None:
-        self._failures.pop(key, None)
-        self._blocked.pop(key, None)
+        with self._lock:
+            self._failures.pop(key, None)
+            self._blocked.pop(key, None)

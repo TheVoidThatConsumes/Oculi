@@ -721,24 +721,28 @@ class PostgresStorage(Storage):
     def backup(self, dest: str | Path) -> Path:
         target = Path(dest)
         target.parent.mkdir(parents=True, exist_ok=True)
+        # Dump to a private temp file and replace the target only on success:
+        # a failed dump must never destroy the previous good backup.
+        tmp = target.with_name(target.name + ".tmp")
         # pg_dump creates its output with the process umask; pre-create it
         # owner-only so event data is never briefly group/world readable.
-        target.touch(mode=0o600, exist_ok=True)
-        target.chmod(0o600)
+        tmp.touch(mode=0o600, exist_ok=True)
+        tmp.chmod(0o600)
         env, database = pg_connection_env(self.backup_dsn)
         dump_bin = str(os.environ.get("OCULI_PG_DUMP") or "pg_dump")
         result = subprocess.run(
             [dump_bin, "--format=custom", "--no-owner", "--no-acl",
-             "--file", str(target), database],
+             "--file", str(tmp), database],
             capture_output=True, env=env)
         if result.returncode != 0:
-            target.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
             detail = result.stderr.decode("utf-8", "replace")[-500:].strip()
             raise RuntimeError(f"pg_dump failed: {detail or 'unknown error'}")
         try:
-            target.chmod(0o600)
+            tmp.chmod(0o600)
         except OSError:
             pass
+        os.replace(tmp, target)
         return target
 
     @staticmethod
