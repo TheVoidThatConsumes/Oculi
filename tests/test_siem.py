@@ -179,17 +179,18 @@ def test_frontend_role_map_matches_server():
                         for role, actions in ROLE_ACTIONS.items()}
 
 
-def test_external_session_drops_when_local_role_changes(tmp_path):
-    """An SSO session copies the role at login; a demotion must end it."""
+def test_external_session_drops_when_mapped_role_changes(tmp_path):
+    """An SSO session copies the role at login; a SCIM demotion must end it."""
     from oculi.auth import Auth
 
     users = tmp_path / "users.json"
     a = Auth(users, require_auth=True)
-    a.add_user("alice", "pw", role="analyst")
+    a.upsert_scim_user("alice", "analyst", "default", external_id="sub-1")
     a.save_users()
     a.reload_if_changed()  # adopt the file we just wrote
-    token = a.external_login("alice", "analyst", "default", subject="s-1")
-    assert a.session(token) is not None
+    token = a.external_login("alice@idp.example", "analyst", "default",
+                             subject="sub-1")
+    assert a.session(token)["username"] == "alice"
     # Another process (the CLI or SCIM) demotes the account on disk.
     b = Auth(users, require_auth=True)
     b.update_user("alice", role="viewer")
