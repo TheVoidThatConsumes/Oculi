@@ -1652,3 +1652,17 @@ a:focus-visible,button:focus-visible,[role="button"]:focus-visible,
 .vpn-table.profiles th:nth-child(6),.vpn-table.profiles td:nth-child(6){display:none;}
 .vpn-sub{display:block;}
 .vpn-table.profiles th:last-child,.vpn-table.profiles td:last-child{width:auto;}
+
+/* Phone cards: labelled cells, no stretched pills, no empty rows. */
+@media (max-width:680px){
+  table:not(.flow-table):not(.table-scroll) tbody td[data-label]:empty{display:none;}
+  table:not(.flow-table):not(.table-scroll) tbody td .cst,
+  table:not(.flow-table):not(.table-scroll) tbody td .badge{width:auto;justify-self:start;}
+}
+@media (max-width:680px){
+  /* The pager wraps instead of being squeezed beside a long note. */
+  .count{flex-wrap:wrap;gap:8px;}
+  /* A lone selection checkbox doesn't need a label row of its own. */
+  table:not(.flow-table):not(.table-scroll) tbody td.pick{display:flex;
+    justify-content:flex-start;padding:2px 0 6px;}
+}

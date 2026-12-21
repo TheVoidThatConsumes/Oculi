@@ -48,14 +48,14 @@ function firstClassRows(items) {
   return items.map((c) => {
     const status = c.status || 'open';
     return `<tr data-v1cid="${C.esc(c.id)}" tabindex="0" title="Open case">
-      <td>${c.severity ? C.severityBadge(c.severity) : '<span class="dim">—</span>'}</td>
-      <td class="ti"><b>${C.esc(c.title || 'Untitled case')}</b>${c.summary ? `<div class="row-sub">${C.esc(String(c.summary).slice(0, 140))}</div>` : ''}</td>
-      <td><span class="cst st-${statusClass(status)}">${C.esc(statusLabel(status))}</span></td>
-      <td class="dim">${C.esc(c.assignee || '—')}</td>
-      <td class="num">${C.esc(String(c.alert_count ?? 0))}</td>
-      <td class="num">${C.esc(String(c.observable_count ?? 0))}</td>
-      <td>${dueCell(c)}</td>
-      <td class="dim">${C.esc(fmtTs(c.updated_at || c.created_at, { dateStyle: 'short', timeStyle: 'short' }))}</td>
+      <td data-label="Severity">${c.severity ? C.severityBadge(c.severity) : ''}</td>
+      <td class="ti" data-label="Case"><b>${C.esc(c.title || 'Untitled case')}</b>${c.summary ? `<div class="row-sub">${C.esc(String(c.summary).slice(0, 140))}</div>` : ''}</td>
+      <td data-label="Status"><span class="cst st-${statusClass(status)}">${C.esc(statusLabel(status))}</span></td>
+      <td class="dim" data-label="Assignee">${C.esc(c.assignee || '')}</td>
+      <td class="num" data-label="Alerts">${C.esc(String(c.alert_count ?? 0))}</td>
+      <td class="num" data-label="Observables">${C.esc(String(c.observable_count ?? 0))}</td>
+      <td data-label="Due">${dueCell(c)}</td>
+      <td class="dim" data-label="Updated">${C.esc(fmtTs(c.updated_at || c.created_at, { dateStyle: 'short', timeStyle: 'short' }))}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="8" class="empty">No first-class cases yet. Create one from an alert group or with New case.</td></tr>';
 }
@@ -108,14 +108,14 @@ function groupedBody(state) {
   const page = Math.min(Math.max(0, Number(state.casePage) || 0), pages - 1);
   const visible = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const rows = visible.map((g) => `<tr data-cidx="${filtered.indexOf(g)}" tabindex="0" title="Open grouped alert case">
-      <td>${C.severityBadge(g.severity || 'INFO')}</td>
-      <td class="ti">${C.esc(g.title)}</td>
-      <td class="dim">${C.esc(g.host || '—')}</td>
-      <td class="num">${C.esc(String(g.count ?? 0))}</td>
-      <td><span class="cst st-${statusClass(g.status || 'open')}">${C.esc(g.status || 'open')}</span></td>
-      <td class="dim">${C.esc(g.assignee || '—')}</td>
-      <td class="dim">${C.esc(g.due || '—')}</td>
-      <td class="dim">${g.last ? C.esc(fmtTs(g.last)) : ''}</td>
+      <td data-label="Severity">${C.severityBadge(g.severity || 'INFO')}</td>
+      <td class="ti" data-label="Group">${C.esc(g.title)}</td>
+      <td class="dim" data-label="Host">${C.esc(g.host || '')}</td>
+      <td class="num" data-label="Events">${C.esc(String(g.count ?? 0))}</td>
+      <td data-label="Status"><span class="cst st-${statusClass(g.status || 'open')}">${C.esc(g.status || 'open')}</span></td>
+      <td class="dim" data-label="Assignee">${C.esc(g.assignee || '')}</td>
+      <td class="dim" data-label="Due">${C.esc(g.due || '')}</td>
+      <td class="dim" data-label="Last seen">${g.last ? C.esc(fmtTs(g.last)) : ''}</td>
     </tr>`).join('') || '<tr><td colspan="8" class="empty">No grouped alerts in this window.</td></tr>';
   return `<div class="count count-wrap">
       <label for="caseSearch">Search queue</label>
