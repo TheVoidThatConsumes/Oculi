@@ -4,6 +4,8 @@ After=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/oculi-wal-prune
+# Pruning ships as scripts/prune-wal-archive.sh in the Oculi tree; point
+# this at your checkout or installed copy of it.
+ExecStart=/usr/bin/env bash %h/oculi/scripts/prune-wal-archive.sh
 Nice=10
 IOSchedulingClass=idle

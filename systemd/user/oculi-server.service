@@ -6,7 +6,7 @@ After=network.target
 Type=simple
 WorkingDirectory=%h/.config/oculi
 Environment=PYTHONUNBUFFERED=1
-ExecStart=%h/.local/share/ocelli-venv/bin/python -m oculi.cli server --config %h/.config/oculi/server.json
+ExecStart=%h/.local/share/oculi-venv/bin/python -m oculi.cli server --config %h/.config/oculi/server.json
 Restart=on-failure
 RestartSec=5
 UMask=0077

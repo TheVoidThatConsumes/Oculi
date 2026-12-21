@@ -484,7 +484,7 @@ they can reconnect. Restart Oculi and fully restart browsers afterwards.
 
 - **Local Web** — loopback HTTPS on `http_listen` (default
   `127.0.0.1:7777`, opened as `https://localhost:7777`). The session cookie is
-  `Secure`, HttpOnly, SameSite=Strict, and host-only. Other local services
+  `Secure`, HttpOnly, SameSite=Lax, and host-only. Other local services
   cannot present a trusted certificate for the hostname without the Oculi CA
   key, so port isolation is enforced by TLS rather than by cookie naming.
 - **Shared/multi-user hosts** — `--shared` (root) installs the CA and browser
@@ -508,7 +508,7 @@ they can reconnect. Restart Oculi and fully restart browsers afterwards.
 Listener guardrails:
 
 - **7777 (dashboard HTTPS)** — must bind loopback; validates `Host`,
-  `Origin`, and `Sec-Fetch-Site`; uses HttpOnly + SameSite=Strict cookies;
+  `Origin`, and `Sec-Fetch-Site`; uses HttpOnly + SameSite=Lax cookies;
   rejects `/ingest`; requires TLS; sets CSP/frame/referrer/no-sniff headers;
   rate-limits requests and logins. Remote access is via SSH tunnel, not a
   public bind.
