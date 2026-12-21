@@ -10,7 +10,8 @@
 # Environment:
 #   DOCKER=docker      Container CLI (buildx required)
 #   PLATFORMS=         buildx platform list, e.g. linux/amd64,linux/arm64
-#                      (default: the host platform; multi-platform needs PUSH=1)
+#                      (default: the host platform; multi-platform builds are
+#                      written as an OCI archive unless pushed)
 #   PUSH=1             Push the image (PUSH=0 builds locally with --load)
 #   SIGN=1             GPG-sign the digest record (SIGN=0 to skip)
 #   GPG_KEY=           Signing key id (default: gpg's default key)
@@ -40,17 +41,20 @@ if [ -n "${PLATFORMS:-}" ]; then
 fi
 if [ "$PUSH" = "1" ]; then
   build+=(--push)
+elif [ -n "${PLATFORMS:-}" ]; then
+  # A multi-platform image cannot be loaded into the daemon; keep it as an
+  # OCI archive instead.
+  mkdir -p "$OUT"
+  archive="$OUT/oculi-image-$TAG.tar"
+  build+=(--output "type=oci,dest=$archive")
 else
-  if [ -n "${PLATFORMS:-}" ]; then
-    echo "error: multi-platform builds can only be pushed (PUSH=1)" >&2
-    exit 1
-  fi
   build+=(--load)
 fi
 "${build[@]}" "$ROOT"
 
 if [ "$PUSH" != "1" ]; then
   echo "built: $IMAGE (not pushed)"
+  [ -n "${archive:-}" ] && echo "archive: $archive"
   exit 0
 fi
 
