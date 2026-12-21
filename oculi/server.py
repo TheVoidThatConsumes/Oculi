@@ -3750,7 +3750,7 @@ def _clone_handler(source, tls_enabled: bool,
         "tenancy_enabled", "tenant_max_events", "tenant_quotas",
         "request_limiter", "ingest_limiter", "health_stale_after", "mitre_map",
         "started_at", "ingest_stats", "recent_rejects", "login_limiter", "hsts",
-        "wyrm_control",
+        "wyrm_control", "ca_file",
     ):
         if hasattr(source, name):
             setattr(Handler, name, getattr(source, name))
