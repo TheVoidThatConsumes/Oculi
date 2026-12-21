@@ -21,8 +21,11 @@ box below is checked with evidence linked from this file.
   deployment forward with its backup taken and its config migrated - or rolled
   back - with the session intact.
   _Verified 2026-12-21: `oculi upgrade` on a scratch SQLite instance took its
-  backup, ran the migration dry run, applied it and exited 0. A fresh
-  `pip install` is still blocked on PyPI publication._
+  backup, ran the migration dry run, applied it and exited 0. A `pip install`
+  from the source tree into a brand-new venv, followed by `oculi up`, served
+  `/` and `/health` with 200 on 7800 (ports pre-seeded because the live
+  deployment owns the defaults). Installing the published artifact and the
+  session surviving an upgrade are still open._
 - [x] **Backup and restore drill.** A backup is restored into a scratch
   instance on both backends, including the pre-restore safety copy.
   _Verified 2026-12-21 on SQLite: a 240-event scratch instance was backed up
