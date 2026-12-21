@@ -51,6 +51,27 @@ Advanced installation, TLS, PostgreSQL, identity, and migration commands are in
 the [reference](docs/REFERENCE.md). They are not part of the normal first-run
 path.
 
+### Requirements and defaults
+
+- Server: Linux with systemd user units; Python 3.12 or newer.
+- Storage: SQLite by default; PostgreSQL for a team deployment.
+- Ports: agent/API `6969`, Web UI `7777` (loopback HTTPS), device enrollment
+  `8443` when enabled.
+- Disk grows with retained events; set retention to match your disk.
+
+### Upgrading
+
+```bash
+oculi backup                       # keep the file off-host
+# install the new version
+oculi config migrate --dry-run
+oculi config migrate               # backs up first; --rollback undoes it
+systemctl --user restart oculi-server oculi-agent
+```
+
+Content packs upgrade and roll back separately (`oculi content install`,
+`oculi content rollback`).
+
 ## What you get
 
 | Area | Capability |
@@ -134,29 +155,36 @@ tested recovery runbook.
 
 ## Documentation
 
+Operator documentation - what you run:
+
 | Document | Purpose |
 |---|---|
-| [Reference](docs/REFERENCE.md) | Detailed configuration, API, collectors, and operations |
+| [Reference](docs/REFERENCE.md) | Configuration, API, collectors, and operations |
 | [Control plane](docs/CONTROL-PLANE.md) | Setup, identity, protection, jobs, and recovery kit |
 | [PostgreSQL](docs/POSTGRES.md) | Production storage, indexes, retention, and restore |
 | [Offline install](docs/OFFLINE-INSTALL.md) | Air-gapped packages and container archives |
 | [Encryption](docs/ENCRYPTION.md) | Payload encryption and key management |
 | [Key separation](docs/KEY-SEPARATION.md) | Key inventory, ownership, and recovery blast radius |
-| [TPM incident](docs/INCIDENT-2026-12-09-TPM.md) | Seal-loss outage, SQLite cutover, and over-engineering finding |
-| [Hardening evidence](docs/HARDENING-EVIDENCE.md) | Restore, replay/retention, credential, and identity drill results |
 | [Ingest contract](docs/INGEST-CONTRACT.md) | Event schema and validation |
 | [Normalization](docs/NORMALIZATION.md) | Collector field mappings |
 | [Cases](docs/CASES.md) | First-class case object, alerts, observables, and SLA |
 | [Detection content](docs/DETECTION-CONTENT.md) | Sigma, correlation, and ATT&CK coverage |
 | [Content registry](docs/CONTENT-REGISTRY.md) | Pack verification, ownership, and fixtures |
+| [Deployment matrix](docs/DEPLOYMENT-MATRIX.md) | Modes, failure behavior, and drill status |
+
+Engineering evidence - how the claims were checked:
+
+| Document | Purpose |
+|---|---|
+| [Hardening evidence](docs/HARDENING-EVIDENCE.md) | Restore, replay/retention, credential, and identity drills |
+| [Lifecycle evidence](docs/LIFECYCLE-EVIDENCE.md) | Compatibility, SBOM, CVE, and mDNS status |
+| [Fleet evidence](docs/FLEET-EVIDENCE.md) | Fleet gate contract and verifier |
+| [UI audit](docs/UI-AUDIT.md) | Route, state, mobile, and profile delivery checks |
+| [TPM incident](docs/INCIDENT-2026-12-09-TPM.md) | Seal-loss outage, SQLite cutover, and over-engineering finding |
 | [Product research](docs/PRODUCT-RESEARCH.md) | Competitive and source-code research |
 | [Product comparison](docs/PRODUCT-COMPARISON.md) | 36-product source-level comparison |
+| [Wyrmwood boundary](docs/WYRM-BOUNDARY.md) | Ownership, deployment modes, and coordination record |
 | [Wyrmwood recommendations](docs/WYRMWOOD-RECOMMENDATIONS.md) | Boundary contract and delivery recommendations |
-| [Fleet evidence](docs/FLEET-EVIDENCE.md) | Fleet gate contract and verifier |
-| [Lifecycle evidence](docs/LIFECYCLE-EVIDENCE.md) | Compatibility, SBOM, CVE, and mDNS status |
-| [Deployment matrix](docs/DEPLOYMENT-MATRIX.md) | Modes, failure behavior, and drill status |
-| [UI audit](docs/UI-AUDIT.md) | Route, state, mobile, and profile delivery checks |
-| [Wyrmwood boundary](docs/WYRM-BOUNDARY.md) | Ownership, deployment modes, and 0.3.0 release gate |
 
 ## Project status
 
