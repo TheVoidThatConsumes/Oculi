@@ -28,18 +28,19 @@ dependencies = [
 ]
 # Oculi is one installable tool with two roles (server/agent). A normal install
 # includes a vendored snapshot of the Gossamer Web assets under oculi/web, so
-# `pip install oculi` has a dashboard without resolving the unrelated PyPI
-# `gossamer-web` project. Web assets are vendored under `oculi/web`; to use a
-# gossamer-suite checkout instead, install that package explicitly and set
-# `web.dir`. The PyPI `gossamer-web` name is an unrelated project and must
-# never be resolved here (dependency-confusion risk).
+# `pip install oculi` has a dashboard without resolving any external web-assets
+# package. The assets distribution is `gossamer-web-ui`; the PyPI
+# `gossamer-web` name is an unrelated project and must never be resolved here
+# (dependency-confusion risk). Web assets are vendored under `oculi/web`; to
+# use a gossamer-suite checkout instead, install `gossamer-web-ui` explicitly
+# and set `web.dir`.
 # The addons below are "essential albeit optional": important for full
 # detection coverage, but not required to install or run, and each degrades
 # gracefully when absent. System packages (zeek/sagan/rsyslog) have empty
 # extras since they install via their own packaging, not pip.
 
 [project.optional-dependencies]
-# Intentionally empty: the assets are vendored. Install the gossamer-suite
+# Intentionally empty: the assets are vendored. Install the `gossamer-web-ui`
 # package from a checkout (pip install -e packages/gossamer-web) to override.
 web      = []
 suricata = []          # suricata is installed via its own packaging, not pip
