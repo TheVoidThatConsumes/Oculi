@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="docs/assets/oculi-wordmark.svg" alt="OCULI" width="448">
-</p>
+
 
 <h3 align="center">Local-first security operations, without a mandatory cloud.</h3>
 
