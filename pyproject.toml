@@ -1,7 +1,7 @@
 [project]
 name = "oculi"
 version = "0.3.0"
-description = "Oculi — a self-hosted, offline-first SIEM (server + agent) with SQLite retention, TLS, RBAC, and a Gossamer Web viewer"
+description = "A self-hosted, offline-first SIEM (server + agent) with SQLite retention, TLS, RBAC."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "GPL-3.0-or-later" }
