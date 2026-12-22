@@ -220,6 +220,37 @@ def test_signed_pack_verification(tmp_path: Path):
                for error in result["errors"])
 
 
+def test_sign_content_pack_script(tmp_path: Path):
+    import subprocess
+    import sys
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+    )
+
+    root = _make_pack(tmp_path)
+    key = Ed25519PrivateKey.generate()
+    key_path = tmp_path / "pack.pem"
+    key_path.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()))
+    public_path = tmp_path / "pack.pub.pem"
+    public_path.write_bytes(key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo))
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "sign-content-pack.py"
+    proc = subprocess.run(
+        [sys.executable, str(script), str(root), "--key", str(key_path)],
+        capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+
+    result = verify_pack(root, public_key=public_path)
+    assert result["signature"] == "verified", result["errors"]
+
+
 def test_file_hash_mismatch_fails(tmp_path: Path):
     root = _make_pack(tmp_path)
     (root / "rules" / "test.yml").write_text("tampered\n")

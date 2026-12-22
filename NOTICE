@@ -1,0 +1,13 @@
+Oculi
+Copyright 2026 David Obi
+
+Oculi is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The bundled Sigma detection rules in oculi/rules/sigma/ are third-party
+detection content and remain licensed under the GNU General Public License,
+version 3 or later (see oculi/rules/sigma/LICENSE-GPL-3.0-or-later). That
+license applies to those rule files only; it does not apply to the rest of
+Oculi.
+
+The Web console vendors fonts and icons under their own licenses; see
+oculi/web/static/fonts/ and oculi/web/static/icons/.

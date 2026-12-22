@@ -104,7 +104,15 @@ def test_signed_release_passes_and_wrong_key_fails(tmp_path: Path):
         signed = gpg("--yes", "--armor", "--detach-sign", str(artifact))
         assert signed.returncode == 0, signed.stderr
 
-    signed_env = {**env, "OCULI_RELEASE_PUBKEY": str(pubkey)}
+    listed = gpg("--with-colons", "--list-secret-keys")
+    fingerprint = next(
+        line.split(":")[9] for line in listed.stdout.splitlines()
+        if line.startswith("fpr:"))
+    signed_env = {
+        **env,
+        "OCULI_RELEASE_PUBKEY": str(pubkey),
+        "OCULI_RELEASE_FINGERPRINT": fingerprint,
+    }
     proc = _run(dist, env=signed_env)
     assert proc.returncode == 0, proc.stderr
     assert "release verification ok" in proc.stdout.lower()
@@ -125,6 +133,6 @@ def test_signed_release_passes_and_wrong_key_fails(tmp_path: Path):
     ).stdout
     other_key = tmp_path / "other.asc"
     other_key.write_text(other_pub)
-    bad_env = {**env, "OCULI_RELEASE_PUBKEY": str(other_key)}
+    bad_env = {**signed_env, "OCULI_RELEASE_PUBKEY": str(other_key)}
     bad = _run(dist, env=bad_env)
     assert bad.returncode != 0

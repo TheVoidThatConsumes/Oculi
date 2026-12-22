@@ -1,10 +1,10 @@
 [project]
 name = "oculi"
-version = "0.3.0"
+version = "0.4.0"
 description = "A self-hosted, offline-first SIEM (server + agent) with SQLite retention, TLS, RBAC."
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "GPL-3.0-or-later" }
+license = { text = "Apache-2.0" }
 authors = [{ name = "David Obi" }]
 classifiers = [
     "Development Status :: 3 - Alpha",

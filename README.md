@@ -222,4 +222,7 @@ deprecation policy it states. The 1.0 gate is in
 
 ## License
 
-GPL-3.0-or-later.
+Apache-2.0, with the bundled Sigma detection rules (`oculi/rules/sigma/`)
+remaining under GPL-3.0-or-later. See [LICENSE](LICENSE),
+[NOTICE](NOTICE), and
+[oculi/rules/sigma/README.md](oculi/rules/sigma/README.md).

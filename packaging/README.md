@@ -12,7 +12,9 @@ python -m build --outdir dist
 
 The `release` GitHub workflow builds the wheel/sdist and SHA-256 checksums on
 tags or manual dispatch. It signs with GPG and fails closed when
-`GPG_PRIVATE_KEY` is missing. Windows Authenticode and Apple notarization remain
+`GPG_PRIVATE_KEY` is missing. PyPI upload uses Trusted Publishing (OIDC,
+`id-token: write`, `pypi` environment) rather than an API token; the detached
+GPG signatures are attached to the GitHub release, not uploaded to PyPI. Windows Authenticode and Apple notarization remain
 separate release-operator steps.
 
 Optional native binaries:

@@ -9,6 +9,7 @@
 #   PYTHON=python3          Interpreter used for download/build/verification
 #   DOCKER=docker           Container CLI used to pull/save images
 #   OCULI_SKIP_IMAGES=1    Produce a wheel-only bundle (no OCI archives)
+#   OCULI_GPG_KEY_ID        Optional key id; signs the bundle SHA256SUMS
 #
 # The script is fail-closed: it verifies pip hashes, image digests, OCI archive
 # contents, the final checksum file, and an offline resolution dry-run. It never
@@ -91,6 +92,10 @@ echo "==> writing bundle metadata"
   echo "images: $([[ "${SKIP_IMAGES}" == "1" ]] && echo skipped || echo config/container-images.txt)"
 } > "${OUT}/BUNDLE-INFO.txt"
 
+echo "==> including the release and content public keys"
+install -m 644 "${ROOT}/docs/release-public.asc" "${OUT}/release-public.asc"
+install -m 644 "${ROOT}/docs/content-public.pem" "${OUT}/content-public.pem"
+
 echo "==> writing SHA256SUMS"
 "${PYTHON}" - "${OUT}" <<'PY'
 import hashlib
@@ -118,6 +123,16 @@ elif command -v shasum >/dev/null 2>&1; then
   (cd "${OUT}" && shasum -a 256 -c SHA256SUMS)
 else
   die "sha256sum or shasum is required to verify the bundle"
+fi
+
+if [[ -n "${OCULI_GPG_KEY_ID:-}" ]]; then
+  need gpg
+  echo "==> signing SHA256SUMS with ${OCULI_GPG_KEY_ID}"
+  gpg --batch --yes --pinentry-mode loopback --passphrase '' \
+    --local-user "${OCULI_GPG_KEY_ID}" --armor \
+    --detach-sign "${OUT}/SHA256SUMS"
+  gpg --batch --verify "${OUT}/SHA256SUMS.asc" "${OUT}/SHA256SUMS" >/dev/null 2>&1 \
+    || die "bundle signature did not verify"
 fi
 
 echo "==> verifying the wheelhouse resolves offline"

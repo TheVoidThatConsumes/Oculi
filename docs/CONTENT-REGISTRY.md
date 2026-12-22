@@ -62,6 +62,19 @@ Without a key, a present signature is reported as unverified rather than
 silently trusted. Unsigned packs remain installable for local development; a
 deployment that requires signatures should always pass the trusted key.
 
+To produce and verify the signature:
+
+```bash
+scripts/sign-content-pack.py path/to/pack \
+  --key /path/to/ed25519-private.pem
+oculi content verify path/to/pack --public-key docs/content-public.pem
+```
+
+The private key stays on the LUKS signing drive like the GPG release key; the
+public key is published at `docs/content-public.pem`. Rotate with an overlap
+window: ship the new public key in the release notes before signing any pack
+with it.
+
 ## Persisted state
 
 The registry is stored in the Oculi database:
@@ -140,8 +153,9 @@ now persists the registry state.
   Fixture execution is implemented and the Wyrmwood `1.0.1` fixtures pass;
   runtime correlation still uses the bundled correlator.
 - Enforce a full support matrix beyond the optional Oculi semver range.
-- Add pack signing-key distribution/rotation policy; verification is
-  implemented, key delivery is operational.
+- Finalize pack signing-key distribution/rotation policy; signing and
+  verification are implemented (`scripts/sign-content-pack.py`), key delivery
+  is operational.
 - Add per-tenant policy over which installed content is enabled. This needs
   per-tenant rule evaluation, not a registry-only toggle; defer until that
   engine change is designed.

@@ -8,12 +8,16 @@
 # Environment:
 #   OCULI_RELEASE_PUBKEY   Public key file (default docs/release-public.asc)
 #   OCULI_RELEASE_FINGERPRINT
-#                           Optional expected signing-key fingerprint
+#                           Expected fingerprint (default: the pinned Oculi
+#                           release key below). Either the primary or the
+#                           signing-subkey fingerprint is accepted.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHECKSUMS_ONLY=0
 DIST=""
+DEFAULT_FINGERPRINT="FAA3F9CA444520ABFED1990C1B32164CAED4B8A3"
+EXPECTED_FINGERPRINT="${OCULI_RELEASE_FINGERPRINT:-${DEFAULT_FINGERPRINT}}"
 
 for arg in "$@"; do
   case "${arg}" in
@@ -81,13 +85,16 @@ for artifact in "${artifacts[@]}" "${DIST}/SHA256SUMS"; do
   if ! gpg --batch --quiet --verify "${artifact}.asc" "${artifact}"; then
     die "bad signature: $(basename "${artifact}")"
   fi
-  if [[ -n "${OCULI_RELEASE_FINGERPRINT:-}" ]]; then
-    fingerprint="$(
-      gpg --batch --with-colons --verify "${artifact}.asc" "${artifact}" 2>/dev/null \
-        | awk -F: '/^VALIDSIG/ {print $10; exit}'
-    )"
-    [[ "${fingerprint}" == "${OCULI_RELEASE_FINGERPRINT}" ]] \
-      || die "signature key ${fingerprint:-unknown} does not match expected fingerprint"
+  validsig="$(
+    gpg --batch --status-fd 1 --verify "${artifact}.asc" "${artifact}" 2>/dev/null \
+      | awk '/^\[GNUPG:\] VALIDSIG / {print; exit}'
+  )"
+  # VALIDSIG: [GNUPG:] VALIDSIG <signing-fpr> ... <primary-fpr>
+  signing_fpr="$(awk '{print $3}' <<<"${validsig}")"
+  primary_fpr="$(awk '{print $NF}' <<<"${validsig}")"
+  if [[ "${signing_fpr}" != "${EXPECTED_FINGERPRINT}" \
+        && "${primary_fpr}" != "${EXPECTED_FINGERPRINT}" ]]; then
+    die "signature key ${signing_fpr:-unknown} does not match expected fingerprint ${EXPECTED_FINGERPRINT}"
   fi
 done
 

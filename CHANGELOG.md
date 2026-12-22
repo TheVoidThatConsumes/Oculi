@@ -13,9 +13,9 @@ A deprecated surface keeps working for at least one minor release, is listed
 under *Deprecated* here, and says so in `oculi --help` or the reference. The
 latest release is the supported version (`SECURITY.md`).
 
-0.3.0 is the current release; older history is in the git log.
+0.4.0 is the current release; older history is in the git log.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-22
 
 ### Added
 
@@ -48,6 +48,8 @@ latest release is the supported version (`SECURITY.md`).
 - Light theme is the default; the console only goes dark when chosen.
 - External SSO sessions are invalidated when the account mapped to their
   subject is disabled or re-roled.
+- Oculi source is now Apache-2.0; the bundled Sigma detection rules in
+  `oculi/rules/sigma/` remain GPL-3.0-or-later (split licensing, see `NOTICE`).
 
 ### Fixed
 

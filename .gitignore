@@ -42,6 +42,7 @@ env/
 .env.*
 !.env.example
 *.pem
+!docs/content-public.pem
 *.key
 *.p12
 *.pfx

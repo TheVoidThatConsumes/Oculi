@@ -663,4 +663,6 @@ not an Oculi module.
 
 ## License
 
-GPL-3.0-or-later.
+Apache-2.0 for Oculi itself. The bundled Sigma detection rules under
+`oculi/rules/sigma/` remain GPL-3.0-or-later; see `NOTICE` and
+`oculi/rules/sigma/README.md`.
