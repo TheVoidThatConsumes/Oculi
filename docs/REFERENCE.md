@@ -592,8 +592,9 @@ in this order:
 5. a `gossamer-suite/packages/gossamer-web` source checkout (development)
 6. the vendored `oculi/web` fallback
 
-The vendored copy is a release artifact, not a divergent UI fork: update it from
-the shared assets when the suite changes. To override it with a live suite
+The vendored copy is an Oculi-track fork, not a blind mirror: it has diverged
+from the shared assets and has missed escaping fixes, so audit changes here and
+apply them with Oculi-side tests before updating from upstream. To override it with a live suite
 checkout, install the local assets package
 (`pip install -e gossamer-suite/packages/gossamer-web`) or set `web.dir`.
 Do **not** install the unrelated PyPI `gossamer-web` project; it is a different

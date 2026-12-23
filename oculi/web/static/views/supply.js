@@ -15,10 +15,10 @@ function storedList(state) {
   const rows = reports.map((r) => `<tr>
     <td class="ti"><span class="cell-truncate" title="${C.esc(r.name || r.repo || 'report')}">${C.esc(r.name || r.repo || 'report')}</span></td>
     <td class="dim"><span class="cell-truncate" title="${C.esc(r.repo || '')}">${C.esc(r.repo || '—')}</span></td>
-    <td class="num">${r.findings || 0}</td>
-    <td class="num">${r.dependencies || 0}</td>
+    <td class="num">${C.esc(Number(r.findings) || 0)}</td>
+    <td class="num">${C.esc(Number(r.dependencies) || 0)}</td>
     <td>${((r.critical || 0) + (r.high || 0)) ? '<span class="badge s-CRITICAL">fail</span>' : '<span class="badge s-LOW">pass</span>'}</td>
-    <td class="row-actions"><button type="button" class="btn" data-report-load="${r.id}">Open</button></td>
+    <td class="row-actions"><button type="button" class="btn" data-report-load="${C.esc(r.id)}">Open</button></td>
   </tr>`).join('');
   return `<div class="panel panel-flush">
     <div class="panel-head"><h3>Stored reports</h3><div class="panel-action"><a href="#/reports">Report library</a></div></div>

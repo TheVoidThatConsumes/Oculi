@@ -15,6 +15,13 @@ latest release is the supported version (`SECURITY.md`).
 
 0.4.0 is the current release; older history is in the git log.
 
+## [Unreleased]
+
+### Fixed
+
+- Web: escape stored report IDs and SBOM diff metadata in attribute position in
+  the vendored console assets (an Oculi-side audit fix, not a re-vendor).
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

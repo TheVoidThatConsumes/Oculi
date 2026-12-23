@@ -24,10 +24,10 @@ export function renderReports(state) {
     <td class="ti"><span class="cell-truncate" title="${C.esc(r.name || r.repo || 'report')}">${C.esc(r.name || r.repo || 'report')}</span></td>
     <td class="dim"><span class="cell-truncate" title="${C.esc(r.repo || '')}">${C.esc(r.repo || '—')}</span></td>
     <td class="dim">${C.esc(r.created ? new Date(r.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—')}</td>
-    <td class="num">${r.findings || 0}</td>
-    <td class="num">${r.dependencies || 0}</td>
+    <td class="num">${C.esc(Number(r.findings) || 0)}</td>
+    <td class="num">${C.esc(Number(r.dependencies) || 0)}</td>
     <td>${gateBadge(r)}</td>
-    <td class="row-actions"><button type="button" class="btn" data-report-load="${r.id}">Open</button><button type="button" class="btn danger" data-report-del="${r.id}" title="Delete report">Delete</button></td>
+    <td class="row-actions"><button type="button" class="btn" data-report-load="${C.esc(r.id)}">Open</button><button type="button" class="btn danger" data-report-del="${C.esc(r.id)}" title="Delete report">Delete</button></td>
   </tr>`).join('') || '<tr><td colspan="7" class="empty">No reports stored yet. Import one above.</td></tr>';
 
   return `${pageHead}

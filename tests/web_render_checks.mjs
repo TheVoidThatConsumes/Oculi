@@ -134,6 +134,47 @@ const reportsHtml = renderReports({
 assert.ok(!reportsHtml.includes('<img'), 'renderReports emitted a raw <img> tag');
 assert.ok(reportsHtml.includes('&lt;img'), 'renderReports did not escape the report name');
 
+// Attribute-position sinks: stored report IDs and diff metadata are server
+// data, so a quote must not be able to break out of the attribute.
+const ATTR = '" onmouseover="globalThis.__xss=1';
+const attrReportsHtml = renderReports({
+  reports: [{ id: ATTR, name: 'r', findings: 1, dependencies: 2,
+              created: '2026-12-01T00:00:00Z' }],
+});
+assert.ok(!attrReportsHtml.includes(`data-report-load="${ATTR}`),
+  'renderReports did not attribute-escape the report id');
+assert.ok(attrReportsHtml.includes('&quot; onmouseover=&quot;'),
+  'renderReports did not encode the attribute-breaking quote');
+
+const attrSupplyHtml = renderSupply({
+  report: { repo: 'demo', findings: [], dependencies: [] },
+  reports: [{ id: ATTR, name: 'r', findings: 1, dependencies: 2 }],
+});
+assert.ok(!attrSupplyHtml.includes(`data-report-load="${ATTR}`),
+  'renderSupply did not attribute-escape the report id');
+
+const attrScHtml = renderScOverview({
+  reports: [{ id: ATTR, name: 'r', repo: 'demo', findings: 1,
+              dependencies: 1 }],
+});
+assert.ok(!attrScHtml.includes(`data-report-load="${ATTR}`),
+  'renderScOverview did not attribute-escape the report id');
+
+const diffHtml = renderDependencies({
+  report: { repo: 'demo', dependencies: [], findings: [] },
+  reports: [{ id: 'other', name: 'other' }],
+  reportId: 'current',
+  diff: {
+    base: { name: 'a' }, target: { name: 'b' },
+    added: [], removed: [],
+    changed: [{ name: 'pkg', from_version: '1', to_version: '2',
+                direction: ATTR, from_severity: 'LOW', to_severity: 'HIGH' }],
+    counts: { added: 0, removed: 0, changed: 1 },
+  },
+});
+assert.ok(!diffHtml.includes(`<td>${ATTR}</td>`),
+  'renderDependencies did not escape the diff direction');
+
 // The overview keeps the geography map even when the selected window has no
 // public GeoIP data, and Wyrmwood lives on its own tab instead of the top of
 // the SIEM report.
