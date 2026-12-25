@@ -13,7 +13,15 @@ A deprecated surface keeps working for at least one minor release, is listed
 under *Deprecated* here, and says so in `oculi --help` or the reference. The
 latest release is the supported version (`SECURITY.md`).
 
-0.4.0 is the current release; older history is in the git log.
+0.4.2 is the current release; older history is in the git log.
+
+## [0.4.2] - 2026-12-25
+
+### Removed
+
+- Remove internal operations and engineering-evidence documentation from the
+  published source distribution and repository history, and redact operational
+  identifiers ahead of the public release.
 
 ## [0.4.1] - 2026-12-25
 

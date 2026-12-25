@@ -194,7 +194,7 @@ Operator documentation - what you run:
 
 ## Project status
 
-Version 0.4.1. Current focus:
+Version 0.4.2. Current focus:
 
 - first-run experience and identity-provider integration
 - incident workflow and content lifecycle
