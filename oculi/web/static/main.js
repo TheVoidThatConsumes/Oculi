@@ -791,12 +791,9 @@ function wireChips(root) {
       chip.setAttribute('role', 'button');
       chip.setAttribute('tabindex', '0');
       chip.setAttribute('aria-pressed', chip.classList.contains('on') ? 'true' : 'false');
-      chip.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          chip.click();
-        }
-      });
+      // Enter/Space activation is owned by the single global keydown handler
+      // (which already covers these selectors); a second per-element listener
+      // would double-fire if render() ever became async.
     });
 }
 
