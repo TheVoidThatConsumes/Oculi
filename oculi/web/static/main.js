@@ -168,6 +168,35 @@ const sinceISO = (range) => {
 const intervalFor = (range) => ({ '1h': 60, today: 3600, '24h': 900, '7d': 10800, '30d': 43200 }[range] || 3600);
 const mapSort = (k) => ({ timestamp: 'ts', ts: 'ts', event_type: 'event_type', source: 'source', host: 'host' }[k] || 'ts');
 
+// Forward page navigation uses the keyset cursor returned by the previous
+// page (a cheap range scan) instead of a deep OFFSET. Page 0, backward
+// navigation and non-ts sorts fall back to offset.
+function pageParams(view, pageSize, sort = 'ts') {
+  const page = view.page || 0;
+  if (page > 0 && view.next_cursor && sort === 'ts') {
+    return { search_after: view.next_cursor, count: false };
+  }
+  return { offset: page * pageSize };
+}
+
+// count:false omits the total; carry it from the page-0 load so the pager
+// still shows "X–Y of Z", and remember the cursor for the next page.
+function mergePage(view, data) {
+  if (data.total != null) view.total = data.total;
+  else if (view.total != null) data.total = view.total;
+  view.next_cursor = data.next_cursor || null;
+  return data;
+}
+
+// Any filter/query change starts over: a stale keyset cursor from a previous
+// page must not be reused against the new result set.
+function resetPage(view) {
+  view.page = 0;
+  view.next_cursor = null;
+  view.total = null;
+  return view;
+}
+
 function query() {
   const q = {
     size: s().pageSize, offset: s().page * s().pageSize,
@@ -435,7 +464,7 @@ async function loadReportById(id) {
 async function loadEvents() {
   const e = s().events || {};
   const q = {
-    size: e.pageSize || 50, offset: (e.page || 0) * (e.pageSize || 50),
+    size: e.pageSize || 50, ...pageParams(e, e.pageSize || 50, mapSort(s().sort.key)),
     sort: mapSort(s().sort.key), order: s().sort.dir < 0 ? 'desc' : 'asc',
     aggs: [
       { name: 'types', type: 'terms', field: 'event_type', size: 20 },
@@ -453,8 +482,9 @@ async function loadEvents() {
   }
   store.set({ events: { ...s().events, searching: true, error: null } });
   try {
+    const data = mergePage(e, await api.search(q));
     store.set({ events: {
-      ...s().events, data: await api.search(q), error: null, searching: false,
+      ...s().events, data, error: null, searching: false,
     } });
   } catch (err) {
     store.set({ events: {
@@ -467,7 +497,7 @@ async function loadAlerts(live = false) {
   const a = s().alerts || {};
   const pageSize = a.pageSize || 25;
   const q = {
-    size: pageSize, offset: (a.page || 0) * pageSize,
+    size: pageSize, ...pageParams(a, pageSize, a.sort || 'ts'),
     event_type: 'alert', sort: a.sort || 'ts', order: 'desc',
   };
   if (a.q) q.q = a.q;
@@ -484,6 +514,7 @@ async function loadAlerts(live = false) {
       can('alert_ack') ? api.alertReviewCandidates() : Promise.resolve([]),
     ]);
     if (!summary) throw new Error('The alert summary is unavailable.');
+    mergePage(a, data);
     const top = data && data.hits && data.hits[0] ? data.hits[0].timestamp : null;
     const fresh = !!live && !!top && (!prevTop || String(top) > String(prevTop));
     store.set({ alerts: {
@@ -601,13 +632,13 @@ async function loadHunting() {
     if (!h.saved) h.saved = await api.listObjects('hunt');
   } catch (_) { /* keep defaults */ }
   const filters = (h.filters || []).filter((f) => f.field && (f.op === 'exists' || String(f.value ?? '').trim() !== ''));
-  const q = { size: h.pageSize || 25, offset: (h.page || 0) * (h.pageSize || 25), sort: 'ts', order: 'desc', filters };
+  const q = { size: h.pageSize || 25, ...pageParams(h, h.pageSize || 25, 'ts'), sort: 'ts', order: 'desc', filters };
   if (h.q) q.q = h.q;
   if (h.eventType) q.event_type = h.eventType;
   const since = sinceISO(s().range); if (since) q.since = since;
   store.set({ hunt: { ...s().hunt, searching: true, error: null } });
   try {
-    const data = await api.search(q);
+    const data = mergePage(h, await api.search(q));
     store.set({ hunt: {
       ...s().hunt, data, error: null, searching: false,
     } });
@@ -635,7 +666,7 @@ function readHuntForm() {
 
 function wireHunting() {
   const run = document.querySelector('[data-hunt="run"]');
-  if (run) run.addEventListener('click', () => { const h = readHuntForm(); h.page = 0; store.set({ hunt: { ...h } }); loadHunting(); });
+  if (run) run.addEventListener('click', () => { const h = readHuntForm(); resetPage(h); store.set({ hunt: { ...h } }); loadHunting(); });
   const add = document.querySelector('[data-hunt="add"]');
   if (add) add.addEventListener('click', () => {
     const h = readHuntForm(); h.filters = (h.filters || []).concat([{ field: h.fields && h.fields[0] || 'data.src_ip', op: 'contains', value: '' }]);
@@ -644,13 +675,17 @@ function wireHunting() {
   const clear = document.querySelector('[data-hunt="clear"]');
   if (clear) clear.addEventListener('click', () => {
     const h = s().hunt || {};
-    store.set({ hunt: { q: '', eventType: '', filters: [], page: 0, pageSize: h.pageSize || 25, data: null, fields: h.fields, typeNames: h.typeNames } });
+    store.set({ hunt: { q: '', eventType: '', filters: [], page: 0, next_cursor: null, total: null, pageSize: h.pageSize || 25, data: null, fields: h.fields, typeNames: h.typeNames } });
   });
   document.querySelectorAll('[data-hunt-del]').forEach((b) => b.addEventListener('click', () => {
     const h = readHuntForm(); h.filters.splice(parseInt(b.dataset.huntDel, 10), 1); store.set({ hunt: { ...h } });
   }));
   document.querySelectorAll('[data-hunt-pg]').forEach((b) => b.addEventListener('click', () => {
-    const h = readHuntForm(); h.page = Math.max(0, (h.page || 0) + parseInt(b.dataset.huntPg, 10)); store.set({ hunt: { ...h } }); loadHunting();
+    const h = readHuntForm();
+    const delta = parseInt(b.dataset.huntPg, 10);
+    h.page = Math.max(0, (h.page || 0) + delta);
+    if (delta < 0) h.next_cursor = null;  // backward: recompute via offset
+    store.set({ hunt: { ...h } }); loadHunting();
   }));
 }
 
@@ -2739,13 +2774,13 @@ function onClick(e) {
   if (alertSev) {
     const a = s().alerts || {};
     a.severity = a.severity === alertSev.dataset.alertSev ? '' : alertSev.dataset.alertSev;
-    a.page = 0; a.selected = []; store.set({ alerts: { ...a } }); loadAlerts(); return;
+    resetPage(a); a.selected = []; store.set({ alerts: { ...a } }); loadAlerts(); return;
   }
   const alertSort = e.target.closest('[data-alert-sort]');
   if (alertSort) {
     const a = s().alerts || {};
     a.sort = alertSort.dataset.alertSort || 'ts';
-    a.page = 0; a.selected = [];
+    resetPage(a); a.selected = [];
     store.set({ alerts: { ...a } });
     loadAlerts();
     return;
@@ -2754,7 +2789,7 @@ function onClick(e) {
   if (alertView) {
     const a = s().alerts || {};
     a.view = alertView.dataset.alertView || '';
-    a.page = 0; a.selected = [];
+    resetPage(a); a.selected = [];
     store.set({ alerts: { ...a } });
     loadAlerts();
     return;
@@ -2763,16 +2798,16 @@ function onClick(e) {
   if (alertStatus) {
     const a = s().alerts || {};
     a.ackStatus = a.ackStatus === alertStatus.dataset.alertStatus ? '' : alertStatus.dataset.alertStatus;
-    a.page = 0; a.selected = []; store.set({ alerts: { ...a } }); loadAlerts(); return;
+    resetPage(a); a.selected = []; store.set({ alerts: { ...a } }); loadAlerts(); return;
   }
   const alertSearch = e.target.closest('[data-alert-search]');
   if (alertSearch) {
     const a = s().alerts || {}; const q = document.getElementById('alertQ');
-    a.q = q ? q.value.trim() : ''; a.page = 0; store.set({ alerts: { ...a } }); loadAlerts(); return;
+    a.q = q ? q.value.trim() : ''; resetPage(a); store.set({ alerts: { ...a } }); loadAlerts(); return;
   }
   const alertClear = e.target.closest('[data-alert-clear]');
   if (alertClear) {
-    store.set({ alerts: { ...(s().alerts || {}), q: '', severity: '', ackStatus: '', selected: [], page: 0, data: undefined, summary: undefined, error: null } });
+    store.set({ alerts: { ...(s().alerts || {}), q: '', severity: '', ackStatus: '', selected: [], page: 0, next_cursor: null, total: null, data: undefined, summary: undefined, error: null } });
     syncControls();
     loadAlerts();
     return;
@@ -2791,7 +2826,10 @@ function onClick(e) {
   }
   const alertPg = e.target.closest('[data-alert-pg]');
   if (alertPg) {
-    const a = s().alerts || {}; a.page = Math.max(0, (a.page || 0) + parseInt(alertPg.dataset.alertPg, 10));
+    const a = s().alerts || {};
+    const delta = parseInt(alertPg.dataset.alertPg, 10);
+    a.page = Math.max(0, (a.page || 0) + delta);
+    if (delta < 0) a.next_cursor = null;  // backward: recompute via offset
     a.selected = [];
     store.set({ alerts: { ...a } }); loadAlerts(); return;
   }
@@ -2801,23 +2839,26 @@ function onClick(e) {
   if (eventType) {
     const ev = s().events || {};
     ev.eventType = ev.eventType === eventType.dataset.eventType ? '' : eventType.dataset.eventType;
-    ev.page = 0; store.set({ events: { ...ev } }); loadEvents(); return;
+    resetPage(ev); store.set({ events: { ...ev } }); loadEvents(); return;
   }
   const eventSearch = e.target.closest('[data-event-search]');
   if (eventSearch) {
     const ev = s().events || {}; const q = document.getElementById('eventQ');
-    ev.q = q ? q.value.trim() : ''; ev.page = 0; store.set({ events: { ...ev } }); loadEvents(); return;
+    ev.q = q ? q.value.trim() : ''; resetPage(ev); store.set({ events: { ...ev } }); loadEvents(); return;
   }
   const eventClear = e.target.closest('[data-event-clear]');
   if (eventClear) {
-    store.set({ events: { ...(s().events || {}), q: '', eventType: '', host: '', source: '', page: 0, data: undefined, error: null } });
+    store.set({ events: { ...(s().events || {}), q: '', eventType: '', host: '', source: '', page: 0, next_cursor: null, total: null, data: undefined, error: null } });
     syncControls();
     loadEvents();
     return;
   }
   const eventPg = e.target.closest('[data-event-pg]');
   if (eventPg) {
-    const ev = s().events || {}; ev.page = Math.max(0, (ev.page || 0) + parseInt(eventPg.dataset.eventPg, 10));
+    const ev = s().events || {};
+    const delta = parseInt(eventPg.dataset.eventPg, 10);
+    ev.page = Math.max(0, (ev.page || 0) + delta);
+    if (delta < 0) ev.next_cursor = null;  // backward: recompute via offset
     store.set({ events: { ...ev } }); loadEvents(); return;
   }
   const topologyExpand = e.target.closest('[data-expand-topology]');
