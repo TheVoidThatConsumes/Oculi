@@ -2544,10 +2544,19 @@ class Storage:
         # Chains are per tenant: under RLS a connection cannot see another
         # tenant's rows, so a global chain could never be verified.
         prev_by_tenant: dict[str, str] = {}
+        hashed_tenants: set[str] = set()
         checked = 0
         for row in rows:
             if not row["entry_hash"]:
+                # A NULL-hash row after that tenant's chain started (e.g. a
+                # migration that dropped hashes) is a gap, not a clean
+                # pre-chain head.
+                if row["tenant"] in hashed_tenants:
+                    return {"ok": False, "checked": checked, "bad_id": row["id"],
+                            "tenant": row["tenant"],
+                            "reason": "unhashed row breaks the chain"}
                 continue
+            hashed_tenants.add(row["tenant"])
             tenant = row["tenant"]
             prev = prev_by_tenant.get(tenant)
             expected = audit_hash(

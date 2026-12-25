@@ -187,27 +187,37 @@ def migrate(sqlite_path: str | Path, dsn: str, cipher: EnvelopeCipher, *,
 
                 if "audit_log" in tables:
                     for row in con.execute(
-                            "SELECT ts, tenant, actor, action, target, detail "
-                            "FROM audit_log ORDER BY id"):
+                            "SELECT ts, tenant, actor, action, target, detail, "
+                            "prev_hash, entry_hash FROM audit_log ORDER BY id"):
                         dt = _ts(row["ts"])
                         if dt is None:
                             counts["skipped"] += 1
                             continue
+                        # Preserve the exact bytes the SQLite chain was hashed
+                        # over: the stored detail is the canonical JSON string
+                        # from the original audit() call, so pass it straight to
+                        # ::jsonb. Re-parsing/re-serializing here would change
+                        # the bytes and invalidate entry_hash/prev_hash.
                         detail = row["detail"]
                         if isinstance(detail, str):
                             try:
-                                detail = json.loads(detail)
+                                json.loads(detail)
+                                detail_json = detail
                             except json.JSONDecodeError:
-                                detail = {"text": detail}
+                                detail_json = json.dumps({"text": detail})
+                        else:
+                            detail_json = json.dumps(detail or {})
                         cur.execute(
                             "INSERT INTO audit_log(ts, tenant_id, actor, action, "
-                            "target, detail) SELECT %s,%s,%s,%s,%s,%s::jsonb "
+                            "target, detail, prev_hash, entry_hash) "
+                            "SELECT %s,%s,%s,%s,%s,%s::jsonb,%s,%s "
                             "WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE "
                             "tenant_id=%s AND ts=%s AND actor=%s AND action=%s "
                             "AND target IS NOT DISTINCT FROM %s)",
                             (dt, str(row["tenant"] or "default"),
                              str(row["actor"]), str(row["action"]),
-                             row["target"], json.dumps(detail or {}),
+                             row["target"], detail_json,
+                             row["prev_hash"], row["entry_hash"],
                              str(row["tenant"] or "default"), dt,
                              str(row["actor"]), str(row["action"]),
                              row["target"]))

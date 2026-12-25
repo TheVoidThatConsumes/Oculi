@@ -1560,10 +1560,19 @@ class PostgresStorage(Storage):
             rows = [dict(r) for r in cur.fetchall()]
         # Per-tenant chains: RLS means a connection only sees its tenant.
         prev_by_tenant: dict[str, str] = {}
+        hashed_tenants: set[str] = set()
         checked = 0
         for row in rows:
             if not row.get("entry_hash"):
+                # A NULL-hash row after that tenant's chain started (e.g. a
+                # migration that dropped hashes) is a gap, not a clean
+                # pre-chain head.
+                if row["tenant_id"] in hashed_tenants:
+                    return {"ok": False, "checked": checked, "bad_id": row["id"],
+                            "tenant": row["tenant_id"],
+                            "reason": "unhashed row breaks the chain"}
                 continue
+            hashed_tenants.add(row["tenant_id"])
             tenant = row["tenant_id"]
             prev = prev_by_tenant.get(tenant)
             ts = _iso(row["ts"])

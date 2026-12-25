@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from collections import deque
 from datetime import datetime
@@ -48,6 +49,12 @@ from pathlib import Path
 from typing import Any
 
 SEVERITY_TO_NUM = {"CRITICAL": 1, "HIGH": 2, "MEDIUM": 3, "LOW": 4, "INFO": 5}
+
+# Correlation is real-time detection. A timestamp more than this far from the
+# server clock (in seconds) is treated as untrusted and replaced with the
+# arrival time, so a back-dated or future-dated event cannot corrupt window
+# math (evade thresholds/sequences, or keep a window open indefinitely).
+MAX_SKEW = 86400.0
 
 
 def _get_field(obj: dict, path: str) -> Any:
@@ -126,9 +133,12 @@ def _event_time(event: dict, fallback: float) -> float:
         text = str(ts)
         if text.endswith("Z"):
             text = text[:-1] + "+00:00"
-        return datetime.fromisoformat(text).timestamp()
+        parsed = datetime.fromisoformat(text).timestamp()
     except (ValueError, TypeError):
         return fallback
+    if abs(parsed - fallback) > MAX_SKEW:
+        return fallback
+    return parsed
 
 
 def _group_key(event: dict, group_by: str | None) -> str:
@@ -136,6 +146,10 @@ def _group_key(event: dict, group_by: str | None) -> str:
         return str(event.get("host", ""))
     value = _get_field(event, group_by)
     return "" if value is None else str(value)
+
+
+def _tenant(event: dict) -> str:
+    return str(event.get("tenant") or "default")
 
 
 class Correlator:
@@ -148,6 +162,9 @@ class Correlator:
         self._last_fire: dict[str, float] = {}
         self._thresholds: dict[str, deque] = {}
         self._sequences: dict[str, dict] = {}
+        # evaluate() runs on many ingest threads at once; a single coarse lock
+        # serialises the (cheap) state mutations so deques/dicts never corrupt.
+        self._lock = threading.Lock()
 
     @staticmethod
     def _load_rules_dir(d: Path) -> list[dict]:
@@ -190,11 +207,35 @@ class Correlator:
             return "threshold"
         return "match"
 
+    @staticmethod
+    def _last_activity(value: Any) -> float:
+        if isinstance(value, deque):
+            return value[-1] if value else 0.0
+        if isinstance(value, dict) and "last" in value:
+            return float(value.get("last") or 0.0)
+        if isinstance(value, (int, float)):
+            return float(value)
+        return 0.0
+
+    def _evict_oldest(self, store: dict[str, Any]) -> None:
+        """Drop the least-recently-active entry instead of clearing all state.
+
+        A global clear lets one tenant (or a flood of distinct group keys)
+        erase every tenant's in-flight detection state. Evicting the oldest
+        entry keeps the map bounded without a cross-tenant wipe.
+        """
+        if not store:
+            return
+        key = min(store, key=lambda k: self._last_activity(store[k]))
+        store.pop(key, None)
+
     def _throttled(self, rule_id: str, group: str, now: float,
-                   throttle: float) -> bool:
+                   throttle: float, tenant: str = "default") -> bool:
         if throttle <= 0:
             return False
-        key = f"{rule_id}:{group}"
+        key = f"{rule_id}:{tenant}:{group}"
+        if key not in self._last_fire and len(self._last_fire) >= self.MAX_STATE_GROUPS:
+            self._evict_oldest(self._last_fire)
         if now - self._last_fire.get(key, 0.0) < throttle:
             return True
         self._last_fire[key] = now
@@ -280,10 +321,11 @@ class Correlator:
         except (TypeError, ValueError):
             return []
         rid = rule.get("id", "OCULI-RULE")
+        tenant = _tenant(event)
         group = _group_key(event, th.get("group_by") or rule.get("group_by"))
-        key = f"{rid}:threshold:{group}"
+        key = f"{rid}:threshold:{tenant}:{group}"
         if key not in self._thresholds and len(self._thresholds) >= self.MAX_STATE_GROUPS:
-            self._thresholds.clear()
+            self._evict_oldest(self._thresholds)
         bucket = self._thresholds.setdefault(key, deque())
         etime = _event_time(event, now)
         bucket.append(etime)
@@ -295,7 +337,7 @@ class Correlator:
         # Rate-limit before clearing the bucket: one alert per window burst.
         bucket.clear()
         throttle = float(rule.get("throttle_seconds", window))
-        if self._throttled(rid, group, now, throttle):
+        if self._throttled(rid, group, now, throttle, tenant):
             return []
         return [self._alert(rule, event, {
             "threshold": {
@@ -315,15 +357,16 @@ class Correlator:
         except (TypeError, ValueError):
             return []
         rid = rule.get("id", "OCULI-RULE")
+        tenant = _tenant(event)
         group = _group_key(event, rule.get("group_by"))
-        key = f"{rid}:sequence:{group}"
+        key = f"{rid}:sequence:{tenant}:{group}"
         etime = _event_time(event, now)
         state = self._sequences.get(key)
         if state and etime - state["last"] > window:
             state = None
         if state is None:
             if key not in self._sequences and len(self._sequences) >= self.MAX_STATE_GROUPS:
-                self._sequences.clear()
+                self._evict_oldest(self._sequences)
             state = {"step": 0, "started": None, "last": etime}
 
         step = state["step"]
@@ -335,7 +378,7 @@ class Correlator:
             if state["step"] >= len(steps):
                 self._sequences.pop(key, None)
                 throttle = float(rule.get("throttle_seconds", window))
-                if self._throttled(rid, group, now, throttle):
+                if self._throttled(rid, group, now, throttle, tenant):
                     return []
                 return [self._alert(rule, event, {
                     "sequence": {
@@ -357,21 +400,22 @@ class Correlator:
         """Return generated alert events for any rules matching this event."""
         now = now if now is not None else time.time()
         kind = self._rule_type
-        out = []
-        for rule in self.rules:
-            rtype = kind(rule)
-            if rtype == "threshold":
-                out.extend(self._evaluate_threshold(rule, event, now))
-                continue
-            if rtype == "sequence":
-                out.extend(self._evaluate_sequence(rule, event, now))
-                continue
-            if not _rule_matches(rule, event):
-                continue
-            rid = rule.get("id", "OCULI-RULE")
-            throttle = float(rule.get("throttle_seconds", 0))
-            group = _group_key(event, rule.get("group_by"))
-            if self._throttled(rid, group, now, throttle):
-                continue
-            out.append(self._alert(rule, event))
-        return out
+        with self._lock:
+            out = []
+            for rule in self.rules:
+                rtype = kind(rule)
+                if rtype == "threshold":
+                    out.extend(self._evaluate_threshold(rule, event, now))
+                    continue
+                if rtype == "sequence":
+                    out.extend(self._evaluate_sequence(rule, event, now))
+                    continue
+                if not _rule_matches(rule, event):
+                    continue
+                rid = rule.get("id", "OCULI-RULE")
+                throttle = float(rule.get("throttle_seconds", 0))
+                group = _group_key(event, rule.get("group_by"))
+                if self._throttled(rid, group, now, throttle, _tenant(event)):
+                    continue
+                out.append(self._alert(rule, event))
+            return out

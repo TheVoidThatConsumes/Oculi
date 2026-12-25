@@ -387,6 +387,28 @@ def test_audit_chain_detects_tampering():
             assert bad["reason"] == "entry_hash mismatch"
 
 
+def test_audit_chain_fails_closed_on_unhashed_gap():
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            # A legacy un-hashed row (pre-chain), then a hashed row.
+            s._conn.execute(
+                "INSERT INTO audit_log (ts, actor, action, target, detail, "
+                "tenant) VALUES ('2026-01-01 00:00:00','legacy','act',NULL,"
+                "NULL,'default')")
+            s._conn.commit()
+            s.audit("tester", "act1", "t", {"i": 0})
+            # A second un-hashed row AFTER the chain started is a gap: verify
+            # must fail closed, not silently skip it.
+            s._conn.execute(
+                "INSERT INTO audit_log (ts, actor, action, target, detail, "
+                "tenant) VALUES ('2026-01-02 00:00:00','gap','act',NULL,"
+                "NULL,'default')")
+            s._conn.commit()
+            result = s.verify_audit_chain()
+            assert result["ok"] is False
+            assert result["reason"] == "unhashed row breaks the chain"
+
+
 def test_search_filters_by_alert_ack_status(tmp_path: Path):
     with Storage(tmp_path / "e.db") as s:
         ids = [
