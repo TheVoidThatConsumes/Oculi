@@ -214,29 +214,45 @@ class Auth:
         # A password/role/MFA change must not leave older browser sessions for
         # that user authenticated against the previous credentials.  Internal
         # MFA step updates also touch users.json but do not change identity.
+        def _external_stale(record: dict[str, Any]) -> bool:
+            # An external session is governed by its IdP subject: end it only
+            # when the account mapped to that subject is disabled, re-roled, or
+            # re-tenanted. An unmapped subject is not itself stale: it is the
+            # normal state for an external login whose subject has no SCIM
+            # mapping (see external_login). A same-named local account is
+            # deliberately not inherited.
+            subject = str(record.get("subject") or "")
+            if not subject:
+                return False
+            for candidate in self._users.values():
+                ext = candidate.get("external_id")
+                if ext and hmac.compare_digest(str(ext), subject):
+                    return bool(candidate.get("disabled")) or (
+                        candidate.get("role") != record.get("role")
+                        or candidate.get("tenant") != record.get("tenant"))
+            return False
+
         dropped = False
         for token, session in list(self._sessions.items()):
             if session.get("external"):
-                # An external session is governed by its IdP subject: end it
-                # only when the account mapped to that subject is disabled or
-                # re-roled. A same-named local account is deliberately not
-                # inherited (see external_login).
-                subject = str(session.get("subject") or "")
-                mapped = None
-                if subject:
-                    for candidate in self._users.values():
-                        ext = candidate.get("external_id")
-                        if ext and hmac.compare_digest(str(ext), subject):
-                            mapped = candidate
-                            break
-                if mapped and (mapped.get("disabled")
-                               or mapped.get("role") != session.get("role")
-                               or mapped.get("tenant") != session.get("tenant")):
+                if _external_stale(session):
                     self._drop_session(token)
                     dropped = True
                 continue
             if session.get("username") in changed:
                 self._drop_session(token)
+                dropped = True
+        # Sessions persisted by an earlier process hold the same authority as
+        # in-memory sessions. A role/tenant/password/MFA change must sweep them
+        # too, or a persisted-but-not-yet-loaded session keeps its old state.
+        for key, record in list(self._persisted.items()):
+            if record.get("external"):
+                if _external_stale(record):
+                    self._persisted.pop(key, None)
+                    dropped = True
+                continue
+            if record.get("username") in changed:
+                self._persisted.pop(key, None)
                 dropped = True
         if dropped:
             self._save_sessions()
@@ -471,6 +487,7 @@ class Auth:
                                for c in external_id):
             raise ValueError("external_id cannot contain control characters")
         u = self._users.get(username)
+        old_external_id = u.get("external_id") if u is not None else None
         if u is None:
             digest, salt = hash_password(secrets.token_urlsafe(32))
             u = {
@@ -492,8 +509,16 @@ class Auth:
             bool(u.get("disabled")),
             bool((u.get("mfa") or {}).get("enabled")),
         )
+        if old_external_id and old_external_id != u.get("external_id"):
+            # Subject reassigned (or removed): revoke sessions bound to the
+            # previous subject so a recycled IdP subject cannot keep
+            # authorizing as this account.
+            self.logout_external(subject=str(old_external_id))
         if not active:
             self._clear_sessions(username)
+            # Deactivating revokes persistent tokens; re-activation must not
+            # restore them.
+            u["tokens"] = []
         self.save_users()
         return self.scim_user(username)
 
@@ -655,9 +680,18 @@ class Auth:
             record = self._persisted.get(self._session_key(token))
             if record is not None:
                 user = self._users.get(str(record.get("username") or ""))
-                stale = ((user is not None and user.get("disabled"))
-                         if record.get("external")
-                         else (user is None or user.get("disabled")))
+                if record.get("external"):
+                    stale = (user is not None and user.get("disabled"))
+                else:
+                    # A persisted session is re-validated against the current
+                    # user on every access, so a role/tenant/MFA change that
+                    # happened in another process (CLI) invalidates it here.
+                    stale = (user is None or user.get("disabled")
+                             or user.get("role", "viewer") != record.get("role")
+                             or user.get("tenant", "default") != record.get(
+                                 "tenant", "default")
+                             or bool((user.get("mfa") or {}).get("enabled"))
+                                != bool(record.get("mfa")))
                 if stale:
                     self._persisted.pop(self._session_key(token), None)
                     self._save_sessions()
@@ -711,16 +745,22 @@ class Auth:
         if not u:
             raise ValueError(f"no such user: {username}")
         new_role = validate_role(role) if role is not None else u.get("role")
+        new_tenant = validate_tenant(tenant) if tenant is not None else None
         new_disabled = bool(disabled) if disabled is not None else bool(
             u.get("disabled"))
         if (u.get("role") == "admin" and not u.get("disabled")
                 and (new_role != "admin" or new_disabled)
                 and self._enabled_admins(excluding=username) == 0):
             raise ValueError("cannot remove the last enabled admin")
+        identity_changed = bool(
+            (role is not None and new_role != u.get("role"))
+            or (new_tenant is not None
+                and new_tenant != u.get("tenant", "default"))
+        )
         if role is not None:
             u["role"] = new_role
         if tenant is not None:
-            u["tenant"] = validate_tenant(tenant)
+            u["tenant"] = new_tenant
         if email is not None:
             u["email"] = str(email).strip()[:320]
         if display_name is not None:
@@ -731,6 +771,13 @@ class Auth:
                 if u.get("external_id"):
                     self.logout_external(subject=str(u["external_id"]))
                 self._clear_sessions(username)
+                # Disabling revokes persistent tokens; re-enabling must not
+                # restore them.
+                u["tokens"] = []
+        if identity_changed:
+            # A role or tenant change invalidates existing sessions so the new
+            # scope takes effect immediately.
+            self._clear_sessions(username)
         self.save_users()
         return self.scim_user(username)
 

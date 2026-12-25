@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import stat
 from pathlib import Path
@@ -36,16 +37,25 @@ SECRET_MARKERS = (
 MANIFEST = "BACKUP-SANITIZED.txt"
 
 
+# Password/passwd assignments in keyword/value DSNs (libpq "password=secret")
+# and in URI query strings ("?password=secret"). These have no netloc password,
+# so they are redacted by token, not by urlsplit.
+_PASSWORD_TOKEN = re.compile(r"(?i)\b(password|passwd)\s*=\s*([^&;\s]+)")
+
+
 def _redact_dsn(value: str) -> str:
     try:
         parsed = urlsplit(value)
     except ValueError:
         return ""
-    if not parsed.password:
-        return value
-    netloc = parsed.netloc.replace(f":{parsed.password}@", ":__REDACTED__@", 1)
-    return urlunsplit((parsed.scheme, netloc, parsed.path,
-                       parsed.query, parsed.fragment))
+    if parsed.password:
+        netloc = parsed.netloc.replace(f":{parsed.password}@", ":__REDACTED__@", 1)
+        return urlunsplit((parsed.scheme, netloc, parsed.path,
+                           parsed.query, parsed.fragment))
+    # libpq keyword/value form ("host=... password=secret") and URI query form
+    # ("?password=secret") carry the password outside the netloc. Redact it.
+    redacted = _PASSWORD_TOKEN.sub(r"\1=__REDACTED__", value)
+    return redacted if redacted != value else value
 
 
 def _scrub(value, key: str = ""):
@@ -57,7 +67,9 @@ def _scrub(value, key: str = ""):
         return out
     if isinstance(value, list):
         return [_scrub(item, key) for item in value]
-    if lowered == "dsn" and isinstance(value, str):
+    if isinstance(value, str) and (lowered == "dsn" or lowered.endswith("dsn")):
+        # "dsn" and compound keys such as "backup_dsn" both carry a database
+        # password and must be redacted, not copied verbatim.
         return _redact_dsn(value)
     if lowered == "key":
         return ""

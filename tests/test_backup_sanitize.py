@@ -95,3 +95,26 @@ def test_backup_config_is_sanitized(tmp_path: Path):
         assert secret not in text
     assert stat.S_IMODE((target / "server.json").stat().st_mode) == 0o600
     assert (target / "BACKUP-SANITIZED.txt").exists()
+
+
+def test_backup_dsn_keyword_value_password_is_redacted(tmp_path: Path):
+    """libpq keyword/value DSNs and compound *_dsn keys must not leak."""
+    module = _load()
+    # Compound key: "storage.backup_dsn" (privileged backup/admin DSN).
+    assert "__REDACTED__" in module._scrub(
+        "postgresql://user:secret@127.0.0.1/db", "backup_dsn")
+    # Keyword/value form (no netloc password): password=... is redacted.
+    out = module._redact_dsn(
+        "dbname=oculi user=oculi password=secret host=127.0.0.1")
+    assert "password=secret" not in out
+    assert "password=__REDACTED__" in out
+    # URI query form.
+    out = module._redact_dsn("postgresql://user@127.0.0.1/db?password=secret")
+    assert "password=secret" not in out
+    assert "password=__REDACTED__" in out
+    # URL netloc form still redacts (regression).
+    assert "secret" not in module._redact_dsn(
+        "postgresql://user:secret@127.0.0.1/db")
+    # A value with no password token is left unchanged.
+    assert module._redact_dsn("dbname=oculi host=127.0.0.1") == \
+        "dbname=oculi host=127.0.0.1"

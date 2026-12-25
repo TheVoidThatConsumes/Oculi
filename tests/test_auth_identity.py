@@ -301,3 +301,75 @@ def test_external_login_keeps_a_disable_without_subject_mapping(tmp_path: Path):
     auth.set_disabled("eve", True)
     with pytest.raises(ValueError, match="disabled"):
         auth.external_login("eve", "analyst", "default", subject="unmapped")
+
+
+def test_role_change_invalidates_persisted_session(tmp_path: Path):
+    """A role change applied by another process must drop a persisted session."""
+    auth = _auth(tmp_path)
+    auth.add_user("bob", "bob-password", role="viewer")
+    auth.save_users()
+    bob_token = auth.authenticate("bob", "bob-password")
+    assert auth.session(bob_token)["role"] == "viewer"
+
+    # Simulate the CLI/another process changing the role in users.json.
+    other = Auth(tmp_path / "users.json")
+    other.update_user("bob", role="admin")
+
+    # The server re-reads users.json on the next access and must invalidate
+    # the stale session rather than keep the previous (broader) role.
+    assert auth.session(bob_token) is None
+
+
+def test_tenant_change_invalidates_persisted_session(tmp_path: Path):
+    auth = _auth(tmp_path)
+    auth.add_user("bob", "bob-password", role="viewer", tenant="tenant-a")
+    auth.save_users()
+    bob_token = auth.authenticate("bob", "bob-password")
+    assert auth.session(bob_token)["tenant"] == "tenant-a"
+
+    other = Auth(tmp_path / "users.json")
+    other.update_user("bob", tenant="tenant-b")
+    assert auth.session(bob_token) is None
+
+
+def test_disable_via_update_user_revokes_persistent_tokens(tmp_path: Path):
+    """Disabling a user through update_user must revoke API tokens for good."""
+    auth = _auth(tmp_path)
+    auth.add_user("bob", "bob-password", role="viewer")
+    auth.save_users()
+    api_token = auth.issue_token("bob")
+    assert auth.session(api_token)
+
+    auth.update_user("bob", disabled=True)
+    assert auth.session(api_token) is None
+
+    # Re-enabling must not restore the revoked token.
+    auth.update_user("bob", disabled=False)
+    assert auth.session(api_token) is None
+
+
+def test_mfa_enrollment_via_second_process_invalidates_persisted_session(tmp_path: Path):
+    """CLI MFA enrollment (a separate process) must revoke existing sessions."""
+    auth = _auth(tmp_path)
+    token = auth.authenticate("admin", "admin-password")
+    assert auth.session(token)
+
+    other = Auth(tmp_path / "users.json")
+    other.enable_mfa("admin")
+
+    # The server detects the MFA change and must drop the old session so it
+    # cannot keep authorizing without the second factor.
+    assert auth.session(token) is None
+
+
+def test_scim_subject_reassignment_revokes_old_subject_sessions(tmp_path: Path):
+    auth = Auth(tmp_path / "users.json")
+    auth.upsert_scim_user("alice", "analyst", "tenant-a",
+                          external_id="subject-old")
+    token = auth.external_login("alice@idp.example", "viewer", "default",
+                                subject="subject-old")
+    assert auth.session(token)
+
+    auth.upsert_scim_user("alice", "analyst", "tenant-a",
+                          external_id="subject-new")
+    assert auth.session(token) is None

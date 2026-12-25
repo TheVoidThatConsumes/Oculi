@@ -1801,7 +1801,13 @@ function exportDeviceCsv(scope) {
   if (!rows.length) { C.toast('No devices to export.', 'warn'); return; }
   const fields = ['mac', 'ip', 'host', 'kind', 'vendor', 'ssid', 'iface', 'state', 'last'];
   const key = (f) => 'device' + f[0].toUpperCase() + f.slice(1);
-  const cell = (value) => '"' + String(value || '').replace(/"/g, '""') + '"';
+  const cell = (value) => {
+    let s = String(value || '');
+    // Neutralise spreadsheet formulas even when preceded by whitespace/control
+    // characters, so a crafted SSID/hostname cannot execute in a spreadsheet.
+    if (/^[\s\x00-\x1f]*[=+\-@]/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  };
   const lines = [fields.join(',')]
     .concat(rows.map((r) => fields.map((f) => cell(r.dataset[key(f)])).join(',')));
   const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
@@ -3106,7 +3112,9 @@ async function exportCsv() {
   // attacker-controlled log field cannot execute when the CSV is opened.
   const csvCell = (c) => {
     let s = String(c);
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    // Test the value after any leading whitespace/control characters, so a
+    // field such as " =CMD" cannot slip a formula prefix past the check.
+    if (/^[\s\x00-\x1f]*[=+\-@]/.test(s)) s = "'" + s;
     return '"' + s.replace(/"/g, '""') + '"';
   };
   const csv = rows.map((r) => r.map(csvCell).join(',')).join('\n');
