@@ -3635,8 +3635,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                                 tenant=self._tenant_filter())
         if res is None:
             return
+        report_since = since or (datetime.now(timezone.utc)
+            - timedelta(days=max(1, self.storage.retention_days))).strftime(
+                "%Y-%m-%dT%H:%M:%SZ")
         cases = self.storage.cases(window_seconds=self.case_window_seconds,
-                                   tenant=self._tenant_filter())
+                                   tenant=self._tenant_filter(),
+                                   since=report_since)
         sevcount = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
         for c in cases:
             sevcount[c["severity"]] = sevcount.get(c["severity"], 0) + 1
