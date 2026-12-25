@@ -3591,7 +3591,13 @@ async function boot() {
   }
   setInterval(() => {
     if (s().siemAvailable === false) return;
-    if (s().view === 'siem' && canBackgroundRefresh()) load();
+    if (!canBackgroundRefresh() || document.hidden) return;
+    // Keep the overview fresh, and relative times ("3m ago") honest on the
+    // read-only dashboards that have no other auto-refresh. Stateful views
+    // (cases, events, alerts, settings) are deliberately left alone so a tick
+    // never resets pagination or unsaved form state.
+    if (s().view === 'siem') load();
+    else if (['network', 'mitre'].includes(s().view)) loadRoute(true);
   }, 60000);
 
   // saved objects (dashboards/searches)

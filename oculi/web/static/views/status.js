@@ -33,7 +33,7 @@ export function renderHealthPanels(state, opts = {}) {
   const srcRows = sources.map((s) => {
     const live = s.last && !s.stale;
     return `<tr><td><span class="okdot${live ? '' : ' dimdot'}"></span>${C.esc(s.source)}</td><td class="dim">${C.esc(s.host)}</td><td>${s.count}</td><td class="dim">${C.esc(ago(s.last))}${s.stale ? ' · stale' : ''}</td></tr>`;
-  }).join('') || '<tr><td colspan="4" class="empty">no events yet</td></tr>';
+  }).join('') || '<tr><td colspan="4" class="empty">No events yet.</td></tr>';
 
   const typeRows = Object.entries(counts).sort((a, b) => b[1] - a[1])
     .map(([k, v]) => `<div class="bar"><span class="nm">${C.esc(k)}</span><span class="tk"><span class="fl" style="width:${Math.round((v / Math.max(1, total)) * 100)}%"></span></span><span class="vl">${v}</span></div>`).join('') || '<div class="empty">no data</div>';

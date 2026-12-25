@@ -84,7 +84,7 @@ export function renderAlerts(state) {
     const cls = [(i === 0 && a.fresh && page === 0) ? 'alert-new' : '', selected.has(String(ev._eid)) ? 'sel' : ''].filter(Boolean).join(' ');
     const checked = ev._eid != null && selected.has(String(ev._eid));
     return `<tr${cls ? ` class="${cls}"` : ''} data-aidx="${i}" tabindex="0" title="Open alert triage"><td class="pick"><input type="checkbox" data-alert-select="${C.esc(String(ev._eid))}" aria-label="Select ${C.esc(al.signature || 'alert')} at ${C.esc(ts)}"${checked ? ' checked' : ''}></td><td data-label="Severity">${C.severityBadge(label)}${ev.entity_risk ? `<span class="risk-chip" title="Entity risk ${C.esc(String(ev.entity_risk.score))} for ${C.esc(ev.entity_risk.entity)}">risk ${C.esc(String(ev.entity_risk.score))}</span>` : ''}</td><td class="ti alert-cell" data-label="Alert"><div class="alert-sig" title="${C.esc(al.signature || 'alert')}">${C.esc(al.signature || 'alert')}</div><div class="alert-sub dim">${[path, ev.host].filter(Boolean).map(C.esc).join(' · ') || 'no host or path'}</div></td><td class="dim alert-when" data-label="When" title="${C.esc(ts)}">${C.esc(ago || ts)}</td><td data-label="Status"><span class="cst st-${C.esc(status)}">${C.esc(status)}</span>${ev.ack_reason ? `<div class="row-sub">${C.esc(reasonLabel(ev.ack_reason))}</div>` : ''}</td></tr>`;
-  }).join('') || '<tr><td colspan="5" class="empty">no alerts</td></tr>';
+  }).join('') || '<tr><td colspan="5" class="empty">No alerts match the current filters.</td></tr>';
 
   return `
     ${pageHead()}

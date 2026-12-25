@@ -611,7 +611,7 @@ export function renderSiem(state, res, geo) {
     const collector = ev.source && ev.source !== ev.event_type
       ? C.esc(ev.source) : '<span class="dim">·</span>';
     return `<tr data-idx="${i}" tabindex="0" title="Open event details"><td class="dim nowrap" title="${C.esc(exact)}">${C.esc(ts)}</td><td><span class="et ${C.esc(ev.event_type)}">${C.esc(ev.event_type)}</span></td><td class="dim">${collector}</td><td class="dim">${C.esc(ev.host || '')}</td><td class="ti"><span class="summary-primary" title="${C.esc(sm)}">${C.esc(sm)}</span></td></tr>`;
-  }).join('') || `<tr><td colspan="5" class="empty">no events</td></tr>`;
+  }).join('') || `<tr><td colspan="5" class="empty">No events in this window.</td></tr>`;
 
   const pills = types.map((t) => `<span class="pill${state.eventType === t.key ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${state.eventType === t.key}" data-type="${C.esc(t.key)}">${C.esc(t.key)} ${t.count}</span>`).join('');
 
@@ -648,7 +648,7 @@ export function renderSiem(state, res, geo) {
         '<a class="btn" href="#/events">Open event explorer</a>'),
       '', '<span class="table-hint">no data</span>')}
     <div class="panel panel-flush">
-      <div class="panel-head"><h3>Latest events</h3><div class="panel-action"><a href="#/events">Open event explorer</a></div></div>
+      <div class="panel-head"><h2>Latest events</h2><div class="panel-action"><a href="#/events">Open event explorer</a></div></div>
       <div class="pills">${pills}</div>
       <table><thead><tr>
         <th data-k="ts"${sorted('ts')}>Time<span class="ar">${arrow('ts')}</span></th>

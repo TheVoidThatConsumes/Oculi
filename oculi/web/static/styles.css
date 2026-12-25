@@ -1307,7 +1307,8 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
   .top{gap:6px;}
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr));}
   .toolbar .btn{padding:0 8px;}
-  .toolbar .btn#saveBtn,.toolbar .btn#savedBtn{display:none;}
+  /* Keep "Saved views" reachable on phones (only "Save view" is hidden). */
+  .toolbar .btn#saveBtn{display:none;}
   .cfrow{flex-direction:column;align-items:stretch;}
   .cfrow label{min-width:0;}
   .btn{height:34px;}
