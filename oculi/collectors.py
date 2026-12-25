@@ -737,6 +737,24 @@ def _walk_files(paths: list[str]) -> Iterator[Path]:
                     yield f
 
 
+# Bound a single FIM/YARA run: on a large watched tree, hashing/scanning every
+# file in one interval spikes I/O and memory. Files beyond the cap are picked
+# up on the next interval.
+_MAX_SCAN_FILES = 20_000
+
+
+def _sha256_file(path: Path, chunk: int = 1 << 20) -> str:
+    """Hash a file in bounded chunks instead of read_bytes() (whole file)."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            data = fh.read(chunk)
+            if not data:
+                break
+            h.update(data)
+    return h.hexdigest()
+
+
 def fim(paths: list[str], state_file: str | Path, host: str) -> list[dict]:
     """File-integrity monitoring: hash watched files, diff against baseline."""
     state_file = Path(state_file)
@@ -749,8 +767,10 @@ def fim(paths: list[str], state_file: str | Path, host: str) -> list[dict]:
 
     current = {}
     for f in _walk_files(paths):
+        if len(current) >= _MAX_SCAN_FILES:
+            break
         try:
-            current[str(f)] = hashlib.sha256(f.read_bytes()).hexdigest()
+            current[str(f)] = _sha256_file(f)
         except OSError:
             continue
 
@@ -868,7 +888,11 @@ def malware(paths: list[str], yara_rules: str | Path, host: str) -> list[dict]:
         return []  # missing/empty rules file -> no scan
 
     events = []
+    scanned = 0
     for f in _walk_files(paths):
+        if scanned >= _MAX_SCAN_FILES:
+            break
+        scanned += 1
         try:
             matches = rules.match(str(f))
         except Exception:

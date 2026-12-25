@@ -81,6 +81,13 @@ WEB_DIR = Path(__file__).parent / "web"   # resolved at runtime from gossamer-su
 STATIC_DIR = WEB_DIR / "static"
 DASHBOARD = WEB_DIR / "dashboard.html"
 
+# Static assets are read, hashed, and gzipped once per (path, mtime, size),
+# then served from memory. Bounded so a pathological file layout cannot grow it
+# without limit; clearing on overflow is correct because the files are small
+# and re-cached on demand.
+_STATIC_CACHE: dict[tuple, tuple] = {}
+_STATIC_CACHE_MAX = 256
+
 # Device-side enrollment page. Self-contained on purpose: the device may
 # be a tablet with no session, and the page must never load third-party code.
 _ENROLL_PAGE = """<!doctype html>
@@ -490,6 +497,9 @@ class _Handler(BaseHTTPRequestHandler):
     # runs inline on the request thread, so a single huge batch would hold that
     # thread (and the unbounded ThreadingHTTPServer thread pool) for seconds.
     MAX_EVENTS_PER_BATCH = 2000
+    # Cap the buffered identity-provider response (login page/theme) that the
+    # /signin proxy holds on a request thread.
+    _IDP_MAX_RESPONSE = 16 * 1024 * 1024
     timeout = 15  # slow/idle request sockets are closed
 
     storage: Storage
@@ -529,6 +539,9 @@ class _Handler(BaseHTTPRequestHandler):
     scim: SCIM | None = None
     last_reject_alert_at: float = 0.0
     _ingest_lock = threading.Lock()
+    # Guards the check-then-write of last_reject_alert_at (a class attribute
+    # shared across the agent and web listener clones).
+    _reject_alert_lock = threading.Lock()
 
     # ---- output helpers ----
     _CSP = (
@@ -604,7 +617,11 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.dumps(obj).encode()
         compressed = len(body) >= 1024 and _accepts_gzip(self.headers)
         if compressed:
-            body = gzip.compress(body, compresslevel=6, mtime=0)
+            # Fastest level: dynamic JSON is re-compressed on the request
+            # thread, so the default level-6 CPU cost isn't worth it. Static
+            # assets are cached (see _serve_static); a reverse proxy can do the
+            # heavy compression if desired.
+            body = gzip.compress(body, compresslevel=1, mtime=0)
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -960,13 +977,15 @@ class _Handler(BaseHTTPRequestHandler):
                 conn.request(self.command, target, body=body or None,
                              headers=headers)
                 resp = conn.getresponse()
-                data = resp.read()
+                # Cap the buffered body: login pages/themes run on the request
+                # thread, so an unbounded read() could pin it on a large asset.
+                data = resp.read(self._IDP_MAX_RESPONSE)
                 last_exc = None
                 break
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
                 if attempt + 1 < attempts:
-                    time.sleep(0.25)
+                    time.sleep(0.05)
         if last_exc is not None:
             print(f"oculi: idp proxy failed: {last_exc}", file=sys.stderr)
             self._json(502, {"error": "identity provider unavailable"}); return
@@ -1196,11 +1215,25 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
         target = (STATIC_DIR / rel).resolve()
         if STATIC_DIR.resolve() not in target.parents and target != STATIC_DIR.resolve():
             self._json(404, {"error": "not found"}); return
+        try:
+            st = target.stat()
+        except OSError:
+            self._json(404, {"error": "not found"}); return
         if not target.is_file():
             self._json(404, {"error": "not found"}); return
-        body = target.read_bytes()
         suffix = target.suffix.lower()
-        etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+        key = (str(target), st.st_mtime_ns, st.st_size)
+        cached = _STATIC_CACHE.get(key)
+        if cached is None:
+            raw = target.read_bytes()
+            etag = '"' + hashlib.sha256(raw).hexdigest()[:32] + '"'
+            gz = (gzip.compress(raw, compresslevel=6, mtime=0)
+                  if suffix in _COMPRESSIBLE and len(raw) >= 1024 else None)
+            cached = (etag, raw, gz)
+            if len(_STATIC_CACHE) >= _STATIC_CACHE_MAX:
+                _STATIC_CACHE.clear()
+            _STATIC_CACHE[key] = cached
+        etag, raw, gz = cached
         if self.headers.get("If-None-Match") == etag:
             self.send_response(304)
             self.send_header("ETag", etag)
@@ -1208,10 +1241,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             self._security_headers()
             self.end_headers()
             return
-        compress = suffix in _COMPRESSIBLE and len(body) >= 1024 \
-            and _accepts_gzip(self.headers)
-        if compress:
-            body = gzip.compress(body, compresslevel=6, mtime=0)
+        compress = gz is not None and _accepts_gzip(self.headers)
+        body = gz if compress else raw
         self.send_response(200)
         self.send_header("Content-Type", _MIME.get(suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
@@ -2876,33 +2907,34 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             # Data-quality alert, throttled per server process. Generated alerts
             # are stored even when external alerting is disabled.
             now = time.time()
-            if now - getattr(type(self), "last_reject_alert_at", 0.0) >= 60:
-                try:
-                    ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
-                    dq = {
-                        "event_type": "alert", "timestamp": ts,
-                        "source": "oculi-ingest", "host": (last or {}).get("host") or "oculi",
-                        "tenant": tenant or "default",
-                        "data": {
-                            "alert": {
-                                "signature_id": 990001,
-                                "signature": "Ingest rejected events (data quality)",
-                                "category": "data-quality", "severity": 3,
-                                "severity_label": "MEDIUM",
-                                "metadata": {"signature_severity": ["Medium"],
-                                             "oculi_rule": ["DQ-REJECT"]},
+            with self._reject_alert_lock:
+                if now - getattr(type(self), "last_reject_alert_at", 0.0) >= 60:
+                    try:
+                        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+                        dq = {
+                            "event_type": "alert", "timestamp": ts,
+                            "source": "oculi-ingest", "host": (last or {}).get("host") or "oculi",
+                            "tenant": tenant or "default",
+                            "data": {
+                                "alert": {
+                                    "signature_id": 990001,
+                                    "signature": "Ingest rejected events (data quality)",
+                                    "category": "data-quality", "severity": 3,
+                                    "severity_label": "MEDIUM",
+                                    "metadata": {"signature_severity": ["Medium"],
+                                                 "oculi_rule": ["DQ-REJECT"]},
+                                },
+                                "ingest": {"rejected": len(reject_records),
+                                           "sample": (last or {}).get("error")},
                             },
-                            "ingest": {"rejected": len(reject_records),
-                                       "sample": (last or {}).get("error")},
-                        },
-                    }
-                    validate_event(dq)
-                    self.storage.insert(dq)
-                    generated += 1
-                    emit_alert(dq, self.alerting_cfg or {}, self.alerting_dir)
-                    type(self).last_reject_alert_at = now
-                except Exception:
-                    pass
+                        }
+                        validate_event(dq)
+                        self.storage.insert(dq)
+                        generated += 1
+                        emit_alert(dq, self.alerting_cfg or {}, self.alerting_dir)
+                        type(self).last_reject_alert_at = now
+                    except Exception:
+                        pass
         self.storage.bump_ingest(
             accepted, len(rejected), generated,
             (last or {}).get("error"), (last or {}).get("time"),

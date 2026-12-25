@@ -492,13 +492,20 @@ def run(config_path: str) -> None:
         return stamp_event(ev, host, sensor_id)
 
     def stream_worker(name: str, factory: callable) -> None:
+        backoff = 2.0
         while True:
             try:
                 for ev in factory():
                     events.put(stamp(ev))
+                # A clean run (periodic collector returned its batch) resets
+                # the backoff to the normal 2s poll interval.
+                backoff = 2.0
             except Exception as exc:  # a single collector must not kill the agent
                 print(f"  collector {name} stopped: {exc}")
-            time.sleep(2)
+                # A missing/broken source must not be re-opened every 2s
+                # forever; back off to 60s and recover when it returns.
+                backoff = min(backoff * 2, 60.0)
+            time.sleep(backoff)
 
     def drain_spool() -> bool:
         """Replay spooled batches oldest-first; stop at the first outage."""

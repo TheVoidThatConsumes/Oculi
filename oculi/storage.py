@@ -769,23 +769,37 @@ class Storage:
             ).fetchall()
         return [json.loads(r["payload"]) for r in rows]
 
-    def iter_events(self, limit: int = 20_000) -> list[dict[str, Any]]:
-        """Return stored events oldest-first for rule replay/backtests."""
+    def iter_events(self, limit: int = 20_000) -> Iterator[dict[str, Any]]:
+        """Yield stored events oldest-first for rule replay/backtests.
+
+        Streams in bounded batches with a (ts, id) keyset cursor instead of
+        materializing up to 200k payloads into memory at once.
+        """
         limit = max(1, min(int(limit), 200_000))
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT payload FROM events ORDER BY ts ASC, id ASC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        out = []
-        for r in rows:
-            try:
-                ev = json.loads(r["payload"])
-            except json.JSONDecodeError:
-                continue
-            if isinstance(ev, dict):
-                out.append(ev)
-        return out
+        remaining = limit
+        last_ts, last_id = "", 0
+        while remaining > 0:
+            batch = min(remaining, 10_000)
+            with self._lock:
+                rows = self._conn.execute(
+                    "SELECT ts, id, payload FROM events WHERE "
+                    "(ts > ? OR (ts = ? AND id > ?)) "
+                    "ORDER BY ts ASC, id ASC LIMIT ?",
+                    (last_ts, last_ts, last_id, batch),
+                ).fetchall()
+            if not rows:
+                break
+            for r in rows:
+                last_ts, last_id = r["ts"], int(r["id"])
+                try:
+                    ev = json.loads(r["payload"])
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(ev, dict):
+                    yield ev
+            remaining -= len(rows)
+            if len(rows) < batch:
+                break
 
     def iter_events_filtered(self, since: str | None = None,
                              until: str | None = None,
