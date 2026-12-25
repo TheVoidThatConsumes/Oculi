@@ -10,7 +10,7 @@ box below is checked with evidence linked from this file.
 - **Clients**: the Web console on desktop and tablet browsers; the agent on
   Linux endpoints. A macOS agent is claimed only after it is validated.
 - **Edge**: Wyrmwood is a separate product with its own releases; Oculi supports
-  the artifact delivery and health display described in `WYRM-BOUNDARY.md`.
+  the artifact delivery and health display for the Wyrmwood edge sensors.
 - **Not in 1.0**: multi-node or HA storage, Windows server, public relay or
   cloud ingress, cross-network VPN.
 
@@ -68,8 +68,8 @@ box below is checked with evidence linked from this file.
   major, node, gpg, optional checkouts), not failures._
 - [ ] **Security.** No open high-severity finding from the 2026-12 code review;
   every remaining medium is either fixed or recorded here with its reasoning.
-- [ ] **Failure drills.** The drills listed in `DEPLOYMENT-MATRIX.md` are
-  passed or explicitly excluded from the 1.0 claim.
+- [ ] **Failure drills.** The documented failure drills are passed or
+  explicitly excluded from the 1.0 claim.
 - [ ] **Contracts.** The event contract, HTTP API and CLI surface are documented
   and covered by the versioning policy in `CHANGELOG.md`.
 - [ ] **Docs.** The README quick start has been followed verbatim on a clean

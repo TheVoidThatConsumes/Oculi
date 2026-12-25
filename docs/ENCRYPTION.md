@@ -48,8 +48,7 @@ The Vault token should be short-lived and injected by the service manager.
 **Seal-loss warning.** Auto-unseal is a single point of failure. If the
 TPM/HSM seal key is lost, every tenant DEK wrapped by that transit key is
 unreadable. Export and escrow the transit key offline, and run a seal-loss
-drill before production. The 2026-12-09 incident made this concrete; see
-[`INCIDENT-2026-12-09-TPM.md`](INCIDENT-2026-12-09-TPM.md).
+drill before production.
 
 ## What is encrypted now
 

@@ -70,8 +70,7 @@ network HSM; the local compose stack does not provide an HSM.
   tenant context, and admin bypass are executable checks.
 - SCIM 2.0 users plus OIDC back-channel logout (see
   [`../docs/IDENTITY.md`](../docs/IDENTITY.md)).
-- GPG release signing with verified CI signatures (see
-  [`../docs/RELEASE-SIGNING.md`](../docs/RELEASE-SIGNING.md)).
+- GPG release signing with verified CI signatures.
 - `oculi/pgstorage.py`: full `PostgresStorage` runtime with metadata-only
   search, RLS tenant context, cases/evidence/attachments, reports/objects,
   audit/rejects, and DB-backed wrapped DEKs.

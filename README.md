@@ -186,27 +186,11 @@ Operator documentation - what you run:
 | [Offline install](docs/OFFLINE-INSTALL.md) | Air-gapped packages and container archives |
 | [Registry publication](docs/REGISTRY.md) | GHCR mirror, LAN zot registry, digest verification |
 | [Encryption](docs/ENCRYPTION.md) | Payload encryption and key management |
-| [Key separation](docs/KEY-SEPARATION.md) | Key inventory, ownership, and recovery blast radius |
 | [Ingest contract](docs/INGEST-CONTRACT.md) | Event schema and validation |
 | [Normalization](docs/NORMALIZATION.md) | Collector field mappings |
 | [Cases](docs/CASES.md) | First-class case object, alerts, observables, and SLA |
 | [Detection content](docs/DETECTION-CONTENT.md) | Sigma, correlation, and ATT&CK coverage |
 | [Content registry](docs/CONTENT-REGISTRY.md) | Pack verification, ownership, and fixtures |
-| [Deployment matrix](docs/DEPLOYMENT-MATRIX.md) | Modes, failure behavior, and drill status |
-
-Engineering evidence - how the claims were checked:
-
-| Document | Purpose |
-|---|---|
-| [Hardening evidence](docs/HARDENING-EVIDENCE.md) | Restore, replay/retention, credential, and identity drills |
-| [Lifecycle evidence](docs/LIFECYCLE-EVIDENCE.md) | Compatibility, SBOM, CVE, and mDNS status |
-| [Fleet evidence](docs/FLEET-EVIDENCE.md) | Fleet gate contract and verifier |
-| [UI audit](docs/UI-AUDIT.md) | Route, state, mobile, and profile delivery checks |
-| [TPM incident](docs/INCIDENT-2026-12-09-TPM.md) | Seal-loss outage, SQLite cutover, and over-engineering finding |
-| [Product research](docs/PRODUCT-RESEARCH.md) | Competitive and source-code research |
-| [Product comparison](docs/PRODUCT-COMPARISON.md) | 36-product source-level comparison |
-| [Wyrmwood boundary](docs/WYRM-BOUNDARY.md) | Ownership, deployment modes, and coordination record |
-| [Wyrmwood recommendations](docs/WYRMWOOD-RECOMMENDATIONS.md) | Boundary contract and delivery recommendations |
 
 ## Project status
 
