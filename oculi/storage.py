@@ -3196,9 +3196,12 @@ class Storage:
         title = state.get("title")
         host = state.get("host")
         if not host:
+            since = (datetime.now(timezone.utc)
+                     - timedelta(days=max(1, self.retention_days))).strftime(
+                         "%Y-%m-%dT%H:%M:%SZ")
             for group in self.cases(limit=500,
                                     window_seconds=window_seconds,
-                                    tenant=tenant):
+                                    tenant=tenant, since=since):
                 if group.get("id") == case_id:
                     title = group.get("title")
                     host = group.get("host")
@@ -3281,9 +3284,12 @@ class Storage:
         title = state.get("title")
         host = state.get("host")
         if not host:
+            since = (datetime.now(timezone.utc)
+                     - timedelta(days=max(1, self.retention_days))).strftime(
+                         "%Y-%m-%dT%H:%M:%SZ")
             for group in self.cases(limit=500,
                                     window_seconds=window_seconds,
-                                    tenant=tenant):
+                                    tenant=tenant, since=since):
                 if group.get("id") == case_id:
                     title = group.get("title")
                     host = group.get("host")
@@ -3383,17 +3389,21 @@ class Storage:
 
     def cases(self, limit: int = 200, members_cap: int = 60,
               max_alerts: int = 50000, window_seconds: int = 86400,
-              tenant: str | None = None) -> list[dict]:
+              tenant: str | None = None, since: str | None = None) -> list[dict]:
         order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
         max_alerts = max(1, min(int(max_alerts), 200000))
         window_seconds = max(0, int(window_seconds))
         tenant_sql, tenant_params = self._tenant_clause(tenant)
         extra = f" AND {tenant_sql}" if tenant_sql else ""
+        # Optional lower time bound: the dynamic grouping only needs recent
+        # alerts, so a bounded window keeps the payload scan off the deep past.
+        since_sql = " AND ts>=?" if since else ""
+        since_params = [since] if since else []
         with self._lock:
             rows = self._conn.execute(
                 "SELECT payload FROM events WHERE event_type='alert'"
-                + extra + " ORDER BY ts DESC LIMIT ?",
-                [*tenant_params, max_alerts],
+                + extra + since_sql + " ORDER BY ts DESC LIMIT ?",
+                [*tenant_params, *since_params, max_alerts],
             ).fetchall()
         # Restore ascending order for first/last calculations within the
         # bounded recent window.

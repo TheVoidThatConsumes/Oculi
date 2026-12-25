@@ -43,7 +43,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse, parse_qs, quote
@@ -1519,10 +1519,16 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                 window = self.case_window_seconds
             # 0 groups across all retained alerts; cap at 30 days.
             window = max(0, min(window, 30 * 86400))
+            # Bound the dynamic-group scan to the retention window so a case
+            # list never re-decodes alerts that retention has already aged out.
+            since = (datetime.now(timezone.utc)
+                     - timedelta(days=max(1, self.storage.retention_days))).strftime(
+                         "%Y-%m-%dT%H:%M:%SZ")
             self._json(200, {"window_seconds": window,
                              "cases": self.storage.cases(
                                  window_seconds=window,
-                                 tenant=self._tenant_filter())})
+                                 tenant=self._tenant_filter(),
+                                 since=since)})
         elif path.startswith("/api/cases/") and path.endswith("/timeline"):
             if not self._ok("read"):
                 self._deny(); return
