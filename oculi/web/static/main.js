@@ -76,6 +76,10 @@ function applyMode(mode) {
   const next = mode === 'dark' ? 'dark' : 'light';
   document.documentElement.dataset.mode = next;
   try { localStorage.setItem('oculi-mode', next); } catch (_) { /* private mode */ }
+  const themeColor = document.querySelector('meta[name="theme-color"]');
+  if (themeColor) {
+    themeColor.content = next === 'dark' ? '#0a0f16' : '#f5f7fa';
+  }
   const btn = document.getElementById('themeToggle');
   if (btn) {
     btn.setAttribute('aria-label', next === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');

@@ -80,7 +80,7 @@ function firstClassBody(state) {
   const visible = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   return `<div class="count count-wrap">
       <label for="caseObjectSearch">Search cases</label>
-      <input id="caseObjectSearch" class="search" value="${C.esc(state.caseObjectQ || '')}" placeholder="title, assignee, category…">
+      <input id="caseObjectSearch" class="search" value="${C.esc(state.caseObjectQ || '')}" placeholder="title, assignee, category… (press Enter)">
       <label for="caseObjectStatus">Status</label>
       <select id="caseObjectStatus" class="sel">${['', ...STATUSES].map((v) => `<option value="${v}"${status === v ? ' selected' : ''}>${v || 'All statuses'}</option>`).join('')}</select>
     </div>
@@ -119,7 +119,7 @@ function groupedBody(state) {
     </tr>`).join('') || '<tr><td colspan="8" class="empty">No grouped alerts in this window.</td></tr>';
   return `<div class="count count-wrap">
       <label for="caseSearch">Search queue</label>
-      <input id="caseSearch" class="search" value="${C.esc(state.caseQ || '')}" placeholder="signature, host, assignee…">
+      <input id="caseSearch" class="search" value="${C.esc(state.caseQ || '')}" placeholder="signature, host, assignee… (press Enter)">
       <label for="caseStatus">Status</label>
       <select id="caseStatus" class="sel">${['', 'open', 'ack', 'closed'].map((v) => `<option value="${v}"${status === v ? ' selected' : ''}>${v || 'All statuses'}</option>`).join('')}</select>
       <label for="caseWindow">Group alerts within</label>
