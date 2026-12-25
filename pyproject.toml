@@ -1,6 +1,6 @@
 [project]
 name = "oculi"
-version = "0.4.0"
+version = "0.4.1"
 description = "A self-hosted, offline-first SIEM (server + agent) with SQLite retention, TLS, RBAC."
 readme = "README.md"
 requires-python = ">=3.12"

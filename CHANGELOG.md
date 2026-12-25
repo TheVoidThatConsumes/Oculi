@@ -15,12 +15,37 @@ latest release is the supported version (`SECURITY.md`).
 
 0.4.0 is the current release; older history is in the git log.
 
-## [Unreleased]
+## [0.4.1] - 2026-12-25
+
+### Security
+
+- Invalidate persisted (not only in-memory) sessions on role, tenant, password,
+  MFA, and SCIM subject changes; re-validate a lazily-loaded persisted session
+  against the current user; revoke persistent API tokens on disable.
+- Scope correlation threshold/sequence/throttle state per tenant and clamp
+  out-of-range event timestamps, so one tenant cannot pollute another's
+  detection state or evade windows.
+- Redact compound `*_dsn` keys and libpq keyword/value DSN passwords in the
+  routine backup sanitizer.
+- Carry the audit hash chain across SQLite→Postgres migration and fail
+  verification closed on un-hashed rows.
+- Neutralise spreadsheet formulas (including leading whitespace) in CSV exports.
+
+### Performance
+
+- Keyset pagination (`search_after`) and an optional `count` for search; serve
+  event-type counts and alert totals from the daily rollup.
+- Bound the legacy case-group scan to the retention window; offload backups to a
+  separate connection; index persistent tokens.
+- Bound ingest batch size, cap SSE subscribers, batch reject inserts, cache
+  static assets, and add collector backoff and per-run scan caps.
 
 ### Fixed
 
 - Web: escape stored report IDs and SBOM diff metadata in attribute position in
   the vendored console assets (an Oculi-side audit fix, not a re-vendor).
+- Preserve keyboard focus and pause auto-refresh while the operator works;
+  honour `prefers-reduced-motion`; add live regions and confirmation prompts.
 
 ## [0.4.0] - 2026-12-22
 
