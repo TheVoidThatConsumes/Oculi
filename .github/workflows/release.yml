@@ -86,6 +86,10 @@ jobs:
         with:
           packages-dir: pypi-dist/
           print-hash: true
+          # PEP 740: sign each distribution with Sigstore keyless identity and
+          # upload the provenance attestations alongside the files. On by
+          # default since v1.11.0; made explicit here so the gate is clear.
+          attestations: true
 
   publish-image:
     needs: sign-gpg

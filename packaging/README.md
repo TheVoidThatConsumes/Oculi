@@ -14,7 +14,12 @@ The `release` GitHub workflow builds the wheel/sdist and SHA-256 checksums on
 tags or manual dispatch. It signs with GPG and fails closed when
 `GPG_PRIVATE_KEY` is missing. PyPI upload uses Trusted Publishing (OIDC,
 `id-token: write`, `pypi` environment) rather than an API token; the detached
-GPG signatures are attached to the GitHub release, not uploaded to PyPI. Windows Authenticode and Apple notarization remain
+GPG signatures are attached to the GitHub release, not uploaded to PyPI. The
+same upload also attaches **PEP 740 digital attestations** — Sigstore-keyless
+signatures binding each distribution to the workflow identity — which PyPI
+verifies at upload time and surfaces as package provenance. Attestations are
+only produced by the CI Trusted Publishing path; a manual `twine` upload cannot
+carry them. Windows Authenticode and Apple notarization remain
 separate release-operator steps.
 
 Optional native binaries:
