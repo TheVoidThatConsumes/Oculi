@@ -1,0 +1,248 @@
+{
+  "schema_version": 1,
+  "scope": "same-LAN, offline-first only",
+  "constraints": {
+    "public_ingress": false,
+    "public_relay": false,
+    "cloud_dependency": false,
+    "cross_network_vpn": false,
+    "paid_ingress": false
+  },
+  "modes": [
+    {
+      "id": "bundled-local",
+      "status": "partial",
+      "owner": "joint",
+      "summary": "Wyrmwood, Oculi, and Gossamer Web on one gateway.",
+      "expected": "Local capture, local detection, local SIEM, and local UI.",
+      "data_path": "Wyrmwood event envelope to Oculi ingest over the local host.",
+      "buffering": "Wyrmwood durable outbox; Oculi storage retention.",
+      "recovery": "Oculi history remains when Wyrmwood is down; outbox drains after recovery.",
+      "evidence": [
+        "Wyrmwood boundary design",
+        "docs/DEPLOYMENT-MATRIX.md"
+      ],
+      "notes": "Missing one-command installer. Same LAN only; no public ingress."
+    },
+    {
+      "id": "headless",
+      "status": "partial",
+      "owner": "joint",
+      "summary": "Wyrmwood and Oculi without Gossamer Web.",
+      "expected": "Ingest, detection, cases, and API remain available without Web.",
+      "data_path": "Wyrmwood to Oculi ingest; operators use the API or CLI.",
+      "buffering": "Wyrmwood durable outbox; Oculi storage retention.",
+      "recovery": "Web can be absent without stopping ingest or local detection.",
+      "evidence": [
+        "Wyrmwood boundary design",
+        "docs/REFERENCE.md"
+      ],
+      "notes": "Code path exists, not packaged as a mode. Same LAN only; no public ingress."
+    },
+    {
+      "id": "sensor-only",
+      "status": "implemented",
+      "owner": "wyrmwood",
+      "summary": "Wyrmwood without Oculi or Gossamer Web.",
+      "expected": "Edge capture, local WIDS/NIDS, local JSONL/EVE/report output, and outbox.",
+      "data_path": "Local files and local outbox; no Oculi dependency.",
+      "buffering": "Local outbox and spool.",
+      "recovery": "Capture and local alerts continue without Oculi.",
+      "evidence": [
+        "Wyrmwood 02aa31b: local JSONL, EVE, report, and outbox",
+        "Wyrmwood boundary design"
+      ],
+      "notes": "Implemented on the Wyrmwood side; Oculi has not independently exercised it. Same LAN only; no public ingress."
+    },
+    {
+      "id": "split-private-lan",
+      "status": "not_validated",
+      "owner": "joint",
+      "summary": "Wyrmwood on a gateway and Oculi plus Web on another private host.",
+      "expected": "Events cross only a private LAN or private WireGuard network.",
+      "data_path": "Wyrmwood outbox to Oculi ingest over the private network.",
+      "buffering": "Wyrmwood outbox when the remote Oculi or WireGuard link is down.",
+      "recovery": "Designed, but no chaos or failover test has validated it.",
+      "evidence": [
+        "Wyrmwood boundary design"
+      ],
+      "notes": "Designed, not validated. Same LAN or private WireGuard only; no public ingress."
+    },
+    {
+      "id": "tablet",
+      "status": "blocked",
+      "owner": "joint",
+      "summary": "Tablet IKEv2 profile delivery and same-LAN reconnect.",
+      "expected": "Operator issues a one-time profile through Oculi and imports it on the tablet.",
+      "data_path": "Local Wyrmwood control API through the Oculi proxy.",
+      "buffering": "Not applicable to the artifact channel.",
+      "recovery": "Reissue through rotate if the one-time artifact is consumed.",
+      "evidence": [
+        "Wyrmwood boundary design",
+        "console delivery review"
+      ],
+      "notes": "Blocked on deployment: the built-in mDNS responder exists at Wyrmwood 8061ae1, but the live sensor is 0.2.0 and not deployed. Set vpn.endpoint_name=wyrm.local after 0.3.0, issue through Oculi, and import on the same LAN. Not passed. Same LAN only; no public ingress."
+    }
+  ],
+  "failures": [
+    {
+      "id": "wyrmwood-down",
+      "status": "partial",
+      "owner": "joint",
+      "expected": "No new edge events; Oculi retains history; Wyrmwood buffers locally.",
+      "evidence": [
+        "Wyrmwood boundary design"
+      ],
+      "notes": "Bundled behavior is designed; split LAN is not validated."
+    },
+    {
+      "id": "oculi-down",
+      "status": "partial",
+      "owner": "joint",
+      "expected": "Wyrmwood continues capture and local detection; outbox buffers.",
+      "evidence": [
+        "Wyrmwood boundary design"
+      ],
+      "notes": "Oculi-down drill passed 2026-12-12: outbox buffered 7 rows with no drops and drained to 0 after restart. Split-LAN failover not tested."
+    },
+    {
+      "id": "web-down",
+      "status": "partial",
+      "owner": "joint",
+      "expected": "Oculi ingest, API, and local detection continue.",
+      "evidence": [
+        "Wyrmwood boundary design"
+      ],
+      "notes": "No Web dependency is intentional; no packaged headless drill yet."
+    },
+    {
+      "id": "vpn-down",
+      "status": "partial",
+      "owner": "joint",
+      "expected": "Remote UI is unavailable; local IDS and honeypot continue.",
+      "evidence": [
+        "Wyrmwood boundary design"
+      ],
+      "notes": "No cross-network VPN claim."
+    },
+    {
+      "id": "dns-mdns-down",
+      "status": "partial",
+      "owner": "joint",
+      "expected": "Client resolution of wyrm.local fails; local capture and detection continue. Profile issue still emits a .local endpoint; 409 applies only when no stable endpoint is configured.",
+      "evidence": [
+        "Wyrmwood boundary design",
+        "fleet gate verification"
+      ],
+      "notes": "Corrected 2026-12-12: local_name() does not depend on resolution. No full failover drill."
+    },
+    {
+      "id": "outbox-blocked",
+      "status": "partial",
+      "owner": "wyrmwood",
+      "expected": "Bounded retry with backoff; visible pending, blocked, dead, and dropped counters.",
+      "evidence": [
+        "Wyrmwood outbox states and health fields",
+        "Wyrmwood delivery recommendations"
+      ],
+      "notes": "Producer-side 503 drill passed; UI renders a blocked/dead snapshot as Critical/bad. Not a live blocked outbox."
+    },
+    {
+      "id": "disk-full",
+      "status": "partial",
+      "owner": "joint",
+      "expected": "Bounded spool and retention; visible disk pressure; no silent data loss.",
+      "evidence": [
+        "docs/DEPLOYMENT-MATRIX.md",
+        "lifecycle verification"
+      ],
+      "notes": "Isolated tmpfs drill passed 2026-12-12: 427 accepted = 427 stored, health stayed up, recovery succeeded, ENOSPC returns 507."
+    },
+    {
+      "id": "clock-skew",
+      "status": "designed",
+      "owner": "joint",
+      "expected": "TLS and event timestamps remain bounded; skew is visible to operators.",
+      "evidence": [
+        "Wyrmwood delivery recommendations"
+      ],
+      "notes": "No clock-skew drill evidence."
+    },
+    {
+      "id": "certificate-expiry",
+      "status": "partial",
+      "owner": "joint",
+      "expected": "Expiry is visible; rotation does not silently break ingest.",
+      "evidence": [
+        "docs/DEPLOYMENT-MATRIX.md",
+        "lifecycle verification"
+      ],
+      "notes": "Disposable drill passed 2026-12-12: expired cert rejected, 200 after oculi tls rotate."
+    }
+  ],
+  "drills": [
+    {
+      "id": "stop-oculi",
+      "status": "completed",
+      "expected": "Wyrmwood buffers and recovers; no local detection loss.",
+      "evidence": [
+        "docs/DEPLOYMENT-MATRIX.md",
+        "lifecycle verification"
+      ]
+    },
+    {
+      "id": "stop-wyrmwood",
+      "status": "completed",
+      "expected": "Oculi history remains; recovery drains the outbox.",
+      "evidence": [
+        "docs/DEPLOYMENT-MATRIX.md"
+      ],
+      "notes": "2026-12-14: a real backlog of 838 pending drained to 0 (accepted 40786) with dead/blocked/dropped all 0 while Oculi stayed healthy."
+    },
+    {
+      "id": "stop-web",
+      "status": "completed",
+      "expected": "Ingest and API continue.",
+      "evidence": [
+        "docs/DEPLOYMENT-MATRIX.md",
+        "lifecycle verification"
+      ]
+    },
+    {
+      "id": "break-dns-mdns",
+      "status": "completed",
+      "expected": "Client resolution fails; local IDS continues. Do not expect 409 while a stable endpoint is configured.",
+      "evidence": [
+        "docs/DEPLOYMENT-MATRIX.md"
+      ],
+      "notes": "2026-12-14 operator-run: DNS blocked and restored; capture/detector stayed active; outbox 0/0/0 after. mDNS is not measurable in the current environment because wyrm.local already does not resolve, and 409 is not expected with a stable endpoint."
+    },
+    {
+      "id": "outbox-block",
+      "status": "partial",
+      "expected": "Blocked outbox is visible and does not look healthy.",
+      "evidence": [
+        "docs/DEPLOYMENT-MATRIX.md",
+        "lifecycle verification"
+      ]
+    },
+    {
+      "id": "disk-full",
+      "status": "completed",
+      "expected": "Bounded spool, visible pressure, no silent loss.",
+      "evidence": [
+        "docs/DEPLOYMENT-MATRIX.md",
+        "lifecycle verification"
+      ]
+    },
+    {
+      "id": "certificate-expiry",
+      "status": "completed",
+      "expected": "Expiry is visible and rotation is tested.",
+      "evidence": [
+        "docs/DEPLOYMENT-MATRIX.md",
+        "lifecycle verification"
+      ]
+    }
+  ]
+}
