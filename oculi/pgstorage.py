@@ -578,30 +578,6 @@ class PostgresStorage(Storage):
                 out.append(ev)
         return out
 
-    def iter_events(self, limit: int = 20_000) -> list[dict[str, Any]]:
-        return self._iter_events(None, None, None, max(1, min(int(limit), 200000)))
-
-    def _iter_events(self, since, until, tenant, limit=None,
-                     batch_size: int = 1000):
-        clauses, params = [], []
-        if since:
-            clauses.append("ts>=%s"); params.append(_dt(since))
-        if until:
-            clauses.append("ts<=%s"); params.append(_dt(until))
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        lim = f" LIMIT {int(limit)}" if limit else ""
-        with self._cur(tenant) as cur:
-            cur.execute(
-                f"SELECT tenant_id, payload_enc FROM events{where} "
-                f"ORDER BY ts ASC{lim}", params)
-            rows = cur.fetchall()
-        out = []
-        for row in rows:
-            ev = self._decode(row["payload_enc"], row["tenant_id"])
-            if ev is not None:
-                out.append(ev)
-        return out
-
     def iter_event_batches(self, since: str | None = None,
                            until: str | None = None,
                            tenant: str | None = None,

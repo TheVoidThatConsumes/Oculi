@@ -210,7 +210,7 @@ Engineering evidence - how the claims were checked:
 
 ## Project status
 
-Version 0.3.0. Current focus:
+Version 0.4.1. Current focus:
 
 - first-run experience and identity-provider integration
 - incident workflow and content lifecycle
