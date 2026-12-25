@@ -126,6 +126,10 @@ class Auth:
         self.load_error: str | None = None
         self._users_mtime_ns: int | None = None
         self._credentials: dict[str, tuple] = {}
+        # Hash -> username index for persistent API tokens, so an unknown
+        # bearer token does not force an O(users x tokens) sha256 scan per
+        # request. Rebuilt on reload/save.
+        self._token_index: dict[str, str] = {}
         self.reload_users()
         self._load_sessions()
 
@@ -302,8 +306,22 @@ class Auth:
                 )
                 for u in self._users.values()
             }
+            self._rebuild_token_index()
         except (json.JSONDecodeError, OSError, ValueError) as exc:
             self.load_error = f"cannot load users file {self.users_file}: {exc}"
+
+    def _rebuild_token_index(self) -> None:
+        """Map each persisted token hash to its owning username."""
+        index: dict[str, str] = {}
+        for u in self._users.values():
+            name = str(u["username"])
+            for stored in (u.get("tokens") or []):
+                s = str(stored)
+                # New tokens are stored as "sha256:<hex>". Legacy plaintext
+                # tokens (pre-hash) are keyed by their hash so the same
+                # O(1) lookup works for both.
+                index[s if s.startswith("sha256:") else hash_token(s)] = name
+        self._token_index = index
 
     @property
     def has_users(self) -> bool:
@@ -705,10 +723,12 @@ class Auth:
                 return None
             return s
         # Persistent API tokens (agent ships, long-lived integrations).
-        for u in self._users.values():
-            if u.get("disabled"):
-                continue
-            if any(token_matches(stored, token) for stored in (u.get("tokens") or [])):
+        # Looked up by hash index: an unknown bearer token must not force an
+        # O(users x tokens) sha256 scan on every request.
+        uname = self._token_index.get(hash_token(token))
+        if uname:
+            u = self._users.get(uname)
+            if u and not u.get("disabled"):
                 return {
                     "username": u["username"],
                     "role": u.get("role", "viewer"),
@@ -948,6 +968,7 @@ class Auth:
                 t if str(t).startswith("sha256:") else hash_token(str(t))
                 for t in (u.get("tokens") or [])
             ]
+        self._rebuild_token_index()
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -985,6 +1006,7 @@ class TokenBucketLimiter:
         self.burst = max(1, int(burst))
         self._buckets: dict[str, tuple[float, float]] = {}
         self._lock = threading.Lock()
+        self._last_prune = 0.0
 
     def allow(self, key: str, now: float | None = None) -> tuple[bool, int]:
         now = time.monotonic() if now is None else now
@@ -997,7 +1019,11 @@ class TokenBucketLimiter:
                 self._buckets[key] = (tokens, now)
                 return False, max(1, math.ceil((1.0 - tokens) / self.rate))
             self._buckets[key] = (tokens - 1.0, now)
-            if len(self._buckets) > 10_000:
+            # Prune at most once per second: rebuilding the whole dict on every
+            # request past the threshold would turn the limiter itself into a
+            # per-request O(n) cost under a >10k-source attack.
+            if len(self._buckets) > 10_000 and now - self._last_prune > 1.0:
+                self._last_prune = now
                 cutoff = now - 300
                 self._buckets = {
                     k: v for k, v in self._buckets.items() if v[1] >= cutoff

@@ -1117,9 +1117,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return state["tenant"] == tenant
         if self.storage.get_case(case_id, tenant=tenant):
             return True
+        # Legacy dynamically-grouped case ids: bounded early-exit check instead
+        # of building the whole cases() group map (which decodes up to 50k
+        # payloads twice per case-scoped request).
         for window in (0, self.case_window_seconds):
-            if any(g.get("id") == case_id for g in self.storage.cases(
-                    limit=500, window_seconds=window, tenant=tenant)):
+            if self.storage.case_group_exists(
+                    case_id, tenant=tenant, window_seconds=window):
                 return True
         return False
 

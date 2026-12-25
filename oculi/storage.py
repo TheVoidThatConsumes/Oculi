@@ -976,25 +976,35 @@ class Storage:
         target = Path(dest)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".tmp")
+        # Flush the WAL so committed pages are on disk before the copy. This is
+        # the only phase that needs the request lock; the page copy itself runs
+        # on a separate connection below so it does not block reads/writes.
         with self._lock:
             try:
                 self._conn.execute("PRAGMA wal_checkpoint(FULL)")
             except sqlite3.DatabaseError:
                 pass
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        # Create the temp database 0600 before SQLite touches it; the process
+        # umask must not expose event data during the backup.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
+        dst = sqlite3.connect(tmp)
+        try:
+            # Copy from a separate read connection to the live file: the online
+            # backup API is consistent in WAL mode, and this keeps the long
+            # copy off the single request connection (and its lock).
+            src = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
             try:
-                tmp.unlink()
-            except OSError:
-                pass
-            # Create the temp database 0600 before SQLite touches it; the
-            # process umask must not expose event data during the backup.
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            os.close(fd)
-            dst = sqlite3.connect(tmp)
-            try:
-                self._conn.backup(dst)
-                dst.commit()
+                src.backup(dst)
             finally:
-                dst.close()
+                src.close()
+            dst.commit()
+        finally:
+            dst.close()
         os.replace(tmp, target)
         os.chmod(target, 0o600)
         return target
@@ -3309,6 +3319,43 @@ class Storage:
             return int(dt.timestamp() // window_seconds)
         except (TypeError, ValueError):
             return 0
+
+    def case_group_exists(self, case_id: str, *,
+                          tenant: str | None = None,
+                          window_seconds: int = 0,
+                          max_alerts: int = 2000) -> bool:
+        """Bounded, early-exit membership check for a legacy grouped case id.
+
+        ``cases()`` decodes up to 50k alert payloads to build the whole group
+        map. The tenancy guard only needs to know whether ``case_id`` is one of
+        this tenant's dynamically-grouped cases, so scan a bounded window and
+        stop at the first match.
+        """
+        tenant = self._case_scope(tenant)
+        max_alerts = max(1, min(int(max_alerts), 20000))
+        window_seconds = max(0, int(window_seconds))
+        tenant_sql, tenant_params = self._tenant_clause(tenant)
+        extra = f" AND {tenant_sql}" if tenant_sql else ""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT payload FROM events WHERE event_type='alert'"
+                + extra + " ORDER BY ts DESC LIMIT ?",
+                [*tenant_params, max_alerts],
+            ).fetchall()
+        for r in rows:
+            try:
+                ev = json.loads(r["payload"])
+            except json.JSONDecodeError:
+                continue
+            d = ev.get("data") or {}
+            a = d.get("alert") or {}
+            sig = a.get("signature") or "alert"
+            host = ev.get("host", "?")
+            ev_tenant = str(ev.get("tenant") or "default")
+            bucket = self._case_bucket(ev.get("timestamp"), window_seconds)
+            if self.case_key(sig, host, bucket, ev_tenant) == str(case_id):
+                return True
+        return False
 
     def cases(self, limit: int = 200, members_cap: int = 60,
               max_alerts: int = 50000, window_seconds: int = 86400,
