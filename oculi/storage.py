@@ -842,13 +842,15 @@ class Storage:
     def counts(self, tenant: str | None = None) -> dict[str, int]:
         tenant_sql, tenant_params = self._tenant_clause(tenant)
         where = f"WHERE {tenant_sql}" if tenant_sql else ""
+        # Serve from the daily_stats rollup (maintained on every insert) instead
+        # of a full-table COUNT/GROUP BY on the hot /api/status and /counts path.
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT event_type, COUNT(*) AS n FROM events {where} "
+                f"SELECT event_type, SUM(n) AS n FROM daily_stats {where} "
                 "GROUP BY event_type",
                 tenant_params,
             ).fetchall()
-        return {r["event_type"]: r["n"] for r in rows}
+        return {r["event_type"]: int(r["n"]) for r in rows}
 
     def count_events_before(self, before: str) -> int:
         with self._lock:
@@ -1655,10 +1657,20 @@ class Storage:
             window_params.append(until)
         params = [*tenant_params, *window_params]
         with self._lock:
-            total_count = self._conn.execute(
-                "SELECT COUNT(*) FROM events WHERE event_type='alert'"
-                + extra + window, params
-            ).fetchone()[0]
+            # No window: serve the exact total from the daily_stats rollup
+            # (instant) instead of a full COUNT over the alert index.
+            if not window:
+                total_count = int(self._conn.execute(
+                    "SELECT COALESCE(SUM(n),0) FROM daily_stats "
+                    "WHERE event_type='alert'"
+                    + (f" AND {tenant_sql}" if tenant_sql else ""),
+                    tenant_params,
+                ).fetchone()[0])
+            else:
+                total_count = self._conn.execute(
+                    "SELECT COUNT(*) FROM events WHERE event_type='alert'"
+                    + extra + window, params
+                ).fetchone()[0]
             rows = self._conn.execute(
                 "SELECT payload FROM events WHERE event_type='alert'"
                 + extra + window + " ORDER BY ts DESC LIMIT ?",
