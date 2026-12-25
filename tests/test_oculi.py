@@ -125,6 +125,25 @@ def test_search_structured_filters():
             assert s.search(filters=[{"field": "data.x'; DROP TABLE events;--", "op": "eq", "value": 1}])["total"] == 2
 
 
+def test_search_keyset_pagination_and_skip_count():
+    with tempfile.TemporaryDirectory() as d:
+        with Storage(Path(d) / "e.db") as s:
+            for i in range(25):
+                s.insert(_ev("flow", f"2026-11-30T12:{i:02d}:00Z", {"i": i}))
+            # Page through with search_after: no duplicates, no misses.
+            seen, cursor = [], None
+            while True:
+                res = s.search(size=7, sort="ts", search_after=cursor)
+                seen.extend(h["_eid"] for h in res["hits"])
+                cursor = res.get("next_cursor")
+                if not cursor:
+                    break
+            assert sorted(seen) == list(range(1, 26))
+            # count=False skips the full-table COUNT.
+            assert s.search(size=5, count=False)["total"] is None
+            assert s.search(size=5)["total"] == 25
+
+
 def test_alert_meta_events_returns_alert_payloads_on_sqlite():
     with tempfile.TemporaryDirectory() as d:
         with Storage(Path(d) / "e.db") as s:

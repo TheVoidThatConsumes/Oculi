@@ -993,7 +993,7 @@ class PostgresStorage(Storage):
                source=None, host=None, since=None, until=None, size=50,
                offset=0, sort="ts", order="desc", aggs=None, interval=60,
                filters=None, ack_status=None, assignee=None,
-               unassigned=False, tenant=None):
+               unassigned=False, tenant=None, search_after=None, count=True):
         size = max(0, min(int(size), 1000))
         offset = max(0, min(int(offset), 10_000_000))
         interval = max(1, min(int(interval), 86_400))
@@ -1130,35 +1130,36 @@ class PostgresStorage(Storage):
         count_capped = False
         with self._cur(tenant) as cur:
             total = None
-            if use_daily:
-                run(cur, 
-                    "SELECT COALESCE(sum(hits),0) AS n FROM dashboard_daily"
-                    + daily_where, daily_params)
-                total = int(cur.fetchone()["n"])
-                if total == 0:
-                    total = None
-            if total is None:
-                # Recent dashboard windows stay exact; wide ranges stop at
-                # 10,001 so a multi-million-row count cannot stall the page.
-                recent = False
-                if since:
-                    try:
-                        recent = _dt(since) >= (
-                            datetime.datetime.now(datetime.timezone.utc)
-                            - datetime.timedelta(hours=48))
-                    except (TypeError, ValueError):
-                        recent = False
-                if recent:
-                    run(cur, f"SELECT count(*) AS n FROM events{where}",
-                        params)
+            if count:
+                if use_daily:
+                    run(cur, 
+                        "SELECT COALESCE(sum(hits),0) AS n FROM dashboard_daily"
+                        + daily_where, daily_params)
                     total = int(cur.fetchone()["n"])
-                else:
-                    run(cur,
-                        "SELECT count(*) AS n FROM ("
-                        f"SELECT 1 FROM events{where} LIMIT 10001"
-                        ") AS capped", params)
-                    total = int(cur.fetchone()["n"])
-                    count_capped = True
+                    if total == 0:
+                        total = None
+                if total is None:
+                    # Recent dashboard windows stay exact; wide ranges stop at
+                    # 10,001 so a multi-million-row count cannot stall the page.
+                    recent = False
+                    if since:
+                        try:
+                            recent = _dt(since) >= (
+                                datetime.datetime.now(datetime.timezone.utc)
+                                - datetime.timedelta(hours=48))
+                        except (TypeError, ValueError):
+                            recent = False
+                    if recent:
+                        run(cur, f"SELECT count(*) AS n FROM events{where}",
+                            params)
+                        total = int(cur.fetchone()["n"])
+                    else:
+                        run(cur,
+                            "SELECT count(*) AS n FROM ("
+                            f"SELECT 1 FROM events{where} LIMIT 10001"
+                            ") AS capped", params)
+                        total = int(cur.fetchone()["n"])
+                        count_capped = True
             run(cur, 
                 f"SELECT id, tenant_id, payload_enc FROM events{where} "
                 f"ORDER BY {order_by} LIMIT %s OFFSET %s",

@@ -1913,6 +1913,8 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
                     assignee=(str(body.get("assignee")).strip() or None)
                     if body.get("assignee") else None,
                     unassigned=bool(body.get("unassigned")),
+                    search_after=body.get("search_after"),
+                    count=bool(body.get("count", True)),
                     tenant=self._tenant_filter(),
                 )
             except (TypeError, ValueError) as exc:

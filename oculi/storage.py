@@ -1152,7 +1152,7 @@ class Storage:
                since=None, until=None, size=50, offset=0, sort="ts",
                order="desc", aggs=None, interval=60, filters=None,
                ack_status=None, assignee=None, unassigned=False,
-               tenant=None):
+               tenant=None, search_after=None, count=True):
         try:
             size = int(size)
             offset = int(offset)
@@ -1185,6 +1185,12 @@ class Storage:
             raise ValueError("aggs must be a list")
         if aggs is not None and len(aggs) > 20:
             raise ValueError("aggs must contain at most 20 items")
+        if search_after is not None:
+            if not (isinstance(search_after, (list, tuple))
+                    and len(search_after) == 2):
+                raise ValueError("search_after must be a [ts, id] pair")
+        if not isinstance(count, bool):
+            raise ValueError("count must be a boolean")
 
         for a in (aggs or []):
             if not isinstance(a, dict):
@@ -1291,6 +1297,7 @@ class Storage:
             return ("WHERE " + " AND ".join(cl)) if cl else ""
 
         order_sql = "ASC" if str(order).lower() == "asc" else "DESC"
+        ts_sort = False
         if str(sort) == "severity":
             # Most severe first (1 is critical), then newest; events without
             # a severity rank last.
@@ -1298,13 +1305,34 @@ class Storage:
                         "'$.data.alert.severity') AS INTEGER), 6) ASC, ts DESC")
         else:
             sort_col = sort if sort in ("ts", "event_type", "source", "host") else "ts"
-            order_by = f"{sort_col} {order_sql}"
+            order_by = f"{sort_col} {order_sql}, id {order_sql}"
+            ts_sort = sort_col == "ts"
+        # Keyset pagination for the default ts sort: `search_after` carries the
+        # last page's (ts, id), so the next page is a range scan instead of
+        # SQLite skipping `offset` rows. `next_cursor` is returned for ts-sorted
+        # pages regardless, so callers can opt into it after the first page.
+        keyset_clause = ""
+        keyset_params: list = []
+        if search_after is not None and ts_sort:
+            cursor_ts = str(search_after[0])
+            cursor_id = int(search_after[1])
+            if order_sql == "DESC":
+                keyset_clause = "(ts < ? OR (ts = ? AND id < ?))"
+            else:
+                keyset_clause = "(ts > ? OR (ts = ? AND id > ?))"
+            keyset_params = [cursor_ts, cursor_ts, cursor_id]
         out_aggs = {}
         with self._lock:
-            total = self._conn.execute(f"SELECT COUNT(*) FROM events {where()}", params).fetchone()[0]
+            total = (self._conn.execute(
+                f"SELECT COUNT(*) FROM events {where()}", params).fetchone()[0]
+                if count else None)
+            limit_clause = "LIMIT ?" if keyset_clause else "LIMIT ? OFFSET ?"
+            limit_params = ([int(size)] if keyset_clause
+                            else [int(size), int(offset)])
             rows = self._conn.execute(
-                f"SELECT id, payload FROM events {where()} ORDER BY {order_by} LIMIT ? OFFSET ?",
-                params + [int(size), int(offset)],
+                f"SELECT id, ts, payload FROM events {where(keyset_clause)} "
+                f"ORDER BY {order_by} {limit_clause}",
+                params + keyset_params + limit_params,
             ).fetchall()
             agg_list = list(aggs or [])
             rollup_aggs: dict = {}
@@ -1337,7 +1365,7 @@ class Storage:
                         rparams + [lim]).fetchall()
                     rollup_aggs[str(a.get("name"))] = {"buckets": [
                         {"key": k, "count": int(c)} for k, c in rowsr]}
-            sampled = bool(agg_list) and total > self._agg_scan_cap
+            sampled = bool(agg_list) and total is not None and total > self._agg_scan_cap
             if sampled:
                 agg_source = ("(SELECT * FROM events " + where()
                               + " ORDER BY ts DESC LIMIT ?)")
@@ -1420,7 +1448,15 @@ class Storage:
                     h["ack_note"] = st["note"] if st else None
                     h["ack_reason"] = st["reason"] if st else None
                     h["case_links"] = links.get(str(h["_eid"]), [])
-        return {"total": total, "hits": hits, "aggregations": out_aggs}
+        result: dict[str, Any] = {"total": total, "hits": hits,
+                                  "aggregations": out_aggs}
+        if ts_sort:
+            # A full page means there may be more; expose the cursor for the
+            # next page (the last raw row's ts + id).
+            result["next_cursor"] = (
+                [rows[-1]["ts"], rows[-1]["id"]]
+                if len(rows) == size and rows else None)
+        return result
 
     def close(self) -> None:
         with self._lock:
