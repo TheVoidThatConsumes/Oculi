@@ -830,6 +830,25 @@ function setNavOpen(open) {
 }
 
 let lastRenderKey = '';
+// Build a selector that re-matches the same element after a re-render, so a
+// background refresh does not silently drop keyboard focus to <body>. Most
+// interactive controls (rows, pills, sort headers) have no id, so fall back to
+// a stable data-* attribute.
+function focusSelector(el) {
+  if (!el || el === document.body || el === document.documentElement) return '';
+  if (el.id) return '#' + el.id;
+  for (const attr of ['data-aidx', 'data-eidx', 'data-v1cid', 'data-idx',
+                      'data-alert-id', 'data-sec', 'data-type',
+                      'data-alert-view', 'data-alert-sort', 'data-alert-sev',
+                      'data-alert-status', 'data-event-type', 'data-tab',
+                      'data-panel']) {
+    const v = el.getAttribute(attr);
+    if (v != null) {
+      return `${el.tagName.toLowerCase()}[${attr}="${v.replace(/"/g, '\\"')}"]`;
+    }
+  }
+  return '';
+}
 // A role without admin gets an explanation, not an API error.
 function permissionPage(view) {
   const title = view === 'setup' ? 'Setup' : 'Settings';
@@ -850,7 +869,7 @@ function render() {
   lastRenderKey = renderKey;
   const scrollY = window.scrollY;
   const active = document.activeElement;
-  const focusID = active && active.id ? '#' + active.id : '';
+  const focusSel = focusSelector(active);
   const scMode = ['sc', 'dependencies', 'reports', 'sc-overview'].includes(s().view);
   const logoMark = document.getElementById('logoMark');
   if (logoMark) logoMark.classList.toggle('web', scMode);
@@ -955,8 +974,8 @@ function render() {
   wireKpiGrids(app);
   wireChips(app);
   wireDetails(app);
-  if (focusID) {
-    const el = document.querySelector(focusID);
+  if (focusSel) {
+    const el = document.querySelector(focusSel);
     if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
   }
   window.scrollTo(0, keepScroll ? scrollY : 0);
@@ -1351,6 +1370,13 @@ function canBackgroundRefresh() {
   if (document.body.dataset.navOpen === 'true') return false;
   const active = document.activeElement;
   if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return false;
+  // The operator is working somewhere in the console (a triage row, a filter
+  // pill, a sort header, the nav): rebuilding app.innerHTML here would reset
+  // their focus, selection and in-progress state mid-task.
+  if (active && active !== document.body && active.closest
+      && active.closest('#app, header.top, .sidenav, .bottombar, .toasts')) {
+    return false;
+  }
   if (document.querySelector('dialog[open], #flyout:not([hidden])')) return false;
   // Panel toggles start expanded, so aria-expanded alone would always block
   // the refresh; an open details section is the real "operator is working".
