@@ -71,7 +71,7 @@ export function empty(msg) { return `<div class="empty">${esc(msg || '—')}</di
 // named instead of rendered as a blank or a misleading zero.
 export function fmtCount(value) {
   const n = Number(value);
-  return Number.isFinite(n) ? n.toLocaleString('en-US') : String(value ?? '');
+  return Number.isFinite(n) ? n.toLocaleString(undefined) : String(value ?? '');
 }
 
 export function metric(value, opts = {}) {

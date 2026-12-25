@@ -900,7 +900,15 @@ function render() {
   }
   const logoTab = document.getElementById('logoTab');
   if (logoTab) logoTab.textContent = scMode ? 'SUPPLY CHAIN' : 'LOCAL SIEM';
-  document.title = scMode ? 'GOSSAMER' : 'OCULI';
+  const sectionTitles = { overview: 'Overview', alerts: 'Alerts', cases: 'Cases',
+    events: 'Events', network: 'Network', hunting: 'Threat hunting',
+    mitre: 'MITRE ATT&CK', setup: 'Setup', settings: 'Settings',
+    wyrmwood: 'Wyrmwood', 'sc-overview': 'Supply Chain', reports: 'Reports',
+    findings: 'Findings', dependencies: 'Dependencies', headless: 'Headless',
+    siem: 'Overview', sc: 'Overview' };
+  const titleBase = scMode ? 'GOSSAMER' : 'OCULI';
+  const titleLabel = sectionTitles[s().view] || sectionTitles[s().sec] || '';
+  document.title = titleLabel ? `${titleLabel} · ${titleBase}` : titleBase;
   const favicon = document.getElementById('favicon');
   if (favicon) {
     favicon.href = scMode ? '/static/icons/gossamer-mark.png'
@@ -2536,6 +2544,12 @@ function openCase(g) {
   if (mergeBtn) mergeBtn.addEventListener('click', async () => {
     const target = document.getElementById('caseMergeTarget').value;
     if (!target) return;
+    const ok = await confirmDialog({
+      title: 'Merge cases',
+      body: `<p>Merge <b>${esc(g.id)}</b> into <b>${esc(target)}</b>? The source case is consumed and cannot be undone.</p>`,
+      confirmLabel: 'Merge case', danger: true, eyebrow: 'Cases',
+    });
+    if (!ok) return;
     const msg = document.getElementById('caseMergeMsg');
     const merged = await api.mergeCase(target, g.id);
     if (merged) { f.hidden = true; load(); }
@@ -3084,11 +3098,13 @@ function onFile(e) {
         repo: Array.isArray(o) ? 'merged' : (base.repo || 'uploaded report'),
         timestamp: Array.isArray(o) ? null : (base.timestamp || new Date().toISOString()),
       });
-    }).catch((err) => alert('Bad report: ' + err.message));
+    }).catch((err) => C.toast('Could not read that report: ' + err.message, 'bad', 9000));
 }
 
 async function exportCsv() {
+  C.toast('Exporting CSV…', 'info');
   let rows;
+  let truncated = false;
   if (s().view === 'sc') {
     const f = (s().report && s().report.findings) || [];
     rows = [['severity', 'id', 'category', 'title', 'location']].concat(f.map((x) => [x.severity, x.id, x.category || '', x.title, x.location || '']));
@@ -3129,7 +3145,7 @@ async function exportCsv() {
         q = Object.assign(query(), { size: 5000, offset: 0, aggs: [] });
         h = (await api.search(q)).hits || h;
       }
-    } catch (_) { /* fall back to the current page */ }
+    } catch (_) { truncated = true; /* fall back to the current page */ }
     rows = [['timestamp', 'event_type', 'source', 'host', 'data']].concat(
       h.map((e) => [e.timestamp || '', e.event_type, e.source || '', e.host || '', JSON.stringify(maskEventData(e.data || {}))]),
     );
@@ -3145,6 +3161,10 @@ async function exportCsv() {
   };
   const csv = rows.map((r) => r.map(csvCell).join(',')).join('\n');
   const u = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); const a = document.createElement('a'); a.href = u; a.download = 'oculi-export.csv'; a.click(); URL.revokeObjectURL(u);
+  const n = Math.max(0, rows.length - 1);
+  C.toast(truncated
+    ? `CSV exported (${n} rows from the current page; the full fetch failed).`
+    : `CSV exported (${n} rows).`, 'ok');
 }
 
 // embedding API for other suite tools

@@ -102,7 +102,7 @@ export function renderAlerts(state) {
     <div class="grid">
       ${C.panel('Top signatures', top, '', '<a href="#/hunting?type=alert">Hunt signatures</a>')}
       ${C.panel('Filter', `<div class="pills">${pills}</div>
-        <div class="activefilters"><button class="btn" type="button" data-alert-clear="1">Clear filters</button></div>
+        <div class="activefilters"><button class="btn" type="button" data-alert-clear="1">Clear all filters &amp; search</button></div>
         ${summary.sampled && summary.sampled < summary.total ? `<div class="mnote">Severity/signature counts sample the latest <b>${summary.sampled}</b> of <b>${summary.total}</b> alerts.</div>` : ''}
 `)}
     </div>`;

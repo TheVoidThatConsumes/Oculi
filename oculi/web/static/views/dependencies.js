@@ -92,7 +92,7 @@ export function renderDependencies(state) {
 
   const others = (state.reports || []).filter((r) => r.id !== state.reportId);
   const compare = state.reportId && others.length
-    ? `<select id="diffTarget" class="sel">${others.map((r) => `<option value="${C.esc(r.id)}">${C.esc(r.name || r.repo || ('#' + r.id))}</option>`).join('')}</select><button class="btn" data-diff-run="1">Compare</button>`
+    ? `<select id="diffTarget" class="sel" aria-label="Report to compare">${others.map((r) => `<option value="${C.esc(r.id)}">${C.esc(r.name || r.repo || ('#' + r.id))}</option>`).join('')}</select><button class="btn" data-diff-run="1">Compare</button>`
     : `<span class="dim">${state.reportId ? 'No other stored reports to compare.' : 'Save this report to compare.'}</span>`;
 
   const diffHtml = state.diff ? (() => {
