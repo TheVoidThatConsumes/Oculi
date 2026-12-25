@@ -486,6 +486,10 @@ class _Handler(BaseHTTPRequestHandler):
     privacy = {}
     sys_version = ""
     MAX_BODY = 16 * 1024 * 1024
+    # Bound the work one ingest request can force: sigma/correlation evaluation
+    # runs inline on the request thread, so a single huge batch would hold that
+    # thread (and the unbounded ThreadingHTTPServer thread pool) for seconds.
+    MAX_EVENTS_PER_BATCH = 2000
     timeout = 15  # slow/idle request sockets are closed
 
     storage: Storage
@@ -2701,6 +2705,12 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
             return
 
         events = payload if isinstance(payload, list) else [payload]
+        if len(events) > self.MAX_EVENTS_PER_BATCH:
+            self._json(413, {
+                "error": "too many events in one request",
+                "limit": self.MAX_EVENTS_PER_BATCH,
+            })
+            return
         accepted, rejected, generated, duplicates, suppressed = 0, [], 0, 0, 0
         reject_records = []
         session = self._session()
@@ -2854,8 +2864,7 @@ expired or was interrupted.</p><a href="/auth/oidc/start?next=%2F">Sign in again
 
         last = reject_records[-1] if reject_records else None
         if reject_records:
-            for rec in reject_records:
-                self.storage.record_reject(rec)
+            self.storage.record_rejects(reject_records)
             # Data-quality alert, throttled per server process. Generated alerts
             # are stored even when external alerting is disabled.
             now = time.time()
@@ -3694,6 +3703,11 @@ th{{color:#6b7280;font-weight:600;}}
     def _sse(self) -> None:
         tenant = self._tenant_filter()
         q = self.storage.subscribe()
+        if q is None:
+            # Too many concurrent SSE clients: refuse rather than pin yet
+            # another request thread for the lifetime of the connection.
+            self._json(503, {"error": "too many stream subscribers"})
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")

@@ -549,8 +549,10 @@ class Storage:
             pass  # already present
         self._conn.commit()
         self._init_fts()
-        # SSE subscribers (queues); not persisted.
+        # SSE subscribers (queues); not persisted. Cap concurrent subscribers
+        # so a misbehaving client cannot pin an unbounded number of threads.
         self._subscribers: list = []
+        self.MAX_SUBSCRIBERS = 64
 
     def _init_fts(self) -> None:
         """Create the FTS5 index and keep it in sync with events.
@@ -699,6 +701,8 @@ class Storage:
 
     def subscribe(self):
         import queue
+        if len(self._subscribers) >= self.MAX_SUBSCRIBERS:
+            return None
         q = queue.Queue(maxsize=1000)
         self._subscribers.append(q)
         return q
@@ -1793,15 +1797,23 @@ class Storage:
             }
 
     def record_reject(self, rec: dict) -> None:
+        self.record_rejects([rec])
+
+    def record_rejects(self, recs: list[dict]) -> None:
+        if not recs:
+            return
         with self._lock:
-            self._conn.execute(
+            self._conn.executemany(
                 "INSERT INTO ingest_rejects "
                 "(ts, event_type, source, host, error, tenant) "
                 "VALUES (?,?,?,?,?,?)",
-                (rec.get("time"), rec.get("event_type"), rec.get("source"),
-                 rec.get("host"), rec.get("error", ""),
-                 str(rec.get("tenant") or "default")[:64]),
+                [(r.get("time"), r.get("event_type"), r.get("source"),
+                  r.get("host"), r.get("error", ""),
+                  str(r.get("tenant") or "default")[:64]) for r in recs],
             )
+            # Trim once per batch, not once per row: a poison batch of many
+            # rejects must not produce one commit + one DELETE-subquery scan
+            # per rejected event.
             self._conn.execute(
                 "DELETE FROM ingest_rejects WHERE id NOT IN "
                 "(SELECT id FROM ingest_rejects ORDER BY id DESC LIMIT 500)"
