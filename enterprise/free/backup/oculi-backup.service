@@ -10,4 +10,4 @@ EnvironmentFile=-%h/.config/oculi/backup.env
 Nice=10
 IOSchedulingClass=idle
 UMask=0077
-TimeoutStartSec=2h
+TimeoutStartSec=6h
