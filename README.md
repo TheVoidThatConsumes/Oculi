@@ -2,11 +2,11 @@
   <img src="docs/assets/oculi-wordmark.png" alt="OCULI">
 </p>
 
-<h3 align="center">Local-first security operations, without a mandatory cloud.</h3>
+<h3 align="center">Local-first security operations without a mandatory cloud.</h3>
 
 <p align="center">
 Oculi collects telemetry at the endpoint, stores it on infrastructure you control,
-and gives a security team one place to detect, investigate, and close incidents.
+and gives you a base to detect and investigate network anomalies.
 </p>
 
 ## Why Oculi
@@ -21,8 +21,7 @@ and gives a security team one place to detect, investigate, and close incidents.
 - **Stay offline when required.** Air-gapped installation, local certificate
   authority, offline GeoIP, and no automatic outbound calls.
 
-Oculi is a single-node SIEM today. It is designed for edge sensors and security
-teams that want control of their telemetry. Distributed ingestion and storage
+Oculi is a single-node SIEM today. It is designed for homelabs, security researchers, and SOC teams that want control of their telemetry. Distributed ingestion and storage
 are a planned architecture, not a claim in this release.
 
 ## Quick start
